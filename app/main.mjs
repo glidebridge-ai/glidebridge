@@ -1,7 +1,7 @@
 import {app,BrowserWindow,globalShortcut,dialog,ipcMain,safeStorage,screen,shell,nativeImage} from 'electron';
 import {dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync} from 'node:fs';
 import {tmpdir,homedir} from 'node:os';
 import {discoverSkills,loadSkills} from './skills.mjs';
 import {Assistant} from './engine.mjs';
@@ -18,6 +18,7 @@ import {createProvider} from './provider.mjs';
 import {demoAdapter} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
+import {managedRoot} from './managed-root.mjs';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
@@ -25,8 +26,12 @@ const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html')
 const demo=process.argv.includes('--demo');
 const smoke=demo&&!app.isPackaged&&process.argv.includes('--smoke');
 const migratedSmoke=smoke&&process.argv.includes('--migrated');
-const base=smoke?mkdtempSync(join(tmpdir(),'gb-smoke-')):join(app.getPath('appData'),demo?'Glidebridge Demo':'Glidebridge');
+const appData=app.getPath('appData');
+const base=smoke?mkdtempSync(join(managedRoot(tmpdir()),'gb-smoke-')):
+  join(process.platform==='win32'?managedRoot(appData):appData,demo?'Glidebridge Demo':'Glidebridge');
 mkdirSync(base,{recursive:true});
+// Never resolve the application/profile leaf itself through a link.
+if(!lstatSync(base).isDirectory())throw Error('The Glidebridge profile is not a local directory.');
 if(migratedSmoke)writeFileSync(join(base,'preferences.json'),JSON.stringify({enabled:false,desktopPermission:false,powershellEnabled:false}));
 app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
