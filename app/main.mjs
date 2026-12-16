@@ -16,8 +16,11 @@ import {Windows} from './windows.mjs';
 import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
 import {demoAdapter} from './demo.mjs';
+import {DeviceCheck} from './device-check.mjs';
+import {checkDesktop} from './device-desktop.mjs';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
+const nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
 const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html');
 const demo=process.argv.includes('--demo');
 const smoke=demo&&!app.isPackaged&&process.argv.includes('--smoke');
@@ -29,6 +32,8 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
+let deviceCheck=null,deviceViewer=false;
+const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
 const defaultHotkey='Ctrl+Alt+Backspace';
 const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
 const shortcutPath=join(base,'shortcut.json');
@@ -77,9 +82,11 @@ function hideWidget({restore=true}={}){
 }
 function stop({restore=true}={}){
   const hadWidget=widgetRef||widgetStarting;
+  const checkingDevice=deviceCheck?.active;
+  if(deviceViewer||checkingDevice)deviceCheck?.stop();
   // Abort native input and mic first. Restoring focus before the kill could
   // send earlier queued keyboard input into Glidebridge.
-  assistant?.stop();
+  assistant?.stop({quiet:checkingDevice===true});
   assistant?.provider.cancelSignIn();
   if(hadWidget){
     hideWidget({restore:false});
@@ -202,7 +209,7 @@ function sessionMetadata(a) {
   a.state.sessionId=store.activeId;a.state.sessions=store.entries;a.state.stopHotkey={...hotkey};
 }
 function newAssistant(){
-  const rootDir=store.activeRoot,nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
+  const rootDir=store.activeRoot;
   const w=windowRef;
   const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir}),voice:new Voice({nativeDir})};
   let next=null;
@@ -224,6 +231,7 @@ function newAssistant(){
     usageLedger:new UsageLedger({file:join(rootDir,'usage.json')}),
     emit:event=>{if(next&&assistant===next&&!w.isDestroyed()&&!w.webContents.isDestroyed()&&!quitting){
       w.webContents.send('gb:event',event);publishWidget(next,event);
+      if(deviceViewer&&event.type==='state')deviceCheck?.refresh();
     }},
     attachments:new Attachments({root:join(rootDir,'attachments'),memoryImages:true,protectedDir:join(base,'account'),normalizer:async contents=>{
       let image=nativeImage.createFromBuffer(contents);
@@ -286,9 +294,23 @@ async function transition(name,id){
 async function request(name,p={}) {
   if(sessionFatal&&name!=='state'&&name!=='stop')throw Error('Restart Glidebridge to recover the local chat index.');
   if(sessionChange&&name!=='state'&&name!=='stop')throw Error('A chat change is in progress.');
+  if(deviceCheck?.active&&!deviceAllowedWhileChecking.has(name))
+    throw Error('Stop the device check before doing something else.');
   const canPick=()=>{if(!windowRef||windowRef.isDestroyed())throw Error('Window unavailable.');};
   switch(name){
     case 'state':return assistant.snapshot();
+    case 'readDeviceCheck':
+      deviceViewer=true;
+      return deviceCheck.snapshot();
+    case 'checkDesktop':
+      if(!deviceViewer)throw Error('Open Device check first.');
+      return deviceCheck.screen();
+    case 'startMicCheck':
+      if(!deviceViewer)throw Error('Open Device check first.');
+      return deviceCheck.microphone(p.language??assistant.state.voiceLanguage);
+    case 'stopDeviceCheck':
+      if(p.close===true)deviceViewer=false;
+      return deviceCheck.stop();
     case 'newSession':case 'switchSession':case 'clearSession':return transition(name,p.id);
     case 'renameSession':{
       if(typeof p.label!=='string'||[...p.label.trim()].length>100||!p.label.trim())throw Error('Enter a title of up to 100 characters.');
@@ -416,13 +438,27 @@ async function boot(){
   secureWindow(w);
   w.webContents.on('render-process-gone',()=>{trace?.stop('app-error');stop({restore:false});app.quit();});
   w.on('close',()=>{stop({restore:false});});
-  w.on('minimize',()=>{if(assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images&&assistant?.model?.tools)stop();});
+  w.on('minimize',()=>{if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images&&assistant?.model?.tools)stop();});
   w.on('closed',()=>{windowRef=null;app.quit();});
   diagnostics=new Diagnostics({dir:base});diagnostics.record({stage:'app-start'});
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
   adapters=demo?demoAdapter():{provider:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace})};
   assistant=newAssistant();
+  // Rehearsal never uses the assistant's native action anchor, selected
+  // model, sign-in, draft or chat. The fixed probe has no output pixels.
+  const probeWindows=demo?null:new Windows({nativeDir});
+  deviceCheck=new DeviceCheck({
+    demo, voice:demo?adapters.voice:new Voice({nativeDir,duration:25000}),
+    desktop:({signal})=>checkDesktop({windows:probeWindows,signal,demo}),
+    available:()=>!quitting&&!sessionFatal&&!sessionChange&&!widgetRef&&!widgetStarting&&
+      !!assistant&&!assistant.main&&!assistant.activeWorkers()&&assistant.state.voice==='off'&&!assistant.state.authBusy,
+    shortcut:()=>hotkey.effective,
+    emit:detail=>{
+      if(deviceViewer&&!quitting&&!w.isDestroyed()&&!w.webContents.isDestroyed())
+        w.webContents.send('gb:event',{type:'device-check',detail});
+    }
+  });
   const clock=setInterval(()=>{ if(!quitting&&!windowRef?.isDestroyed())assistant?.push(); },30000);
   clock.unref();
   ipcMain.handle('gb:request',async(ev,name,payload)=>{

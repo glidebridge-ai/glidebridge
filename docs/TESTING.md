@@ -1,18 +1,19 @@
 # What was tested
 
-**0.2.5 · Electron 42.11.4 · Windows x64 private preview**
+**0.2.6 development preview · Electron 42.11.4 · Windows x64**
 
 ## Automated verification on Linux
 
-- **131 Node tests passed, none skipped** with the optional speech fixtures present. A separate reviewer repeated the suite. This includes deterministic tests that simulate the model, microphone, display and timing, plus four optional tests exercising a real local CPU decoder.
-- **Fresh and migrated profiles** ran through the actual headless Electron Offline Demo. This covers separate widget IPC and Stop/Restore, stop-key settings, chat search and naming, voice queue and expiry UI, first spoken screenshot, typed messages without automatic capture, citations, trace comparisons and media continuity. Model, account, OS input and hardware are simulated. The Windows ZIP also contains these demonstration screenshots under `docs`; no user session or personal audio is included.
-- Additional isolated renderer checks exercised compact, light/dark, English and right-to-left content, keyboard navigation, receipts and widget state. The visuals are not Windows screenshots.
-- Intercepted outgoing requests verified authorized image bytes and positions across tool follow-ups, text, restart and compaction. Separate tests cover cache counters, request prefix comparisons, omitted trace ranges, media tampering, no other chat’s media, tool cancellation and no fallback to other providers.
-- Mono compiled the Windows helpers and practice form. Local fixtures exercise geometry, protected masks, crop origins, editable-control matching with a **simulated** provider and comparison of matching screenshot regions. Windows UI Automation, Windows audio, PowerShell and actual input routing were **not** exercised.
+- **154 Node tests passed, none skipped** with the optional speech fixtures present. The independent review passed the default suite with four optional tests skipped. Most tests simulate the model, microphone and desktop; four optional tests exercise a real local CPU decoder.
+- **Fresh and migrated profiles** ran through the actual headless Electron Offline Demo. It checked isolated display and mic rehearsal, Stop without chat or provider writes, first reply text rendered during the open request, and separately labeled run timings. The demo also covered retained images, trace comparisons, the simulated tool loop and the hands-free widget. Its model, account and hardware are simulated.
+- Separate renderer tests exercised visible levels and transcripts, Stop/close, compact, light/dark, right-to-left content, keyboard navigation and receipts. The demonstration PNGs in the test ZIP are rendered on Linux, not Windows.
+- Intercepted requests verified that authorized image bytes and positions stay stable before compaction. Tests also cover cache counters, omitted trace ranges, media isolation, tool cancellation and no switch to another provider.
+- The previously Mono-compiled Windows helpers exercise geometry and editable-control matching with a simulated provider. The new adapter fixture checks a metadata-only sample and confirms the prior action anchor is not changed. Native Windows UI Automation, audio, PowerShell and input were not exercised.
+- Seven Python bootstrap guard tests and pinned `actionlint` passed. Publisher ZIPs passed digest and layout checks. The [Windows CI recipe](CI.md) is ready to run, but no GitHub or real Windows run is part of this local report.
 
 ## Real speech fixture, not a microphone test
 
-Linux x64 CPU, whisper.cpp 1.8.3, multilingual base model and Silero VAD. The resident C# decoder ran under Mono. A synthetic 2.01-second English sentence (“The library is open today”) was recognized. In a single run with five paired repeats:
+Linux x64 CPU, whisper.cpp 1.8.3, multilingual base model and Silero VAD. The resident C# decoder ran under Mono. A synthetic 2.01-second English sentence (“The library is open today”) was recognized again on 0.2.6. These timings are the earlier 0.2.5 baseline with five paired repeats, not a new speed comparison:
 
 | Path | Decode times in milliseconds | Median |
 | --- | --- | ---: |
@@ -32,7 +33,7 @@ Follow [build steps](BOOTSTRAP.md). Without test fixtures, `npm test` skips four
 The unsigned installer uses a 32-bit NSIS bootstrapper for a 64-bit application. The packaging checks compare the app archive to source, the pinned offline payload to its SHA-256 manifest and the installer’s decompressed blocks to unpacked files. They also check NSIS CRC, both ZIPs and their embedded source bytes. They verify integrity, not publisher identity or Windows behavior. Compare the installer with the delivery checksum from the extracted folder:
 
 ```powershell
-Get-FileHash .\Glidebridge-0.2.5-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Glidebridge-0.2.6-Setup-x64.exe -Algorithm SHA256
 ```
 
 ## Still pending

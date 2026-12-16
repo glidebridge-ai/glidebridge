@@ -7,6 +7,7 @@ import {decode,toolset,instructions} from './tools.mjs';
 import {runBatch,canReobserveAbsentEffect} from './batch.mjs';
 import {compactIfNeeded,toInput,untrusted} from './context.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
+import {TurnTiming} from './turn-timing.mjs';
 
 const maxTurns=24, maxParallel=4, maxRequestImages=30*1024*1024;
 const hiddenMedia=(id,description,bytes,attachmentId)=>event('media',description,{hidden:true,mediaId:id,
@@ -73,8 +74,10 @@ const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
   typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
 const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false}) {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now()}) {
     this.onVoiceStop=onVoiceStop;
+    this.clock=clock;
+    this.timing=null;
     this.root=root;this.sessionId=sessionId;this.usageLedger=usageLedger;this.diagnostics=diagnostics;this.onFirstMessage=onFirstMessage;this.traceStatus=traceStatus;
     this.provider={...provider,run:async request=>{
       const requestId=randomUUID(),{messageId,requestKind,...options}=request;
@@ -145,6 +148,7 @@ export class Assistant {
   get model(){return this.state.models.find(m=>m.id===this.state.model);}
   snapshot(){
     return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
+      timing:this.timing?.snapshot()??null,
       workers:Array.from(this.pool.values(),({id,model,status})=>({id,model,status}))};
   }
   push(){this.emit({type:'state',state:this.snapshot()});}
@@ -283,7 +287,7 @@ export class Assistant {
           if(this.onVoiceStop)this.onVoiceStop();else this.stop();
           return;
         }
-        try{this.send(text,{voice:true});}
+        try{this.send(text,{voice:true,voiceDecodeMs:this.state.voiceDetail.status==='recognized'?this.state.voiceDetail.decodeMs:undefined});}
         catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
       }
     }})).catch(err=>{
@@ -307,13 +311,14 @@ export class Assistant {
     this.state.desktop=false;this.micOff();
     const waiting=this.queue.length;
     this.queue=[];
-    if(this.main){this.main.hard.abort();this.main.control.abort();}
+    if(this.main){this.main.timing.finish('stopped');this.main.hard.abort();this.main.control.abort();}
     for(const worker of this.pool.values())worker.control?.abort();
     if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
-  send(value,{voice=false,dictated=false,skills=[],webSearch=false}={}) {
-    const spokenAt=voice?performance.now():null;
+  send(value,{voice=false,dictated=false,skills=[],webSearch=false,voiceDecodeMs}={}) {
+    const submittedAt=this.clock();
+    const spokenAt=voice?submittedAt:null;
     requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
     requireThat(typeof value==='string'&&value.trim().length>0&&value.length<=32000,'Enter a message of up to 32,000 characters.');
     requireThat(this.queue.length<6,'Six steering messages are already queued.');
@@ -349,8 +354,8 @@ export class Assistant {
     selected?.commit();
     const firstVoiceScreen=voice&&this.voiceArm?.available?this.voiceArm.epoch:null;
     if(firstVoiceScreen!=null)this.voiceArm.available=false;
-    this.queue.push({entry:e,files:selected?.files??[],mediaIds:mediaEvents.map(e=>e.mediaId),skills:skills.slice(0,5),webSearch,
-      ...(voice?{spokenAt,voiceNumber:++this.voiceOrdinal}:{}),
+    this.queue.push({entry:e,files:selected?.files??[],mediaIds:mediaEvents.map(e=>e.mediaId),skills:skills.slice(0,5),webSearch,submittedAt,
+      ...(voice?{spokenAt,voiceDecodeMs,voiceNumber:++this.voiceOrdinal}:{}),
       firstVoiceScreen,screenEpoch:this.state.sendScreen?this.screenEpoch:null});
     if(previous){
       previous.steered=true;
@@ -363,19 +368,24 @@ export class Assistant {
     if(this.main||!this.queue.length)return;
     const queued=this.queue.splice(0); // A single next request incorporates all queued user messages in order.
     const control=new AbortController(),hard=new AbortController();
-    const job={control,hard,steered:false};
+    const last=queued.at(-1);
+    const timing=new TurnTiming({clock:this.clock,start:last.submittedAt,voiceDecodeMs:last.voiceDecodeMs});
+    const job={control,hard,timing,steered:false};
+    this.timing=timing;
     this.main=job;this.state.notice='';this.state.noticeDetails='';this.push();
     const task=this.loop({model:this.model,history:this.history,signal:control.signal,hardSignal:hard.signal,
-      cwd:this.state.workspace,newEntries:queued,messageId:queued.at(-1).entry.id});
+      cwd:this.state.workspace,newEntries:queued,messageId:last.entry.id,timing});
     this.pending=task.catch(err=>{
       this.draft=null;
       if (!control.signal.aborted) {
+        timing.finish('error');
         const msg=errorText(err);this.note(msg,'error',errorDetails(err));
         try{this.record(this.history,event('system',msg));}catch{/* Preserve the original disk error. */}
       }else if(job.steered&&!hard.signal.aborted) {
         this.record(this.history,event('system','The preceding turn ended at a safe boundary for a newer user message. Do not restart its unstarted steps. Inspect completed results.'));
       }
-    }).catch(e=>this.note(errorText(e))).finally(()=>{
+    }).catch(e=>{timing.finish('error');this.note(errorText(e));}).finally(()=>{
+      timing.finish(hard.signal.aborted?'stopped':job.steered?'steered':'completed');
       this.main=null;this.draft=null;this.state.desktop=false;
       if(this.queue.length)this.start();
       else this.push();
@@ -410,16 +420,18 @@ export class Assistant {
       .catch(err=>this.note(errorText(err)));
     return worker.id+' started. Results will appear in the main chat.';
   }
-  async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId}) {
+  async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId,timing=null}) {
     if(worker)this.record(history,event('user',text));
     // Timing only, scoped to the newest instruction responsible for this
     // turn. No identifiers, transcript, paths or timestamps enter the prompt.
     const spoken=newEntries.at(-1),milestones=new Set();
     const mark=phase=>{
-      if(spoken?.spokenAt==null||milestones.has(phase))return;
-      milestones.add(phase);
-      this.diagnostics?.record({stage:'voice-turn',phase,ordinal:spoken.voiceNumber,
-        elapsedMs:Math.max(0,Math.round(performance.now()-spoken.spokenAt))});
+      if(spoken?.spokenAt!=null&&!milestones.has(phase)){
+        milestones.add(phase);
+        this.diagnostics?.record({stage:'voice-turn',phase,ordinal:spoken.voiceNumber,
+          elapsedMs:Math.max(0,Math.round(this.clock()-spoken.spokenAt))});
+      }
+      return timing?.mark(phase);
     };
     mark('accepted');
     let reportOnly=false,desktopFailures=0,proactiveRecovered=false;
@@ -533,12 +545,18 @@ export class Assistant {
         ...scoped,...(this.mediaStore?[]:attached)];
       signal.throwIfAborted();
       const draft=event('assistant','');
-      if(!worker){this.draft=draft;report('');}
       mark('request');
+      if(!worker){
+        // A renderer creates its streaming row from the snapshot. Publish the
+        // empty draft before any delta; otherwise the first chunks can arrive
+        // with an unknown message ID and be invisible until completion.
+        this.draft=draft;this.push();
+      }
       const result=await this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch:webSearch&&!reportOnly,requestKind:worker?'worker':turn===0?'chat':'follow-up',
         onDelta:piece=>{
           if(signal.aborted||worker)return;
-          if(piece)mark('first-text');
+          if(typeof piece!=='string'||!piece)return;
+          if(piece.trim()&&mark('first-text'))this.push();
           draft.text+=piece;this.emit({type:'delta',id:draft.id,text:piece});
         }});
       signal.throwIfAborted();
@@ -546,6 +564,7 @@ export class Assistant {
       if(!worker){this.draft=null;this.state.usage=usage;}
       const calls=result.calls??[];
       if(result.text?.trim()){
+        if(!worker)mark('first-text');
         const citations=webSearch&&Array.isArray(result.citations)?result.citations.filter(isTrustedCitation).slice(0,32):[];
         this.record(history,event('assistant',result.text,citations.length?{citations}:{}));
       }

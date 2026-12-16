@@ -1,28 +1,24 @@
 # Glidebridge
 
-Glidebridge is an independent Windows alternative to OpenAI Skydive. Talk or type to ask it to inspect a file, fill a form, or explain what is on your screen.
+An independent Windows alternative to OpenAI Skydive. Talk or type to work with files, fill a form, or ask about your screen. Sign in with ChatGPT on an eligible plan. No API key.
 
-**Sign in with ChatGPT. No API key required.** Availability depends on your ChatGPT plan and model.
+**0.2.6 development preview · Windows 11 x64 · Noncommercial only**
 
-**0.2.5 · Windows 11 x64 · Noncommercial preview**
+Not an OpenAI product or a port of Skydive. Windows hardware and account testing is still required.
 
-Independent, noncommercial project. Not an OpenAI product. The installer is unsigned. Live Windows and ChatGPT account tests are still pending.
+## Get started
 
-## Quick start
+1. If you received a trusted test ZIP, extract it and compare the installer's hash with `SHA256SUMS.txt`. Read the [bundled DevKit license](vendor/siwc/LICENSE). The installer is unsigned. No administrator access is needed. [Build from source](docs/BOOTSTRAP.md) if you prefer.
+2. Open **Glidebridge Offline Demo**. Try “Select the sample tab.” Nothing is sent or performed on your desktop.
+3. In **Glidebridge**, choose **Try it safely** or **Preferences → Device check**. Test your mic and screen without signing in.
+4. To use a live model, **Sign in** and approve ChatGPT plan usage.
 
-1. Extract the Windows ZIP. Upgrading? Close both modes, back up `%APPDATA%\Glidebridge` and `%APPDATA%\Glidebridge Demo`, then uninstall the previous version.
-2. Check `SHA256SUMS.txt`, read the [bundled DevKit license](vendor/siwc/LICENSE), and run **Glidebridge-0.2.5-Setup-x64.exe** if trusted. No administrator access required.
-3. Open **Glidebridge Offline Demo** from Start. Try “Select the sample tab.” It simulates the whole task.
-4. For real work, open **Glidebridge**, choose **Sign in**, allow ChatGPT plan usage and select a model. No API key or separate paid fallback.
+## Talk or type
 
-## Your first task
+- **Microphone** writes an editable draft. Review names, numbers and Persian text before sending.
+- **Hands-free** sends final transcripts. Its first instruction includes a screenshot. Microphone audio stays on your PC.
+- **Stop** or the configured shortcut interrupts work. It cannot undo input already sent.
 
-Use a test profile with no sensitive files or windows. PowerShell and desktop actions run with your Windows permissions, without per-command approval. **This is not a sandbox.**
+Use a disposable Windows profile for tests. Desktop and PowerShell tools have your ordinary Windows access, without per-step prompts. **This is not a sandbox.**
 
-- **Microphone** writes an editable draft. Choose your language in Preferences. Review names and Persian text carefully.
-- **Hands-free** sends finalized text automatically. The first instruction includes a screenshot. Audio stays local; text and shared images go to OpenAI.
-- **Stop** or **Ctrl+Alt+Backspace** interrupts work. Check the active shortcut in Preferences. Stop cannot undo completed actions.
-
-No speech? Check the default input and microphone permissions, then try **English** or **Persian** instead of Automatic.
-
-[User guide](docs/GUIDE.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Test results](docs/TESTING.md)
+[Guide and upgrades](docs/GUIDE.md) · [Examples](docs/WORKFLOWS.md) · [Windows checks](docs/BENCHMARK.md) · [Tests and CI](docs/TESTING.md)

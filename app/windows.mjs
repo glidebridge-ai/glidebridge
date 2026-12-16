@@ -7,6 +7,7 @@ const system = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
 const powershell = win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const FRAME_MS = 45_000
 const SHELL_LIMIT = 32_000
+export const DESKTOP_PROBE_EDGE = 32
 
 // Fixed hosts: neither command text nor desktop payloads are in the command line.
 // Use the inherited token and PowerShell policy; never prompt for elevation.
@@ -44,7 +45,20 @@ try {
     $v = @{displays=[GlideDesktop]::Displays()}
   } elseif ($q.op -eq 'capture') {
     $r = $q.region
-    $v = [GlideDesktop]::Capture($q.displayId, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid)
+    if ($q.probe -eq $true -and
+        ($null -eq $r -or $q.displayId -notmatch '^display-[0-9]{1,6}$' -or $r.x -ne 0 -or $r.y -ne 0 -or
+         $r.width -lt 1 -or $r.width -gt ${DESKTOP_PROBE_EDGE} -or $r.height -lt 1 -or $r.height -gt ${DESKTOP_PROBE_EDGE})) {
+      throw 'Desktop check must use the small display test area.'
+    }
+    $id = $q.displayId
+    if ($q.probe -eq $true) { $id = $null } # Probe the current primary, not a display that recently lost that role.
+    $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid)
+    if ($q.probe -eq $true) {
+      if (-not $v.display.primary -or $v.display.id -ne $q.displayId) { throw 'The primary display changed; try again.' }
+      if ($v.excludedRegions.Length -ne 0) { throw 'The desktop test area is covered by Glidebridge.' }
+      # The PNG never leaves this disposable PowerShell process.
+      $v = @{width=$v.width; height=$v.height}
+    }
   } elseif ($q.op -eq 'inspect' -or $q.op -eq 'act' -or $q.op -eq 'observe') {
     $f = $q.frame
     $r = $f.region
@@ -356,9 +370,18 @@ export class Windows {
     return displays
   }
 
-  async capture({ displayId, region, signal, confirmation, fps = 1 } = {}) {
+  async capture({ displayId, region, signal, confirmation, fps = 1, probe = false } = {}) {
     if (displayId != null && !validId(displayId)) throw Error('Invalid display ID.')
     if (this.#busy) throw Error('Another desktop operation is in progress.')
+    if (probe === true) {
+      const r = crop(region, DESKTOP_PROBE_EDGE)
+      if (r.x || r.y || !validId(displayId) || confirmation != null) throw Error('Invalid desktop check area.')
+      // Diagnostic evidence must never mint, replace, or consume an action anchor.
+      const result = await this.#desktop({op:'capture',displayId,region:r,probe:true},signal)
+      if (signal?.aborted) throw abortError()
+      if (result.width!==r.width || result.height!==r.height) throw Error('Invalid desktop check dimensions.')
+      return {width:r.width,height:r.height}
+    }
     const baseline = confirmation ? this.#frame(confirmation,signal) : null
     const requested = { displayId:displayId ?? baseline?.displayId ?? null, region:region==null ? null : crop(region) }
     const waitMs = confirmation?.waitForChangeMs ?? 0

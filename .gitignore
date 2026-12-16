@@ -11,3 +11,8 @@ coverage/
 *.key
 *.tmp
 .DS_Store
+
+# Verified build-time speech payload (license and hashes are tracked)
+native/whisper/*.bin
+native/whisper/*.dll
+__pycache__/
