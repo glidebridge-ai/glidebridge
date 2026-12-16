@@ -67,7 +67,7 @@ class WindowsInputsTest(unittest.TestCase):
         reparse.create_system = 0
         reparse.external_attr = 0x400
         for names in (
-            ["../escape"], ["/escape"], ["C:/escape"], [r"Release\escape"], ["inner/file:stream"],
+            ["../escape"], ["/escape"], ["C:/escape"], ["inner/file:stream"],
             ["NUL.txt"], ["some/CON"], ["safe/evil."], ["file "], ["ab//cd"], ["a", "a/nested"],
             ["A/one", "a/two"], ["ReadMe", "README"], [link], [reparse],
         ):
@@ -79,6 +79,18 @@ class WindowsInputsTest(unittest.TestCase):
         path.write_bytes(zip_contents([("big.bin", bytes(9000))]))
         with self.assertRaisesRegex(ValueError, "budget"):
             unpack(path, self.out, max_expanded=8192)
+        self.assertFalse(self.out.exists())
+
+    def test_archive_entry_with_literal_backslash_is_rejected(self):
+        # On Windows, ZipInfo normalizes names passed to writestr. Replace the
+        # same-length name in both headers to exercise the actual on-disk input.
+        data = zip_contents([("Release/entry", b"fixture")])
+        self.assertEqual(data.count(b"Release/entry"), 2)
+        data = data.replace(b"Release/entry", br"Release\entry")
+        with ZipFile(BytesIO(data)) as archive:
+            self.assertEqual(archive.infolist()[0].orig_filename, r"Release\entry")
+        with self.assertRaises(ValueError):
+            unpack(self.stage(data), self.out, max_expanded=8192)
         self.assertFalse(self.out.exists())
 
     def test_transport_refuses_insecure_or_credential_urls(self):
