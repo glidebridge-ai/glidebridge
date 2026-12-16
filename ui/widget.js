@@ -1,0 +1,108 @@
+'use strict';
+const byId = id => document.getElementById(id);
+const widget = byId('widget');
+const restore = byId('widgetRestore');
+const stop = byId('widgetStop');
+const statusText = byId('widgetStatus');
+const details = byId('widgetDetail');
+const meter = byId('widgetLevel');
+const labels = {
+  starting:'Starting microphone…', listening:'Listening', transcribing:'Transcribing locally…',
+  acting:'Working…', paused:'Not ready', error:'Hands-free paused',
+  waiting:'Listening', ready:'Listening', speech:'Speech detected', audio:'Listening',
+  recognized:'Speech recognized', rejected:'Not recognized', queued:'Speech queued',
+  expired:'5-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off'
+};
+let busy = false;
+let revision = 0;
+const bars = Array.from(byId('wave').querySelectorAll('path'));
+let levels = bars.map(() => 0);
+let expiresAt = 0;
+let timer;
+function tick() {
+  const seconds = Math.max(0, Math.ceil((expiresAt-Date.now())/1000));
+  const remaining = byId('widgetTimer');
+  remaining.hidden = !seconds;
+  if (!seconds) { clearInterval(timer); timer = undefined; return; }
+  text(remaining, Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0'));
+  remaining.classList.toggle('lowTime',seconds <= 30);
+  remaining.title = 'Time left before the microphone turns off';
+  if (timer == null) timer = setInterval(tick,1000);
+}
+// Rolling meter readings only. Never synthesize movement when no signal is observed.
+function waveform(measured,level) {
+  byId('wave').toggleAttribute('hidden',!measured);
+  if (!measured) { levels.fill(0); return; }
+  levels.push(level);
+  levels.shift();
+  bars.forEach((path,i) => {
+    const half = Math.round(1 + levels[i] * .105);
+    path.setAttribute('d','M' + (i*4 + 2) + ' ' + (13-half) + 'V' + (13+half));
+  });
+}
+const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
+function render(next) {
+  const limit = next?.code === 'expired' || next?.code === 'queue-full';
+  const code = limit ? next.code : Object.hasOwn(labels,next?.status) ? next.status : 'paused';
+  const finished = ['error','expired','queue-full','stopped'].includes(code);
+  const measured = next?.active === true && !finished && Number.isFinite(next?.level);
+  const depth = Number.isSafeInteger(next?.depth) && next.depth > 0 ? next.depth : 0;
+  const level = measured ? Math.max(0,Math.min(100,next.level)) : 0;
+  const shortcut = typeof next?.shortcut === 'string' ? next.shortcut : '';
+  const detail = typeof next?.detail === 'string' ? next.detail : '';
+  const update = typeof next?.update === 'string' ? next.update : '';
+  const secondary = finished || ['paused','queued','rejected'].includes(code) ? detail || update :
+    update || detail || 'On-device microphone';
+  widget.dataset.status = code;
+  widget.classList.toggle('signal', measured && level > 0);
+  widget.classList.toggle('finished',finished);
+  const headline = code === 'queued' && depth ?
+    depth + (depth === 1 ? ' phrase queued' : ' phrases queued') : labels[code];
+  text(statusText,headline);
+  expiresAt = !finished && Number.isFinite(next?.expiresAt) ? next.expiresAt : 0;
+  tick();
+  waveform(measured,level);
+  byId('widgetShortcut').hidden = !shortcut;
+  text(byId('widgetShortcut'),shortcut);
+  text(details,secondary);
+  details.title = secondary;
+  meter.hidden = !measured;
+  meter.value = level;
+  const label = 'Stop hands-free and return to chat';
+  stop.title = label + (shortcut ? ' · ' + shortcut : '');
+  stop.setAttribute('aria-label', label);
+  stop.setAttribute('aria-keyshortcuts', 'Escape' + (shortcut ? ' ' + shortcut.replace('Ctrl','Control') : ''));
+}
+async function request(action) {
+  if (busy) return;
+  busy = true;
+  restore.disabled = stop.disabled = true;
+  try {
+    const result = await window.bridge.call(action);
+    if (result?.ok === false) throw Error('Could not return to chat.');
+  } catch {
+    render({status:'error',detail:'Could not return to chat. Use the global Stop shortcut or try again.'});
+  } finally {
+    busy = false;
+    restore.disabled = stop.disabled = false;
+  }
+}
+restore.onclick = () => request('restoreMain');
+stop.onclick = () => request('stopHandsfree');
+document.addEventListener('keydown',event => {
+  if (event.key === 'Escape' && !event.repeat) {event.preventDefault(); request('stopHandsfree');}
+});
+(async () => {
+  try {
+    const unsubscribe = window.bridge.listen(event => {
+      if (event.type !== 'state') return;
+      revision++;
+      render(event.state);
+    });
+    if (typeof unsubscribe === 'function') window.addEventListener('unload',unsubscribe,{once:true});
+    const snapshot = await window.bridge.call('state');
+    if (!revision) render(snapshot);
+  } catch {
+    render({status:'error',detail:'The hands-free controls could not connect to Glidebridge.'});
+  }
+})();

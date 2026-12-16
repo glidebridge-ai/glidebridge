@@ -1,0 +1,78 @@
+{
+  "name": "glidebridge",
+  "productName": "Glidebridge",
+  "description": "A private, chat-first desktop assistant for Windows",
+  "version": "0.2.5",
+  "private": true,
+  "type": "module",
+  "main": "app/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "demo": "electron . --demo",
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "electron . --demo --smoke",
+    "pack:win": "electron-builder --win dir --x64 --publish never",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "setup:win": "node tools/installer.cjs"
+  },
+  "dependencies": {
+    "jose": "^6.1.0",
+    "openai": "^7.21.0",
+    "proper-lockfile": "^4.1.2"
+  },
+  "devDependencies": {
+    "@electron/asar": "3.2.18",
+    "electron": "42.11.4",
+    "electron-builder": "26.0.12",
+    "resedit": "1.7.2",
+    "pe-library": "0.4.1"
+  },
+  "build": {
+    "appId": "app.glidebridge.desktop",
+    "asar": true,
+    "files": [
+      "app/**",
+      "ui/**",
+      "vendor/siwc/**",
+      "!vendor/siwc/**/*.map",
+      "!vendor/siwc/**/*.ts"
+    ],
+    "extraResources": [
+      {
+        "from": "native",
+        "to": "native"
+      },
+      {
+        "from": "vendor/siwc",
+        "to": "notices",
+        "filter": [
+          "LICENSE",
+          "THIRD_PARTY_NOTICES.md"
+        ]
+      },
+      {
+        "from": "README.md",
+        "to": "README.md"
+      },
+      {
+        "from": "docs",
+        "to": "docs",
+        "filter": [
+          "**/*.md",
+          "**/*.txt"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "ui/glidebridge.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "runAfterFinish": false,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

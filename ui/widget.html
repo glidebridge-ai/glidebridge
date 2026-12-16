@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'; worker-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glidebridge hands-free</title>
+  <link rel="stylesheet" href="widget.css">
+  <script defer src="widget.js"></script>
+</head>
+<body>
+  <main id="widget">
+    <div class="mark" aria-hidden="true">
+      <img src="mark.svg" alt="" width="22" height="22">
+      <svg id="wave" viewBox="0 0 36 26" hidden>
+        <path/><path/><path/><path/><path/><path/><path/><path/><path/>
+      </svg>
+    </div>
+    <div class="widgetReadout">
+      <div class="readoutLine">
+        <span id="widgetSignal" aria-hidden="true"></span>
+        <strong id="widgetStatus" role="status">Not ready</strong>
+        <span id="widgetTimer" hidden></span>
+      </div>
+      <p id="widgetDetail" dir="auto">Waiting for the app…</p>
+      <progress id="widgetLevel" max="100" value="0" aria-label="Microphone input level" hidden></progress>
+    </div>
+    <div class="widgetActions">
+    <button id="widgetRestore" type="button" title="Restore chat and stop hands-free" aria-label="Restore chat and stop hands-free">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg>
+      <span>Restore</span>
+    </button>
+    <button id="widgetStop" type="button" title="Stop hands-free" aria-label="Stop hands-free">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
+      <span>Stop</span>
+    </button>
+    <kbd id="widgetShortcut" hidden></kbd>
+    </div>
+  </main>
+</body>
+</html>

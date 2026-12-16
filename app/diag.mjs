@@ -1,0 +1,91 @@
+import {appendFileSync,lstatSync,mkdirSync,renameSync,unlinkSync} from 'node:fs';
+import {dirname,join,resolve} from 'node:path';
+import catalog from './capabilities.json' with {type:'json'};
+import {usageFieldStatus} from './usage.mjs';
+
+const routes=new Set(['siwc-http-v1','offline']);
+const requestKinds=new Set(['chat','worker','summary','follow-up']);
+const models=new Set(Object.keys(catalog['chatgpt-plan'].models));
+function providerUsage({usage,model,route,requestKind,cacheKeySent,cacheRetentionSent}){
+  const known=typeof model==='string'&&model.length<=64&&
+    models.has(model.replace(/-\d{4}-\d{2}-\d{2}$/,''));
+  return {fields:usageFieldStatus(usage),
+    ...(known?{model}:{}),
+    ...(routes.has(route)?{route}:{}),
+    ...(requestKinds.has(requestKind)?{requestKind}:{}),
+    ...(typeof cacheKeySent==='boolean'?{cacheKeySent}:{}),
+    ...(typeof cacheRetentionSent==='boolean'?{cacheRetentionSent}:{})};
+}
+
+const stages=new Set([
+  'app-start','renderer-load','session-switch','session-reset','session-create',
+  'provider-request','provider-usage','provider-error','stream-error','voice-error','app-error',
+  'provider-connect','provider-response','provider-stream','provider-first-token',
+  'auth','desktop-capture','desktop-batch','powershell','guard','voice','voice-turn','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+]);
+const codes=new Set([
+  'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
+  'ENOTFOUND','EAI_AGAIN','ABORT_ERR','ERR_ABORTED','ERR_NETWORK','UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET','auth','timeout','network','aborted','interrupted','rate-limit','low-confidence','no-match','too-long','language','microphone','model','runtime','cpu','asset-integrity','engine','helper','startup-timeout',
+  'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail'
+]);
+function voiceStat(input){
+  const safe={};
+  if(['resident','cli'].includes(input.backend))safe.backend=input.backend;
+  if(['recognized','rejected','error','stopped'].includes(input.status))safe.event=input.status;
+  for(const key of ['decodeMs','queueMs','afterQuietMs','warmupMs','depth'])
+    if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=(key==='depth'?3:300000))safe[key]=input[key];
+  if(typeof input.overlapped==='boolean')safe.overlapped=input.overlapped;
+  return safe;
+}
+function voiceTurn({ordinal,phase,elapsedMs}){
+  if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>1_000_000||
+     !Number.isSafeInteger(elapsedMs)||elapsedMs<0||elapsedMs>3_600_000||
+     !['accepted','request','first-text','first-desktop-input','first-final-view'].includes(phase))return {};
+  return {ordinal,phase,elapsedMs};
+}
+function dirSafe(path){
+  const parent=dirname(path);
+  return (parent===path||dirSafe(parent))&&lstatSync(path,{throwIfNoEntry:false})?.isDirectory();
+}
+function file(path){
+  const s=lstatSync(path,{throwIfNoEntry:false});
+  if(s&&(!s.isFile()||s.nlink!==1))throw Error('Unsafe diagnostic file');
+  return s;
+}
+export class Diagnostics{
+  constructor({dir,maxBytes=128*1024}={}){
+    try{
+      if(typeof dir==='string'&&dir){
+        this.dir=resolve(dir);
+        this.maxBytes=Number.isSafeInteger(maxBytes)&&maxBytes>=180&&maxBytes<=1024*1024?
+          maxBytes:128*1024;
+      }
+    }catch{} // diagnostics must never affect startup or control flow
+  }
+  get path(){return this.dir?join(this.dir,'diagnostics.jsonl'):null;}
+  record(input={}){
+    try{
+      if(!this.dir||!dirSafe(dirname(this.dir)))return;
+      if(!lstatSync(this.dir,{throwIfNoEntry:false}))mkdirSync(this.dir,{mode:0o700});
+      if(!dirSafe(this.dir))return;
+      const {stage,code,retryable,status}=input??{};
+      const line=JSON.stringify({
+        at:new Date().toISOString(),stage:stages.has(stage)?stage:'unknown',
+        ...(stage==='provider-usage'?providerUsage(input):{}),
+        ...(stage==='voice'?voiceStat(input):{}),
+        ...(stage==='voice-turn'?voiceTurn(input):{}),
+        ...(codes.has(code)?{code}:{}),
+        ...(typeof retryable==='boolean'?{retryable}:{}),
+        ...(Number.isInteger(status)&&status>=100&&status<=599?{status}:{})
+      })+'\n';
+      if(Buffer.byteLength(line)>this.maxBytes)return;
+      const prev=join(this.dir,'diagnostics.previous.jsonl'),current=file(this.path);
+      if((current?.size??0)+Buffer.byteLength(line)>this.maxBytes){
+        if(file(prev))unlinkSync(prev);
+        renameSync(this.path,prev);
+      }
+      appendFileSync(this.path,line,{mode:0o600});
+    }catch{} // unavailable, redirected, or read-only storage must not block chat
+  }
+}

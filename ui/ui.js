@@ -1,0 +1,1475 @@
+'use strict';
+
+// No network access or arbitrary HTML. The isolated preload owns all app operations.
+const $ = id => document.getElementById(id);
+const app = window.bridge;
+const composer = $('composer');
+const chat = $('conversation');
+const panel = $('panel');
+const previewDialog = $('previewDialog');
+const titles = {settings: 'Preferences', models: 'Choose a model', sessions: 'Chats', activity: 'Activity', handsfree: 'Hands-free', skills: 'Skills'};
+const pending = new Set();
+const displayed = new Map();
+let state;
+let activePanel;
+let follow = true;
+let modelSignature = '';
+let attachmentSignature = '';
+let skillChipsSignature = '';
+let skillsSignature = '';
+let sessionSignature = '';
+let previewSequence = 0;
+let usageTimer;
+let traceTimer;
+let lastTraceDeadline = null;
+let traceRefreshAt = 0;
+const traceOps = ['traceStart','traceStop','traceClear','traceOpen'];
+const drafts = new Map();
+const draftVoiceSources = new Map();
+let dictatedFragments = [];
+const sessionOps = ['newSession','switchSession','clearSession','renameSession'];
+const defaultHotkey = 'Ctrl+Alt+Backspace';
+let searchNext = false;
+let voiceModeRequested;
+let handsfreeDisclosed = false;
+const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on'};
+let lastNotice = '';
+let lastVoiceStatus = '';
+let voiceCulture = '';
+let lastVoiceFeedback = '';
+let lastVoiceFeedbackUntil = 0;
+let feedbackCode = '';
+let timerTick;
+let voiceReset;
+let rejectedSpeech = 0;
+let voiceLanguageSignature = '';
+let lookedUpLanguages = false;
+let frame;
+
+function node(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#' + name);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  return svg;
+}
+function show(id, visible) { $(id).hidden = !visible; }
+function setText(id, value) { if ($(id).textContent !== value) $(id).textContent = value; }
+function guide(text, error = false) {
+  $('panelNotice').textContent = text;
+  $('panelNotice').classList.toggle('error', error);
+  show('panelNotice', !!text && panel.open);
+}
+function notice(text, error = false, details = '') {
+  $('feedback').classList.toggle('error', error);
+  $('notice').textContent = text || '';
+  $('noticeDetails').open = false;
+  $('noticeDetailText').textContent = details;
+  show('noticeDetails', Boolean(text && details));
+  show('feedback', !!text);
+  guide(text || '', error);
+}
+async function call(name, payload, onSuccess) {
+  const key = name === 'microphone' && payload?.mode === 'off' ? 'micOff' : name;
+  if (pending.has(key)) return false;
+  pending.add(key);
+  controls();
+  try {
+    const result = await app.call(name, payload);
+    if (result?.ok === false) throw Error(result.error || 'The action could not be completed.');
+    onSuccess?.(result);
+    return true;
+  } catch (error) {
+    notice(error.message || String(error), true);
+    return false;
+  } finally {
+    pending.delete(key);
+    controls();
+  }
+}
+function currentModel() {
+  return state.models.find(model => model.id === state.model);
+}
+function canSearch() { const model = currentModel(); return model?.webSearch === true || model?.webSearchPotential === true; }
+function handsfreeActive() { return state?.voice === 'handsfree' || state?.widget?.active === true ||
+  (state?.voice === 'starting' && voiceModeRequested === 'handsfree'); }
+function hotkeyMatch(event) {
+  const shortcut = state?.stopHotkey?.effective ?? (!state?.stopHotkey ? defaultHotkey : null);
+  if (!shortcut) return false;
+  const parts = shortcut.toLowerCase().split('+');
+  const key = event.code === 'Space' || event.key === ' ' ? 'space' : event.key.toLowerCase();
+  return key === parts.at(-1) && event.ctrlKey === parts.includes('ctrl') && event.altKey === parts.includes('alt') &&
+    event.shiftKey === parts.includes('shift') && !event.metaKey;
+}
+function renderHotkey() {
+  const configured = state?.stopHotkey;
+  const requested = configured?.requested || defaultHotkey;
+  const effective = configured?.effective;
+  // The requested key may have failed but a prior key can still be active.
+  const registered = Boolean(effective);
+  const pendingSave = pending.has('setStopHotkey');
+  const select = $('stopHotkey');
+  if (!pendingSave && Array.from(select.options).some(option => option.value === requested)) select.value = requested;
+  select.disabled = pendingSave;
+  const status = pendingSave ? 'Updating shortcut…' :
+    !configured ? 'Use Stop or Esc in Glidebridge while the global shortcut is checked.' :
+    !registered ? 'No global shortcut registered. Use Stop or Esc in Glidebridge.' :
+    effective !== requested ? 'That shortcut was unavailable. Still using ' + effective + '.' :
+    'Active: ' + effective + '.';
+  setText('stopHotkeyStatus',status);
+  setText('handsfreeStopHint', registered ? 'To stop immediately, press ' + effective + ' or click Stop on the widget.' :
+    'To stop immediately, click Stop on the widget.');
+  $('stop').title = registered ? 'Stop (Esc or ' + effective + ')' : 'Stop (Esc)';
+  $('stop').setAttribute('aria-keyshortcuts',registered ? 'Escape ' + effective.replace('Ctrl','Control') : 'Escape');
+}
+function active() { return state?.busy || state?.workers.some(w => w.status === 'running'); }
+function canStop() { return state && (active() || state.desktop || state.voice !== 'off' || handsfreeActive()); }
+function sessionLock() {
+  if (sessionOps.some(key => pending.has(key))) return 'Updating chats…';
+  if (state.authBusy || pending.has('signIn') || pending.has('disconnect')) return 'Finish the account change first.';
+  if (active() || state.steering || pending.has('send')) return 'Stop the current tasks before changing chats.';
+  if (state.voice !== 'off') return 'Turn off the microphone before changing chats.';
+
+  if (pending.has('attachFiles') || pending.has('removeFile') || pending.has('selectSkill')) return 'Wait for the draft to finish updating.';
+  return '';
+}
+const languageNames = new Intl.DisplayNames(['en'],{type:'language',languageDisplay:'dialect'});
+function speakingLanguage(culture) {
+  if (!culture) return '';
+  try {
+    const name = languageNames.of(culture);
+    return name && name !== culture ? name + ' (' + culture + ')' : culture;
+  } catch { return culture; }
+}
+const voiceTrouble = {
+  runtime:'Local Whisper needs Microsoft’s Visual C++ x64 Redistributable. See the README for the official installer.',
+  cpu:'This processor does not support the local Whisper build. You can still type or use optional Win+H.',
+  language:'Choose Automatic, English, or Persian, then try again.',
+  model:'The bundled Whisper model could not be loaded. Check the local log or reinstall Glidebridge.',
+  microphone:'Check your default device in Windows Settings → System → Sound → Input, then allow desktop apps under Privacy & security → Microphone.',
+  'startup-timeout':'Local recognition took too long to start. Try again, or open the log in Preferences.',
+  helper:'The local speech helper could not start. Open the log in Preferences for details.',
+  engine:'Local recognition stopped unexpectedly. Try again, or open the log in Preferences.'
+};
+function showMicTime() {
+  const expiresAt = state?.voiceDetail?.expiresAt;
+  const seconds = Number.isFinite(expiresAt) ? Math.max(0,Math.ceil((expiresAt-Date.now())/1000)) : 0;
+  const running = state && state.voice !== 'off' && seconds > 0;
+  show('voiceTimer', running);
+  if (running) {
+    const time = Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+    setText('voiceTimer',time);
+    $('voiceTimer').title = time + ' left before the microphone turns off';
+    $('voiceTimer').classList.toggle('lowTime',seconds <= 30);
+    if (timerTick == null) timerTick = setInterval(showMicTime,1000);
+  } else {
+    clearInterval(timerTick);
+    timerTick = undefined;
+  }
+}
+function renderVoice() {
+  const {voice, voiceDetail:detail, demo} = state;
+  const status = typeof detail?.status === 'string' ? detail.status : '';
+  const listening = voice !== 'off';
+  const stopped = !listening || status === 'stopped' || status === 'error';
+  const expired = stopped && detail?.code === 'expired';
+  const full = stopped && detail?.code === 'queue-full';
+  const failed = status === 'error' && !expired && !full;
+  const queued = !stopped && status === 'queued';
+  const depth = Number.isInteger(detail?.depth) && detail.depth > 0 ? detail.depth : 0;
+  const noSignal = listening && !demo && status === 'no-signal';
+  const mode = voiceLabels[voice] || voiceLabels.off;
+  const isLiveAudio = !stopped && (status==='audio'||detail?.levelObserved===true) && Number.isFinite(detail?.level);
+  const level = isLiveAudio ? Math.max(0,Math.min(100,detail.level)) : 0;
+  if (stopped) {
+    clearTimeout(voiceReset);
+    voiceCulture = '';
+    rejectedSpeech = 0;
+    lastVoiceFeedback = '';
+    lastVoiceFeedbackUntil = 0;
+  } else if (typeof detail?.culture === 'string' && detail.culture) voiceCulture = detail.culture;
+  if (listening && status !== lastVoiceStatus && (status === 'recognized' || status === 'rejected')) {
+    lastVoiceFeedback = status;
+    feedbackCode = detail?.code;
+    lastVoiceFeedbackUntil = performance.now() + 1400;
+    clearTimeout(voiceReset);
+    voiceReset = setTimeout(() => { if (state) renderVoice(); }, 1450);
+  }
+  lastVoiceStatus = status;
+  const held = !stopped && status !== 'speech' && !queued && status !== 'transcribing' && performance.now() < lastVoiceFeedbackUntil ? lastVoiceFeedback : '';
+  const heard = held === 'recognized';
+  const rejected = held === 'rejected';
+  const tooLong = rejected && feedbackCode === 'too-long';
+  const label =
+    full ? 'Voice queue full · mic off' :
+    expired ? '5-minute limit · mic off' :
+    failed ? 'Local microphone unavailable' :
+    stopped ? 'Microphone off' :
+    queued ? (depth ? depth + (depth === 1 ? ' phrase' : ' phrases') + ' queued' : 'Speech queued') :
+    voice === 'starting' || status === 'starting' ? 'Starting local microphone…' :
+    status === 'transcribing' ? 'Transcribing locally…' :
+    heard ? 'Speech recognized' :
+    tooLong ? 'Phrase too long' :
+    rejected ? 'Speech not recognized' :
+    status === 'speech' ? 'Speech detected' :
+    noSignal ? 'No microphone signal' :
+    level > 0 ? 'Audio detected' : 'Ready · waiting for speech';
+  const hint = full ? 'Decoding fell behind. Check which messages arrived, then restart the microphone and repeat only missing phrases.' :
+    expired ? 'The microphone turns off after five minutes. Start it again when you’re ready.' :
+    queued ? 'Speech is waiting for local transcription. Pause until the queue clears.' :
+    failed ? voiceTrouble[detail?.code] || 'Try restarting the microphone. You can still type in chat.' :
+    status === 'transcribing' ? 'Whisper is converting speech to text on this computer.' :
+    heard ? (voice === 'handsfree' ? 'Recognized speech is sent as a chat message.' : 'Recognized text is added to your draft for review.') :
+    tooLong ? 'No partial text was sent. Pause, then try a shorter sentence.' :
+    rejected ? 'No text was sent. Try speaking again or check the recognition language.' :
+    noSignal ? 'Check the default input in Windows Settings → System → Sound, then allow desktop apps under Privacy & security → Microphone.' :
+    '';
+  const repeated = !stopped && !heard && rejectedSpeech >= 2 &&
+    (rejected || ['waiting','audio','rejected'].includes(status));
+  const decoder = detail?.backend === 'resident' ? 'Local Whisper · warm decoder' :
+    detail?.backend === 'cli' ? 'Local Whisper · per-phrase decoder' : '';
+  const decodeTime = Number.isFinite(detail?.decodeMs) && detail.decodeMs >= 0 ?
+    'Last decode: ' + formatNumber(Math.round(detail.decodeMs)) + ' ms' : '';
+  setText('decoderStatus',[decoder,decodeTime].filter(Boolean).join(' · '));
+  show('decoderStatus',Boolean(decoder || decodeTime));
+  showMicTime();
+  const repeatedHint = state.voiceLanguage === 'auto' ?
+    'No text was sent. Stop listening and choose English or Persian instead of Automatic.' :
+    'No text was sent. Speak closer to the mic, or stop listening to change the language from ' + speakingLanguage(state.voiceLanguage) + '.';
+  const shownHint = repeated && !tooLong ? repeatedHint : hint;
+  setText('voiceCulture', voiceCulture ? 'Recognition language: ' + speakingLanguage(voiceCulture) : '');
+  show('voiceCulture', Boolean(voiceCulture));
+  setText('voiceStatus',label);
+  setText('voiceInline', label);
+  setText('voiceHint',shownHint);
+  show('voiceHint', Boolean(shownHint));
+  show('voicePill',listening || failed || expired || full);
+  show('voiceMeter',isLiveAudio);
+  $('voiceMeter').value = level;
+  show('voiceMiniMeter',isLiveAudio);
+  $('voiceMiniMeter').value=level;
+  $('voicePill').classList.toggle('voiceHeard',heard || status === 'speech' || level > 0);
+  $('voicePill').classList.toggle('voiceError',failed || full || expired || rejected || noSignal);
+  $('voicePill').title = mode + ': ' + label + (voiceCulture ? ' · ' + speakingLanguage(voiceCulture) : '') +
+    (repeated ? ' · Open microphone settings for speech help' : '');
+  $('voicePill').setAttribute('aria-label', $('voicePill').title + ' · Open microphone settings');
+  const dictating = (voice === 'dictate' || voice === 'starting') && !handsfreeActive();
+  $('microphone').classList.toggle('listening',dictating);
+  $('microphone').setAttribute('aria-pressed',String(dictating));
+  $('microphone').title = dictating ? 'Stop dictation · ' + label : 'Dictate and review';
+  $('microphone').setAttribute('aria-label', $('microphone').title);
+}
+function renderVoiceLanguages() {
+  const {voiceLanguage, voiceLanguages, voice} = state;
+  const allowed = ['auto','en','fa'];
+  const selected = allowed.includes(voiceLanguage) ? voiceLanguage : 'auto';
+  const supported = Array.isArray(voiceLanguages?.cultures) ? voiceLanguages.cultures : ['en','fa'];
+  const known = allowed.slice(1).filter(id => supported.includes(id) || selected === id);
+  const list = $('voiceLanguage');
+  const signature = JSON.stringify([known,selected]);
+  if (signature !== voiceLanguageSignature) {
+    voiceLanguageSignature = signature;
+    list.replaceChildren();
+    for (const [culture, label] of [['auto','Automatic'],...known.map(id => [id,id === 'en' ? 'English' : 'Persian'])]) {
+      const option = node('option',label);
+      option.value = culture;
+      list.append(option);
+    }
+    list.value = selected;
+  }
+  const loading = pending.has('listVoiceLanguages');
+  const saving = pending.has('setVoiceLanguage');
+  const listening = voice !== 'off';
+  list.disabled = listening || loading || saving;
+  const hint = listening ? 'Stop listening before changing the language.' : loading ? 'Loading local language options…' :
+    saving ? 'Saving recognition language…' :
+    lookedUpLanguages && !known.length ? 'Local language options are unavailable in this build.' : '';
+  setText('voiceLanguageHint',hint);
+  show('voiceLanguageHint',Boolean(hint));
+}
+async function loadVoiceLanguages() {
+  if (!state || state.voice !== 'off') return;
+  await call('listVoiceLanguages',undefined,result => {
+    lookedUpLanguages = true;
+    const data = result?.voiceLanguages || result;
+    if (Array.isArray(data?.cultures)) state.voiceLanguages = data;
+  });
+}
+function setTraceStatus(result) {
+  const detail = result?.trace || result;
+  if (detail && typeof detail.active === 'boolean') state.trace = detail;
+}
+const traceEndLabels = {
+  'user-stop':'Stopped by you', timeout:'Time limit reached', 'size-cap':'Size limit reached',
+  'event-cap':'Event limit reached', 'app-error':'Stopped after an error',
+  'session-switch':'Cleared when changing chats', 'app-quit':'Cleared when closing Glidebridge', cleared:'Trace deleted'
+};
+function renderTrace() {
+  const trace = state?.trace;
+  const isActive = Boolean(trace?.active);
+  const hasFile = trace?.hasFile === true;
+  const expiry = typeof trace?.expiresAt === 'number' ? trace.expiresAt : Date.parse(trace?.expiresAt || '');
+  if (Number.isFinite(expiry)) lastTraceDeadline = expiry;
+  if (!hasFile) lastTraceDeadline = null;
+  const recordingMode = trace?.mode === 'detailed' ? 'Detailed text' : 'Metadata only';
+  const detailed = $('traceMode').value === 'detailed';
+  const pendingAction = traceOps.some(key => pending.has(key));
+  setText('traceStatus',pendingAction ? 'Updating…' : trace?.capped ? 'Limit reached · File saved' :
+    isActive ? 'Recording · ' + recordingMode : hasFile ? 'Off · File saved' : 'Off');
+  $('traceStatus').classList.toggle('traceActive',isActive && trace?.accepting !== false);
+  const endedAt = Number.isFinite(trace?.endedAt) ? new Date(trace.endedAt) : null;
+  const endLabel = traceEndLabels[trace?.endReason];
+  const endedText = endLabel && endedAt ? endLabel + ' · ' + endedAt.toLocaleString('en-US',{
+    month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'
+  }) : endLabel || '';
+  setText('traceEnded',endedText);
+  show('traceEnded',Boolean(endedText));
+  const maxBytes = Number.isFinite(trace?.maxBytes) ? trace.maxBytes : 512 * 1024;
+  const maxEvents = Number.isFinite(trace?.maxEvents) ? trace.maxEvents : 200;
+  setText('traceLimits','Up to 10 minutes, ' + bytesLabel(maxBytes) + ' or ' + formatNumber(maxEvents) +
+    ' events. The file is removed at expiry, on chat change, or when Glidebridge exits normally. After a crash, relaunch to clear it.');
+  const secondsLeft = lastTraceDeadline == null ? null : Math.max(0, Math.ceil((lastTraceDeadline - Date.now()) / 1000));
+  const minutes = secondsLeft == null ? '' : Math.floor(secondsLeft / 60) + ':' + String(secondsLeft % 60).padStart(2,'0');
+  setText('traceExpiry',!hasFile || !minutes ? '' : secondsLeft <= 0 ? 'Trace window ended. Clear the file if it is still shown.' : 'Time until file is deleted: ' + minutes);
+  show('traceExpiry',hasFile && Boolean(minutes));
+  show('traceForm',!isActive && !hasFile);
+  show('traceFileState',hasFile && !isActive);
+  show('traceWarning',detailed);
+  setText('traceModeHelp', detailed ? 'Records redacted text and tool arguments.' :
+    'Records request metadata such as timing and usage, not chat or tool text.');
+  $('traceMode').disabled = pendingAction;
+  $('traceAcknowledge').disabled = pendingAction;
+  $('traceStart').disabled = isActive || hasFile || pendingAction || (detailed && !$('traceAcknowledge').checked);
+  show('traceStop',isActive);
+  $('traceStop').disabled = !isActive || pendingAction;
+  $('traceOpen').disabled = !hasFile || pendingAction;
+  $('traceClear').disabled = !hasFile || isActive || pendingAction;
+  $('traceConfirmDelete').disabled = !hasFile || isActive || pendingAction;
+  if (!hasFile || isActive) show('traceClearConfirm',false);
+}
+async function refreshTrace(force = false) {
+  if (!panel.open || activePanel !== 'settings') return;
+  const now = Date.now();
+  if ((!force && now - traceRefreshAt < 4500) || traceOps.some(key => pending.has(key))) return;
+  traceRefreshAt = now;
+  const current = state;
+  try {
+    const latest = await app.call('traceStatus');
+    if (current === state && panel.open && activePanel === 'settings') {
+      setTraceStatus(latest);
+      renderTrace();
+    }
+  } catch { /* Keep the last known trace state. */ }
+}
+function controls() {
+  if (!state) return;
+  const {connected, busy, authBusy, desktop, demo, voice, steering, attachments} = state;
+  const locked = busy || pending.has('send');
+  const canSee = Boolean(currentModel()?.images);
+  const ready = connected && !authBusy && !!currentModel();
+  const editingChat = sessionOps.some(key => pending.has(key));
+  const changing = editingChat || ['send','model','attachFiles','removeFile','selectSkill','stop'].some(key => pending.has(key));
+  composer.readOnly = editingChat;
+  const lock = sessionLock();
+  for (const id of ['quickNewSession','newSession','clearSession']) {
+    $(id).disabled = Boolean(lock);
+    $(id).title = lock || (id === 'clearSession' ? 'Clear current chat' : 'New chat (Ctrl + Shift + O)');
+  }
+  $('sessionLock').textContent = lock;
+  show('sessionLock', Boolean(lock));
+  for (const button of $('sessionList').querySelectorAll('button')) button.disabled =
+    Boolean(lock) && button.getAttribute('aria-pressed') !== 'true';
+  const draftReady = Boolean(composer.value.trim());
+  const showStop = canStop();
+  show('send', !showStop || draftReady);
+  $('send').disabled = !ready || !draftReady || changing;
+  const sendAction = busy ? 'Steer current task' : 'Send';
+  $('send').title = !connected ? 'Sign in to send' : !ready ? 'Choose a model first' : sendAction + ' (Enter)';
+  $('send').setAttribute('aria-label', sendAction);
+  $('send').classList.toggle('steerAction',busy);
+  $('send').querySelector('use').setAttribute('href', busy ? '#steerIcon' : '#arrow');
+  show('steering', busy && (steering || draftReady));
+  setText('steering', steering ? 'Steering queued' : 'Enter to steer this task');
+  $('model').disabled = locked || !connected || pending.has('model');
+  $('searchWeb').disabled = !ready || !canSearch() || editingChat || pending.has('send');
+  $('searchWeb').setAttribute('aria-pressed',String(searchNext));
+  $('searchWeb').title = !canSearch() ? 'Web search is not available with this model' :
+    searchNext ? 'Web search on for next message · Click to turn off' : 'Search the web on your next message';
+  if ($('searchModeLabel').textContent !== (searchNext ? 'Search web' : '')) setText('searchModeLabel',searchNext ? 'Search web' : '');
+  show('searchModeLabel',searchNext);
+  $('attachFiles').disabled = !ready || editingChat || pending.has('send') || pending.has('attachFiles') || attachments.length >= 6;
+  $('attachFiles').title = attachments.length >= 6 ? 'Attachment limit: 6 files' :
+    'Attach up to 6 files, 16 MiB each (up to 3 images)';
+  for (const button of $('attachments').querySelectorAll('button')) button.disabled =
+    pending.has('send') || pending.has('removeFile') || pending.has('attachFiles');
+  $('chooseSkillsFolder').disabled = pending.has('chooseSkillsFolder') || pending.has('resetSkillsFolder');
+  $('resetSkillsFolder').disabled = pending.has('chooseSkillsFolder') || pending.has('resetSkillsFolder') || !state.skillsFolder;
+  for (const button of $('skillChips').querySelectorAll('button')) button.disabled =
+    pending.has('send') || pending.has('selectSkill');
+  const voiceBusy = pending.has('microphone') || pending.has('micOff') || pending.has('stopHandsfree') ||
+    pending.has('setVoiceLanguage') || authBusy || editingChat;
+  const inHandsfree = handsfreeActive();
+  const canHandsfree = ready && canSee && currentModel()?.tools !== false;
+  const blockedByTask = !inHandsfree && (active() || locked);
+  $('microphone').disabled = voiceBusy || inHandsfree;
+  $('handsfreeEntry').disabled = voiceBusy || blockedByTask || (!inHandsfree && (voice !== 'off' || !canHandsfree));
+  $('handsfreeEntry').setAttribute('aria-pressed',String(inHandsfree));
+  setText('handsfreeLabel',inHandsfree ? 'End hands-free' : 'Hands-free');
+  const handsfreeTitle = inHandsfree ? 'Stop hands-free' : blockedByTask ? 'Finish the current task before starting hands-free' :
+    voice !== 'off' ? 'Stop dictation first' : !canHandsfree ?
+    'Hands-free requires an image- and tool-capable model' :
+    'Enter hands-free · Your first voice message sends a screenshot that this chat can reuse';
+  $('handsfreeEntry').title = handsfreeTitle;
+  $('handsfreeEntry').setAttribute('aria-label',handsfreeTitle);
+  $('confirmHandsfree').disabled = voiceBusy || blockedByTask || voice !== 'off' || !canHandsfree;
+  $('renameSession').disabled = Boolean(lock);
+  $('saveSessionTitle').disabled = Boolean(lock);
+  if (activePanel === 'settings') {
+    renderVoiceLanguages();
+    renderTrace();
+  }
+  renderHotkey();
+  $('openLog').disabled = pending.has('openLog');
+  $('compact').disabled = pending.has('compact');
+  $('disconnect').disabled = active() || locked || pending.has('disconnect');
+  $('refresh').disabled = active() || pending.has('refresh') || pending.has('model');
+  $('refresh').textContent = pending.has('refresh') ? 'Refreshing…' : 'Refresh';
+  $('signIn').disabled = pending.has('signIn');
+  $('cancelSignIn').disabled = pending.has('cancelSignIn');
+  $('stop').disabled = pending.has('stop') || pending.has('stopHandsfree');
+  $('stop').classList.toggle('secondaryStop',showStop && draftReady);
+  $('stop').setAttribute('aria-label', pending.has('stop') ? 'Stopping…' : 'Stop');
+  $('save').disabled = pending.has('settings') || locked;
+  show('account', connected);
+  show('disconnect', connected && !demo);
+  show('signIn', !connected && !authBusy);
+  show('cancelSignIn', !connected && authBusy);
+  show('stop', showStop);
+  show('desktopLive', desktop);
+  show('taskProgress',active() && !desktop && voice === 'off');
+  setText('taskLabel', pending.has('stop') ? 'Stopping…' : steering ? 'Updating task…' : busy ? 'Working…' : 'Worker active');
+  show('composeHint', !active() && !desktop && ready && $('voicePill').hidden);
+
+}
+function formatNumber(value) {
+  return Number.isFinite(value) ? value.toLocaleString('en-US') : '—';
+}
+const shortNumbers = new Intl.NumberFormat('en-US', {notation:'compact', maximumFractionDigits:1});
+function compactNumber(value) { return shortNumbers.format(value); }
+function render(next) {
+  const previousId = state?.sessionId;
+  const previousModel = state?.model;
+  state = {attachments:[], skills:[], skillChips:[], skillsFolder:null, voice:'off', voiceDetail:null, steering:false,
+    voiceLanguage:'auto', voiceLanguages:null, trace:null, stopHotkey:null, sessions:[], sessionId:null, usageStats:null, ...next};
+  if (previousModel !== state.model || !canSearch() || previousId !== state.sessionId) searchNext = false;
+  if (state.voice === 'off') voiceModeRequested = undefined;
+  if (previousId && previousId !== state.sessionId) {
+    drafts.set(previousId, composer.value);
+    draftVoiceSources.set(previousId,dictatedFragments);
+    composer.value = drafts.get(state.sessionId) || '';
+    dictatedFragments = draftVoiceSources.get(state.sessionId) || [];
+    follow = true;
+  }
+  show('sessions', Boolean(state.sessionId));
+  show('quickNewSession', Boolean(state.sessionId));
+  const {compact, demo, busy, connected, authBusy, messages, workers} = state;
+  const empty = messages.length === 0 && !busy;
+  for (const [key, value] of Object.entries({compact, demo, busy, empty})) document.body.classList.toggle(key, value);
+  document.title = demo ? 'Glidebridge • Offline Demo' : 'Glidebridge';
+  $('connection').textContent = demo ? 'Demo · Simulated' : 'Connected';
+  $('account').title = demo ? 'Simulated responses only. No account or computer access.' : 'ChatGPT account';
+  $('compact').setAttribute('aria-pressed', String(compact));
+  $('compact').title = compact ? 'Exit compact mode' : 'Compact mode';
+  $('compact').querySelector('use').setAttribute('href', compact ? '#large' : '#small');
+
+  show('welcome', empty);
+  $('greeting').textContent = authBusy ? 'Continue in your browser' : 'What can I help with?';
+  $('intro').textContent = authBusy ? 'Return here after signing in to ChatGPT.' :
+    !connected ? 'Sign in with ChatGPT to start a conversation.' :
+    demo ? 'Try a simulated task. Nothing runs on your computer.' :
+    'Type a message, dictate a draft or use hands-free on Windows.';
+  $('modelName').textContent = connected ? currentModel()?.label || state.model || 'Model' : 'Model';
+  $('model').title = currentModel() ? 'Choose a model · ' + state.model : 'Choose a model';
+  const title = state.sessions.find(chat => chat.id === state.sessionId)?.label;
+  $('sessions').title = 'Chats (Ctrl + K)';
+  setText('chatTitle',title || '');
+  $('chatTitle').title = title || '';
+  show('chatTitle', !empty && Boolean(title));
+  const usage = state.usageStats?.session;
+  const tracked = Number.isFinite(usage?.input) && Number.isFinite(usage?.output);
+  const total = tracked ? usage.input + usage.output : null;
+  $('activityText').textContent = tracked ? '' :
+    workers.length ? workers.length + (workers.length === 1 ? ' worker' : ' workers') : 'Activity';
+  $('usageInline').textContent = tracked ? compactNumber(total) + ' tokens' : '';
+  show('usageInline', tracked);
+  const usageLabel = tracked ? formatNumber(total) + (usage.partial ? ' tracked tokens' : ' tokens') + ' in this chat' : 'Token usage';
+  $('activity').setAttribute('aria-label', 'Activity · ' + usageLabel + (workers.length ? ' · ' + workers.length + ' workers' : ''));
+  $('activity').title = usageLabel + ' · View usage and workers';
+  composer.disabled = false;
+  composer.placeholder = busy ? 'Add instructions to this task…' : demo ? 'Try a demo message…' : 'Message Glidebridge…';
+  const noticeKey = JSON.stringify([state.notice,state.noticeKind,state.noticeDetails]);
+  if (noticeKey !== lastNotice) {
+    lastNotice = noticeKey;
+    notice(state.notice || '', state.noticeKind !== 'info', state.noticeDetails || '');
+  }
+  show('draftItems', Boolean(state.attachments.length || state.skillChips.length));
+  renderAttachments();
+  show('attachmentNote',state.attachments.some(file => file.kind === 'image'));
+  renderSkillChips();
+  setText('skillCount',String(state.skillChips.length));
+  show('skillCount',Boolean(state.skillChips.length));
+  $('skills').setAttribute('aria-label', state.skillChips.length ? 'Skills · ' + state.skillChips.length + ' selected' : 'Skills');
+  renderVoice();
+  controls();
+  renderMessages(messages);
+  if (panel.open) renderPanel();
+  scrollAfterLayout();
+}
+
+// Small, text-only Markdown subset. No links, remote images, HTML or script are interpreted.
+function inline(target, text) {
+  for (const token of text.split(/(\`[^\`\n]+\`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~)/g)) {
+    if (token.startsWith('\`') && token.endsWith('\`') && token.length > 2) target.append(node('code', token.slice(1,-1)));
+    else if (token.startsWith('**') && token.endsWith('**') && token.length > 4) target.append(node('strong', token.slice(2,-2)));
+    else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) target.append(node('em', token.slice(1,-1)));
+    else if (token.startsWith('~~') && token.endsWith('~~') && token.length > 4) target.append(node('s', token.slice(2,-2)));
+    else target.append(token);
+  }
+}
+function blockCode(fragment, language, code, allowSuggestions) {
+  const value = code.join('\n');
+  const text = value.trim();
+  if (allowSuggestions && language === 'suggestion' && text && text.length <= 4000 && !/[\u0000-\u0008\u000b-\u001f]/.test(text)) {
+    const suggestion = node('div', null, 'suggestionCard');
+    const button = node('button', null, 'suggestion');
+    button.append(icon('note'), node('span','Use suggestion'));
+    button.setAttribute('aria-label', 'Use suggestion in draft');
+    button.type = 'button';
+    button.onclick = () => {
+      if (composer.readOnly || composer.disabled) return;
+      composer.value += (composer.value.trim() ? '\n\n' : '') + text;
+      composer.focus();
+      composer.setSelectionRange(composer.value.length, composer.value.length);
+      controls();
+    };
+    suggestion.append(node('p',text), button);
+    fragment.append(suggestion);
+  } else if (language === 'mermaid') {
+    const figure = node('figure', null, 'diagramFallback');
+    figure.append(node('figcaption','Mermaid diagram source · interactive rendering unavailable'), node('pre',value));
+    fragment.append(figure);
+  } else fragment.append(node('pre',value));
+}
+function formatReply(container, text, allowSuggestions = false) {
+  const fragment = document.createDocumentFragment();
+  let list, listType, paragraph;
+  const lines = text.replace(/\r\n?/g,'\n').split('\n');
+  for (let index=0; index<lines.length; index++) {
+    const line = lines[index];
+    const fence = /^ {0,3}(\`{3,}|~{3,})(?:\s*([\w+-]+))?\s*$/.exec(line);
+    if (fence) {
+      list = paragraph = null;
+      const code = [];
+      const closing = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
+      while (++index<lines.length && !closing.test(lines[index])) code.push(lines[index]);
+      blockCode(fragment, fence[2]?.toLowerCase(), code, allowSuggestions && index < lines.length);
+      continue;
+    }
+    if (!line.trim()) { list = paragraph = null; continue; }
+    const row = /^ {0,3}(?:([-+*])|(\d{1,9})\.)[ \t]+(.+)$/.exec(line);
+    if (row) {
+      paragraph = null;
+      const task = !row[2] && /^\[([ xX])\][ \t]+(.+)$/.exec(row[3]);
+      const kind = row[2] ? 'ol' : task ? 'checklist' : 'ul';
+      if (!list || listType !== kind) {
+        listType = kind;
+        list = node(kind === 'ol' ? 'ol' : 'ul', null, kind === 'checklist' ? kind : null);
+        if (kind === 'ol') list.start = Number(row[2]);
+        fragment.append(list);
+      }
+      const item = node('li');
+      if (task) {
+        const done = task[1].toLowerCase() === 'x';
+        const mark = node('span', null, done ? 'checkmark done' : 'checkmark');
+        mark.setAttribute('role','img');
+        mark.setAttribute('aria-label',done ? 'Checked' : 'Not checked');
+        if (done) mark.append(icon('check'));
+        const body = node('span');
+        inline(body,task[2]);
+        item.append(mark,body);
+      } else inline(item,row[3]);
+      list.append(item);
+      continue;
+    }
+    list = null;
+    const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*$/.exec(line);
+    if (heading) {
+      paragraph = null;
+      const element = node('h'+Math.min(6,heading[1].length+2));
+      inline(element,heading[2]);
+      fragment.append(element);
+    } else if (/^ {0,3}[-*_]{3,}\s*$/.test(line)) {
+      paragraph = null;
+      fragment.append(node('hr'));
+    } else if (/^ {0,3}>\s?/.test(line)) {
+      paragraph = null;
+      const quote = node('blockquote');
+      inline(quote,line.replace(/^ {0,3}>\s?/,''));
+      fragment.append(quote);
+    } else {
+      if (!paragraph) { paragraph = node('p'); fragment.append(paragraph); }
+      else paragraph.append('\n');
+      inline(paragraph,line);
+    }
+  }
+  // Mixed-language turns keep the app controls LTR, independently of the
+  // first paragraph. Code stays LTR even when nested in a Persian answer.
+  for (const block of fragment.children) {
+    if (block.matches('p,h3,h4,h5,h6,blockquote,ul,ol')) block.dir = 'auto';
+  }
+  container.classList.add('rich');
+  container.replaceChildren(fragment);
+}
+function lineFor(message) {
+  const {role, at} = message;
+  const tool = role === 'tool' || role === 'worker';
+  const line = node(tool ? 'details' : 'article', null, 'message ' + role);
+  const label = role[0].toUpperCase() + role.slice(1);
+  line.setAttribute('aria-label', label);
+  line.title = at ? new Date(at).toLocaleTimeString() : '';
+  const summary = node('span');
+  if (tool) {
+    const head = node('summary');
+    head.append(node('b', label), summary);
+    line.append(head);
+  }
+  const reply = node('div', null, 'reply');
+  if (role === 'assistant' || role === 'user') reply.dir = 'auto';
+  const entry = {line, summary, reply, text:null, formatted:false};
+  if (role === 'assistant') {
+    const copy = node('button', null, 'copy');
+    const caption = node('span', 'Copy');
+    copy.append(icon('copy'), caption);
+    copy.setAttribute('aria-label', 'Copy response');
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(entry.text);
+        caption.textContent = 'Copied';
+        setTimeout(() => { caption.textContent = 'Copy'; }, 1600);
+      } catch { notice('Copy was blocked. Select the text and press Ctrl+C.', true); }
+    };
+    entry.copy = copy;
+  }
+  return entry;
+}
+// Provider offsets are advisory: if Markdown or credential redaction changed
+// the phrase, do not pin the citation to the wrong clause. Keep a visible
+// clickable reference in the reply as well as the source card.
+function inlineCitations(reply,text,citations,messageId) {
+  if(!Array.isArray(citations)||!citations.length)return;
+  const fallback=node('span',null,'sourceRefs');
+  fallback.setAttribute('aria-label','Sources for this answer');
+  const walker=document.createTreeWalker(reply,NodeFilter.SHOW_TEXT);
+  const nodes=[];
+  while(walker.nextNode())nodes.push(walker.currentNode);
+  citations.forEach((source,index)=>{
+    let address;
+    try{address=new URL(source.url);}catch{return;}
+    if(address.protocol!=='https:'||address.username||address.password)return;
+    const marker=node('button',String(index+1),'sourceRef');
+    marker.type='button';
+    marker.title=(source.title||address.hostname)+' · '+address.hostname;
+    marker.setAttribute('aria-label','Open source '+(index+1)+' from '+address.hostname);
+    marker.onclick=()=>call('openCitation',{messageId,index});
+    const start=source?.start,end=source?.end;
+    const excerpt=Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&end>start&&end<=text.length?
+      text.slice(Math.max(start,end-38),end):'';
+    const matches=excerpt.length>=12?nodes.filter(n=>!n.parentElement?.closest('pre, code, button')&&n.data.includes(excerpt)):[];
+    if(matches.length===1){
+      const target=matches[0],indexAt=target.data.indexOf(excerpt);
+      if(indexAt===target.data.lastIndexOf(excerpt)){
+        const tail=target.splitText(indexAt+excerpt.length);
+        tail.before(marker);nodes.push(tail);
+        return;
+      }
+    }
+    fallback.append(marker);
+  });
+  if(fallback.childElementCount)reply.append(fallback);
+}
+// Only native desktop tool results have this shape. The optional lines
+// following the JSON are recovery notes, not part of the dispatch receipt.
+// Show evidence, never turn sent inputs or a change in pixels into success.
+function desktopReceipt(text, demo) {
+  if (!text.startsWith('Desktop batch\n')) return null;
+  let batch;
+  try { batch = JSON.parse(text.split('\n',2)[1]); } catch { return null; }
+  if (!batch || !['complete','interrupted','failed'].includes(batch.status)) return null;
+  const {results,completed,unstarted,shot} = batch;
+  if (!Array.isArray(results) || !Number.isSafeInteger(unstarted) || unstarted < 0) return null;
+  const total = results.length + unstarted;
+  if (total < 1 || total > 12 || completed !== results.filter(r=>r?.ok === true).length) return null;
+  const actions = ['click','rightClick','doubleClick','move','drag','scroll','type','key'];
+  const stopped = batch.status !== 'complete';
+  if (!stopped && completed !== total) return null;
+  let sent = 0;
+  for (const [i,result] of results.entries()) {
+    if (result?.index !== i+1 || typeof result.ok !== 'boolean' ||
+        !result.ok && i !== results.length-1) return null;
+    if (actions.includes(result.kind)) {
+      // Older log formats don't explicitly confirm dispatch.
+      if (result.ok && result.dispatch !== 'sent') return null;
+      if (result.ok) sent++;
+    } else if (!['check','wait','wait_until','screenshot'].includes(result.kind) ||
+               result.kind === 'screenshot' && i !== total-1) return null;
+  }
+  const lead = demo ? 'Demo desktop · ' : 'Desktop · ';
+  if (stopped) {
+    return {summary:lead + completed + ' of ' + total + ' steps · ' +
+      (batch.status === 'failed' ? 'paused' : 'interrupted'), stopped,
+      hint:demo ? 'Simulation only. No input was sent to Windows.' :
+        'Earlier input may already have taken effect. Check the app before retrying.'};
+  }
+  const count = sent ? sent + (sent === 1 ? ' input' : ' inputs') + (demo ? ' simulated' : ' sent') :
+    completed + (completed === 1 ? ' step' : ' steps');
+  const change = shot?.observation?.change;
+  const captured = results.at(-1)?.kind === 'screenshot' && typeof shot?.frame === 'string';
+  const evidence = !captured ? 'not verified' : change === 'changed' ? 'screen changed' :
+    change === 'unchanged' ? 'no visible change' : change === 'not-comparable' ? 'different view' : 'screen captured';
+  return {summary:lead + count + ' · ' + evidence, stopped,
+    hint:demo ? 'Simulation only. No input was sent to Windows.' :
+      'Sent inputs and screen changes do not confirm the task succeeded. Check the result in the app.'};
+}
+function renderMessages(messages) {
+  const ids = new Set(messages.map(m => m.id));
+  for (const [id, entry] of displayed) {
+    if (!ids.has(id)) { entry.line.remove(); displayed.delete(id); }
+  }
+  messages.forEach(({id, text, role, attachments = [], citations = []}, index) => {
+    let item = displayed.get(id);
+    if (!item) {
+      item = lineFor(messages[index]);
+      displayed.set(id, item);
+      $('messages').insertBefore(item.line, $('messages').children[index] || null);
+    }
+    const signature = JSON.stringify(attachments);
+    if (signature !== item.attachmentSignature) {
+      item.attachmentSignature = signature;
+      item.files?.remove();
+      if (attachments.length) {
+        item.files = node('ul', null, 'messageFiles');
+        item.files.setAttribute('aria-label', 'Message attachments');
+        for (const attachment of attachments) item.files.append(attachmentChip(attachment));
+        item.line.append(item.files);
+      }
+    }
+    const sources = Array.isArray(citations) ? citations : [];
+    const citationSignature = JSON.stringify(sources);
+    const sourcesChanged=citationSignature!==item.citationSignature;
+    if (sourcesChanged) {
+      item.citationSignature = citationSignature;
+      item.sources?.remove();
+      item.sources = null;
+      if (role === 'assistant' && sources.length) {
+        const section = node('section',null,'messageSources');
+        section.setAttribute('aria-label','Sources');
+        const list = node('ul');
+        section.append(node('h4','Sources'),list);
+        sources.forEach((entry, sourceIndex) => {
+          let address;
+          try { address = new URL(entry?.url); } catch { return; }
+          if (address.protocol!=='https:' || address.username || address.password) return;
+          const card = node('button');
+          card.type = 'button';
+          const details = node('span',entry.title || address.hostname);
+          details.append(node('small',address.hostname));
+          card.append(details,icon('linkIcon'));
+          card.title = 'Open source from ' + address.hostname + ' in your browser';
+          card.onclick = () => call('openCitation',{messageId:id,index:sourceIndex});
+          const row = node('li');
+          row.append(card);
+          list.append(row);
+        });
+        if (list.children.length) {
+          item.sources = section;
+          item.line.append(section);
+        }
+      }
+    }
+    const format = role === 'assistant' && !!text && (!state.busy || index < messages.length - 1);
+    if (item.text === text && item.formatted === format && !sourcesChanged) return;
+    item.text = text;
+    item.formatted = format;
+    if (format) {
+      formatReply(item.reply, text, true);
+      inlineCitations(item.reply,text,sources,id);
+    }
+    else {
+      item.reply.classList.remove('rich');
+      item.reply.textContent = text;
+    }
+    if (role === 'tool' || role === 'worker') {
+      const receipt = role === 'tool' ? desktopReceipt(text,state.demo) : null;
+      item.summary.textContent = receipt?.summary || text.split('\n', 1)[0].slice(0,240);
+      item.line.classList.toggle('pausedBatch',Boolean(receipt?.stopped));
+      item.receipt?.remove();
+      if (receipt) {
+        item.receipt = node('p',receipt.hint,'receiptHint');
+        item.summary.parentElement.after(item.receipt);
+      }
+    }
+    if (!item.reply.parentNode && text) item.line.insertBefore(item.reply, item.files?.parentNode ? item.files : (item.sources?.parentNode ? item.sources : null));
+    if (item.copy && format) item.line.append(item.copy);
+    else item.copy?.remove();
+  });
+}
+function scrollAfterLayout() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = null;
+    if (follow) chat.scrollTop = state?.messages.length ? chat.scrollHeight : 0;
+    show('latest', !follow && !!state?.messages.length && chat.scrollHeight - chat.clientHeight - chat.scrollTop > 40);
+  });
+}
+function onEvent(event) {
+  if (event.type === 'voice' && state) {
+    state.voiceDetail = event.detail;
+    if (Number.isSafeInteger(event.detail?.rejections)) rejectedSpeech = event.detail.rejections;
+    else if (state.voice !== 'off' && event.detail?.status === 'rejected') rejectedSpeech++;
+    else if (event.detail?.status === 'recognized' || event.detail?.status === 'starting') rejectedSpeech = 0;
+    renderVoice();
+    return;
+  }
+  if (event.type === 'state') render(event.state);
+  if (event.type === 'dictation' && typeof event.text === 'string' && event.text.trim()) {
+    const recognized = event.text.trim();
+    composer.value += (composer.value && !/\s$/.test(composer.value) ? ' ' : '') + recognized;
+    dictatedFragments = [...dictatedFragments,recognized].slice(-32);
+    controls();
+    scrollAfterLayout();
+  }
+  if (event.type !== 'delta') return;
+  const item = displayed.get(event.id);
+  if (!item) return;
+  item.text += event.text;
+  if (item.formatted) {
+    item.formatted = false;
+    item.reply.classList.remove('rich');
+    item.copy?.remove();
+    item.reply.textContent = item.text;
+  } else {
+    if (!item.reply.parentNode) item.line.append(item.reply);
+    if (item.reply.lastChild) item.reply.lastChild.appendData(event.text);
+    else item.reply.append(event.text);
+  }
+  scrollAfterLayout();
+}
+
+function bytesLabel(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return bytes + ' B';
+  const magnitude = bytes < 1048576 ? 1024 : 1048576;
+  return (bytes / magnitude).toLocaleString('en-US', {maximumFractionDigits:1}) + (magnitude === 1024 ? ' KiB' : ' MiB');
+}
+function attachmentChip(attachment, staged = false) {
+  const {id, name, kind, bytes} = attachment;
+  const item = node('li', null, 'attachment');
+  item.title = [name, bytesLabel(bytes)].filter(Boolean).join(' · ');
+  const image = kind === 'image';
+  const previewable = typeof id === 'string' && (image || /\.(?:md|markdown)$/i.test(name));
+  const fileIcon = icon(image ? 'imageIcon' : 'fileIcon');
+  if (previewable) {
+    const button = node('button', null, 'previewAttachment');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Preview ' + name);
+    button.title = 'Preview ' + name;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.append(fileIcon, node('span',name), icon('eyeIcon'));
+    button.onclick = () => previewAttachment(id, name);
+    item.append(button);
+  } else item.append(fileIcon,node('span',name));
+  if (!staged) return item;
+  const remove = node('button', null, 'removeAttachment');
+  remove.title = 'Remove ' + name;
+  remove.setAttribute('aria-label', remove.title);
+  remove.append(icon('cross'));
+  remove.onclick = async () => {
+    if (await call('removeFile', {id}) && (document.activeElement === document.body || document.activeElement === remove)) {
+      ($('attachments').querySelector('button') || $('attachFiles')).focus();
+    }
+  };
+  item.append(remove);
+  return item;
+}
+function renderAttachments() {
+  const signature = JSON.stringify(state.attachments);
+  if (signature === attachmentSignature) return;
+  attachmentSignature = signature;
+  const list = $('attachments');
+  list.replaceChildren();
+  show('attachments', Boolean(state.attachments.length));
+  for (const attachment of state.attachments) list.append(attachmentChip(attachment, true));
+}
+function previewStatus(text, error = false) {
+  const message = node('p',text,error ? 'previewError' : 'previewLoading');
+  message.setAttribute('role','status');
+  $('preview').replaceChildren(message);
+}
+async function previewAttachment(id, name) {
+  if (panel.open || previewDialog.open) return;
+  const sequence = ++previewSequence;
+  $('previewTitle').textContent = name;
+  previewStatus('Loading preview…');
+  previewDialog.showModal();
+  placeStop();
+  try {
+    const result = await app.call('previewAttachment',{id});
+    if (!previewDialog.open || sequence !== previewSequence) return;
+    const surface = $('preview');
+    surface.scrollTop = 0;
+    if (typeof result?.name === 'string') $('previewTitle').textContent = result.name;
+    if (result?.kind === 'markdown' && typeof result.text === 'string') {
+      const content = node('div',null,'previewMarkdown');
+      formatReply(content, result.text.slice(0, 256000));
+      surface.replaceChildren(content);
+      if (result.text.length > 256000) surface.append(node('p','Preview truncated.'));
+    } else if (result?.kind === 'image' && typeof result.dataUrl === 'string' && result.dataUrl.length < 27_962_100 &&
+      /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(result.dataUrl)) {
+      const img = node('img');
+      img.alt = 'Preview of ' + name;
+      img.onerror = () => {
+        if (previewDialog.open && sequence === previewSequence) previewStatus('This image preview could not be decoded.', true);
+      };
+      img.src = result.dataUrl;
+      surface.replaceChildren(img);
+    } else previewStatus('No safe preview is available for this attachment.', true);
+  } catch (error) {
+    if (previewDialog.open && sequence === previewSequence) previewStatus(error.message || 'Preview is unavailable.', true);
+  }
+}
+function renderSkillChips() {
+  const signature = JSON.stringify(state.skillChips);
+  if (signature === skillChipsSignature) return;
+  skillChipsSignature = signature;
+  const list = $('skillChips');
+  list.replaceChildren();
+  show('skillChips', Boolean(state.skillChips.length));
+  for (const {id, name} of state.skillChips) {
+    const item = node('li', null, 'attachment skillChip');
+    item.title = name + ' · Next typed message';
+    const label = node('span', name);
+    const remove = node('button', null, 'removeSkill');
+    remove.setAttribute('aria-label', 'Remove skill ' + name);
+    remove.title = remove.getAttribute('aria-label');
+    remove.append(icon('cross'));
+    remove.onclick = async () => {
+      if (await call('selectSkill', {id,on:false}) && (document.activeElement === document.body || document.activeElement === remove)) {
+        (list.querySelector('button') || $('skills')).focus();
+      }
+    };
+    item.append(icon('skillIcon'), label, remove);
+    list.append(item);
+  }
+}
+function renderSkills() {
+  const {skills, skillChips, skillsFolder} = state;
+  $('skillsFolder').textContent = skillsFolder || 'Default folder';
+  const signature = JSON.stringify([skills, skillChips]);
+  if (signature === skillsSignature) return;
+  skillsSignature = signature;
+  const list = $('skillList');
+  const oldFocus = list.contains(document.activeElement) && document.activeElement.dataset.skillId;
+  list.replaceChildren();
+  if (!skills.length) list.append(node('p', 'No skills found. Choose a local folder containing skill subfolders with a SKILL.md file in each.'));
+  const selectedIds = new Set(skillChips.map(skill => skill.id));
+  for (const {id, name, description, scope, source} of skills) {
+    const button = node('button');
+    const selected = selectedIds.has(id);
+    button.dataset.skillId = id;
+    button.setAttribute('aria-pressed', String(selected));
+    const details = node('span', name);
+    const scopeLabel = {project:'Project', user:'User', configured:'Chosen folder'}[scope] || scope;
+    if (scopeLabel) details.append(node('small', 'Source: ' + scopeLabel));
+    if (source) button.title = source;
+    button.disabled = !selected && skillChips.length >= 5;
+    if (description) details.append(node('small', description));
+    button.append(icon('skillIcon'), details);
+    if (selected) button.append(icon('check'));
+    button.onclick = () => call('selectSkill', {id,on:!selected});
+    list.append(button);
+    if (button.dataset.skillId === oldFocus) button.focus();
+  }
+}
+function renderModels() {
+  const signature = JSON.stringify([state.models, state.model]);
+  if (signature === modelSignature) return;
+  modelSignature = signature;
+  const list = $('models');
+  list.replaceChildren();
+  if (!state.models.length) list.append(node('p', 'No models available. Refresh to try again.'));
+  for (const model of state.models) {
+    const button = node('button');
+    const selected = state.model === model.id;
+    button.setAttribute('aria-pressed', String(selected));
+    button.title = model.id;
+    const title = node('span', model.label || model.id);
+    const capabilities = [model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
+      model.tools === false ? 'No tools' : model.tools && 'Tools', model.webSearch === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
+      model.liveAudio && 'Live audio', model.liveVideo && 'Live video',
+      model.context && formatNumber(model.context) + ' tokens'];
+    title.append(node('small', capabilities.filter(Boolean).join(' · ')));
+    button.append(title);
+    if (selected) button.append(icon('check'));
+    button.onclick = async () => {
+      if (pending.has('refresh') || pending.has('model') || state.authBusy) return;
+      if (selected || await call('model', {id:model.id})) {
+        if (activePanel === 'models') panel.close();
+      }
+    };
+    list.append(button);
+  }
+}
+function renderSessions() {
+  const signature = JSON.stringify([state.sessions, state.sessionId]);
+  if (signature === sessionSignature) return;
+  sessionSignature = signature;
+  const list = $('sessionList');
+  list.replaceChildren();
+  if (!state.sessions.length) list.append(node('p', 'No saved chats yet.'));
+  const lock = sessionLock();
+  for (const {id, label, created} of state.sessions) {
+    const current = id === state.sessionId;
+    const button = node('button');
+    button.dataset.sessionId = id;
+    button.setAttribute('aria-pressed', String(current));
+    button.disabled = !current && Boolean(lock);
+    const title = node('span',label || 'Untitled chat');
+    title.dir='auto';
+    const date = created == null ? null : new Date(created);
+    const when = date && Number.isFinite(date.getTime()) ? date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '';
+    const subtitle = [current ? 'Current chat' : 'Saved chat', when].filter(Boolean).join(' · ');
+    const sub = node('small',subtitle);
+    sub.dir='ltr';
+    title.append(sub);
+    button.append(icon('chatIcon'), title);
+    if (current) button.append(icon('check'));
+    button.onclick = async () => {
+      if (current || (!sessionLock() && await call('switchSession',{id}) && activePanel === 'sessions')) {
+        panel.close();
+        composer.focus();
+      }
+    };
+    list.append(button);
+  }
+  filterSessions();
+}
+// Search only visible chat titles, never send a query or inspect chat files.
+function filterSessions() {
+  const query = $('sessionQuery').value.trim().toLowerCase();
+  let matches = 0;
+  for (const button of $('sessionList').querySelectorAll('button')) {
+    const title = button.querySelector('span')?.firstChild?.textContent || '';
+    button.hidden = !title.toLowerCase().includes(query);
+    if (!button.hidden) matches++;
+  }
+  show('sessionEmpty',Boolean(query) && !matches && state.sessions.length > 0);
+}
+$('sessionQuery').oninput = filterSessions;
+$('sessionQuery').onkeydown = event => {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') {
+    // Native search inputs swallow Escape to clear; this app closes the
+    // active panel on the first Escape, without stopping background work.
+    event.preventDefault();
+    event.stopPropagation();
+    panel.close();
+    return;
+  }
+  const results = $('sessionList').querySelectorAll('button:not([hidden])');
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    Array.from(results).find(button => !button.disabled)?.focus();
+  } else if (event.key === 'Enter' && !event.repeat && results.length === 1 && event.target.value.trim()) {
+    event.preventDefault();
+    results[0].click();
+  }
+};
+$('sessionList').onkeydown = event => {
+  if (event.isComposing || !['ArrowDown','ArrowUp'].includes(event.key)) return;
+  const enabled = Array.from($('sessionList').querySelectorAll('button:not([hidden]):not(:disabled)'));
+  const index = enabled.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  if (index === 0 && event.key === 'ArrowUp') $('sessionQuery').focus();
+  else enabled[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+};
+function renderUsage() {
+  const {message, session, hour, legacy} = state.usageStats || {};
+  const scopes = [
+    [message,['messageInput','messageOutput','messageRead','messageWrite','messageRequests'],'messagePartial'],
+    [session,['inputTokens','outputTokens','cachedTokens','writtenTokens','sessionRequests'],'sessionPartial'],
+    [hour,['hourInput','hourOutput','hourRead','hourWrite','hourRequests'],'hourPartial'],
+  ];
+  for (const [values, ids, partial] of scopes) {
+    ['input','output','cacheRead','cacheWrite','requests'].forEach((key,index) => {
+      const value = values?.[key];
+      $(ids[index]).textContent = key === 'cacheWrite' && !Number.isFinite(value) ? 'Not reported' : formatNumber(value);
+    });
+    show(partial, Boolean(values?.partial));
+  }
+  // Avoid deriving a hit rate from incomplete accounting or subtracting
+  // cache reads from the provider's inclusive input count.
+  const coverage = session?.reported;
+  const comparable = !session?.incomplete && (coverage ?
+    coverage.input === session.requests && coverage.cacheRead === session.requests && session.requests > 0 : !session?.partial);
+  const measurable = comparable && session?.input > 0 && Number.isSafeInteger(session.input) &&
+    Number.isSafeInteger(session.cacheRead) && session.cacheRead >= 0 && session.cacheRead <= session.input;
+  show('cacheView',measurable);
+  if (measurable) {
+    const rate = session.cacheRead / session.input;
+    const ratio = rate > 0 && rate < 0.001 ? '<0.1%' : rate < 1 && rate > 0.999 ? '>99.9%' :
+      rate.toLocaleString('en-US',{style:'percent',maximumFractionDigits:1});
+    setText('cacheRate',ratio);
+    $('cacheBar').value = rate * 100;
+    setText('cacheCounts',formatNumber(session.cacheRead) + ' of ' + formatNumber(session.input) + ' input tokens read from cache.');
+  }
+  show('legacyUsage', Boolean(legacy));
+}
+async function refreshUsage() {
+  if (!panel.open || activePanel !== 'activity') return;
+  const current = state;
+  try {
+    const snapshot = await app.call('state');
+    // Don't paint an older snapshot over a streamed update or a switched chat.
+    if (state === current && snapshot?.sessionId === current.sessionId && panel.open && activePanel === 'activity') {
+      state.usageStats = snapshot.usageStats;
+      renderUsage();
+    }
+  } catch { /* Keep the last measured counters if a refresh is unavailable. */ }
+}
+function renderPanel() {
+  if (activePanel === 'settings') {
+    $('accountTitle').textContent = state.demo ? 'Simulated session' : 'ChatGPT';
+    $('accountStatus').textContent = state.demo ? 'No account connected' : state.authBusy ? 'Signing in…' :
+      state.connected ? 'Connected' : 'Not signed in';
+    show('demoRisk', state.demo);
+    renderTrace();
+    renderVoiceLanguages();
+    if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
+    else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. No live audio or spoken replies.');
+  } else if (activePanel === 'models') renderModels();
+  else if (activePanel === 'skills') renderSkills();
+  else if (activePanel === 'sessions') renderSessions();
+  else if (activePanel === 'activity') {
+    renderUsage();
+    const list = $('workers');
+    list.replaceChildren();
+    if (!state.workers.length) list.append(node('p', 'No worker tasks yet.'));
+    for (const {id, model, status} of state.workers) {
+      const row = node('div', null, 'row');
+      const text = node('span', model + ' · ' + id);
+      text.title = id;
+      row.append(text, node('strong', status));
+      list.append(row);
+    }
+  }
+}
+function placeStop() {
+  if (previewDialog.open) $('closePreview').before($('stop'));
+  else if (panel.open) $('close').before($('stop'));
+  else $('send').before($('stop'));
+}
+function openPanel(name, section) {
+  if (!state || panel.open || previewDialog.open) return;
+  activePanel = name;
+  panel.classList.toggle('drawer',name === 'sessions');
+  panel.dataset.view = name;
+  show('settingsJump', name === 'settings');
+  for (const key in titles) show(key+'Panel', name === key);
+  $('panelTitle').textContent = titles[name];
+  show('panelNotice', false);
+  $('fps').value = state.fps;
+  $('threshold').value = state.threshold;
+  renderPanel();
+  panel.showModal();
+  placeStop();
+  $('panelBody').scrollTop = 0;
+  clearInterval(usageTimer);
+  clearInterval(traceTimer);
+  if (name === 'settings') {
+    $('traceMode').value = 'metadata';
+    $('traceAcknowledge').checked = false;
+    show('traceClearConfirm',false);
+    renderTrace();
+    void refreshTrace(true);
+    traceTimer = setInterval(() => { renderTrace(); void refreshTrace(); },1000);
+    if (section === 'voiceSetup' || state.voice === 'off') void loadVoiceLanguages();
+    if (section) $(section).scrollIntoView({block:'start'});
+  } else if (name === 'activity') {
+    void refreshUsage();
+    usageTimer = setInterval(refreshUsage, 15000);
+  } else if (name === 'sessions') {
+    show('renameForm',false);
+    $('sessionQuery').value = '';
+    filterSessions();
+    $('sessionQuery').focus({preventScroll:true});
+  }
+}
+for (const button of $('settingsJump').querySelectorAll('button')) {
+  button.onclick = () => {
+    const section = $(button.dataset.jump);
+    section.focus({preventScroll:true});
+    section.scrollIntoView({block:'start'});
+  };
+}
+panel.onclose = () => {
+  if (!panel.open) {
+    activePanel = null;
+    clearInterval(usageTimer);
+    clearInterval(traceTimer);
+  }
+  placeStop();
+};
+for (const dialog of [panel, previewDialog]) dialog.onclick = event => {
+  if (event.target !== dialog) return;
+  const rect = dialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+};
+$('close').onclick = () => panel.close();
+$('closePreview').onclick = () => previewDialog.close();
+previewDialog.onclose = () => {
+  if (!previewDialog.open) {
+    previewSequence++;
+    $('preview').replaceChildren();
+  }
+  placeStop();
+};
+$('preferences').onclick = $('account').onclick = () => openPanel('settings');
+$('activity').onclick = () => openPanel('activity');
+$('model').onclick = () => openPanel('models');
+$('sessions').onclick = () => openPanel('sessions');
+$('newSession').onclick = $('quickNewSession').onclick = async () => {
+  if (sessionLock() || !(await call('newSession'))) return;
+  if (activePanel === 'sessions' && panel.open) panel.close();
+  composer.focus();
+};
+$('clearSession').onclick = async () => {
+  if (sessionLock()) return;
+  let cleared = false;
+  const id = state.sessionId;
+  if (!(await call('clearSession', undefined, result => { cleared = result?.cleared === true || result === true; })) || !cleared) return;
+  drafts.delete(id);
+  draftVoiceSources.delete(id);
+  if (id === state.sessionId) {
+    composer.value = '';
+    dictatedFragments = [];
+    follow = true;
+    controls();
+  }
+  if (activePanel === 'sessions' && panel.open) panel.close();
+  composer.focus();
+};
+$('voicePill').onclick = () => openPanel('settings','voiceSetup');
+$('microphone').onclick = async () => {
+  if (!state || handsfreeActive()) return;
+  const mode = state.voice === 'off' ? 'dictate' : 'off';
+  voiceModeRequested = mode;
+  if (await call('microphone',{mode}) && mode === 'dictate') {
+    composer.focus();
+    composer.setSelectionRange(composer.value.length,composer.value.length);
+  }
+};
+async function startHandsfree() {
+  if (!state || $('handsfreeEntry').disabled) return;
+  voiceModeRequested = 'handsfree';
+  if (await call('microphone',{mode:'handsfree',screenshotAcknowledged:true})) {
+    handsfreeDisclosed = true;
+    if (activePanel === 'handsfree' && panel.open) panel.close();
+  }
+}
+$('handsfreeEntry').onclick = () => {
+  if (handsfreeActive()) return call('stopHandsfree');
+  if (handsfreeDisclosed) return startHandsfree();
+  openPanel('handsfree');
+};
+$('confirmHandsfree').onclick = startHandsfree;
+$('cancelHandsfree').onclick = () => panel.close();
+$('searchWeb').onclick = () => { if (canSearch()) { searchNext = !searchNext; controls(); } };
+$('stopHotkey').onchange = async () => {
+  await call('setStopHotkey',{accelerator:$('stopHotkey').value},result => {
+    if (typeof result?.registered === 'boolean') state.stopHotkey = result;
+  });
+};
+$('renameSession').onclick = () => {
+  if (sessionLock()) return;
+  const current = state.sessions.find(chat => chat.id === state.sessionId);
+  $('sessionTitle').value = current?.label || '';
+  show('renameForm',true);
+  $('sessionTitle').focus();
+  $('sessionTitle').select();
+};
+$('cancelRename').onclick = () => { show('renameForm',false); $('renameSession').focus(); };
+$('renameForm').onsubmit = async event => {
+  event.preventDefault();
+  const label = $('sessionTitle').value.trim();
+  if (!label || sessionLock()) return;
+  if (await call('renameSession',{id:state.sessionId,label})) {
+    show('renameForm',false);
+    $('renameSession').focus();
+  }
+};
+$('voiceLanguage').onchange = async () => {
+  const culture = $('voiceLanguage').value;
+  if (state.voice !== 'off' || !(await call('setVoiceLanguage',{culture}))) {
+    $('voiceLanguage').value = state.voiceLanguage || 'auto';
+    return;
+  }
+  rejectedSpeech = 0;
+  renderVoice();
+};
+$('traceMode').onchange = () => {
+  $('traceAcknowledge').checked = false;
+  renderTrace();
+};
+$('traceAcknowledge').onchange = renderTrace;
+$('traceForm').onsubmit = async event => {
+  event.preventDefault();
+  if ($('traceStart').disabled) return;
+  const mode = $('traceMode').value === 'detailed' ? 'detailed' : 'metadata';
+  const acknowledged = mode === 'detailed' && $('traceAcknowledge').checked;
+  if (mode === 'detailed' && !acknowledged) return;
+  if (await call('traceStart',{mode,acknowledged},setTraceStatus)) {
+    $('traceAcknowledge').checked = false;
+    $('traceMode').value = 'metadata';
+    renderTrace();
+    if (state.trace?.active && activePanel === 'settings') $('traceStop').focus();
+  }
+};
+$('traceStop').onclick = () => call('traceStop',undefined,setTraceStatus);
+$('traceOpen').onclick = () => call('traceOpen',undefined,setTraceStatus);
+$('traceClear').onclick = () => {
+  show('traceClearConfirm',true);
+  $('traceCancelClear').focus();
+};
+$('traceCancelClear').onclick = () => {
+  show('traceClearConfirm',false);
+  $('traceClear').focus();
+};
+$('traceConfirmDelete').onclick = async () => {
+  if (await call('traceClear',{confirmed:true},setTraceStatus)) {
+    show('traceClearConfirm',false);
+    if (!state.trace?.hasFile && activePanel === 'settings') $('traceMode').focus();
+  }
+};
+$('openLog').onclick = () => call('openLog');
+$('attachFiles').onclick = () => call('attachFiles');
+$('skills').onclick = () => {
+  openPanel('skills');
+  if (activePanel === 'skills') call('listSkills');
+};
+$('chooseSkillsFolder').onclick = () => call('chooseSkillsFolder');
+$('resetSkillsFolder').onclick = () => call('resetSkillsFolder');
+$('dismiss').onclick = () => notice('');
+$('compact').onclick = () => call('compact', {on: !state.compact});
+for (const action of ['signIn','cancelSignIn','refresh'])
+  $(action).onclick = () => call(action);
+function stopWork() { return call(handsfreeActive() ? 'stopHandsfree' : 'stop'); }
+$('stop').onclick = stopWork;
+$('disconnect').onclick = async () => {
+  if (await call('disconnect') && activePanel === 'settings') panel.close();
+};
+$('settingsForm').onsubmit = async event => {
+  event.preventDefault();
+  if (await call('settings', {fps: Number($('fps').value),threshold: Number($('threshold').value)}) && activePanel === 'settings') panel.close();
+};
+
+const starters = {
+  plan:'Help me make a step-by-step plan for ',
+  worker:'Delegate a second opinion to a worker. Compare your answers and explain the tradeoffs for ',
+  files:'List the files in this chat’s working folder and explain how they are organized. Do not change anything.'
+};
+for (const button of document.querySelectorAll('[data-starter]')) {
+  button.onclick = () => {
+    const key = button.dataset.starter;
+    composer.value += (composer.value ? '\n' : '') +
+      (state.demo && key === 'worker' ? 'Delegate a task to a worker and show me the result.' : starters[key]);
+    composer.focus();
+    controls();
+  };
+}
+async function send() {
+  if ($('send').disabled) return;
+  const draft = composer.value;
+  follow = true;
+  composer.focus();
+  const dictated = dictatedFragments.some(fragment => draft.includes(fragment));
+  if (await call('send',{text:draft.trim(),webSearch:searchNext && canSearch(),...(dictated ? {dictated:true} : {})})) {
+    searchNext = false;
+    if (composer.value === draft) {
+      composer.value = '';
+      dictatedFragments = [];
+    }
+    controls();
+    scrollAfterLayout();
+  }
+}
+$('send').onclick = send;
+composer.oninput = controls;
+composer.onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    if (!event.repeat) send();
+  }
+};
+document.addEventListener('keydown', event => {
+  if (event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && !panel.open && !previewDialog.open) {
+    if (!event.shiftKey && event.key.toLowerCase() === 'k' && !$('sessions').hidden) {
+      event.preventDefault();
+      openPanel('sessions');
+      return;
+    }
+    if (!event.shiftKey && event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      composer.focus();
+      return;
+    }
+    if (event.shiftKey && event.key.toLowerCase() === 'o' && !$('quickNewSession').hidden) {
+      event.preventDefault();
+      if (!event.repeat) $('quickNewSession').click();
+      return;
+    }
+  }
+  const escape = event.key === 'Escape' && !event.isComposing && !panel.open && !previewDialog.open;
+  const shortcut = hotkeyMatch(event);
+  if ((escape || shortcut) && canStop()) {
+    event.preventDefault();
+    if (!event.repeat) stopWork();
+  }
+});
+chat.onscroll = () => {
+  if (frame && follow) return;
+  follow = chat.scrollHeight - chat.clientHeight - chat.scrollTop < 40;
+  show('latest', !follow && !!state?.messages.length);
+};
+$('latest').onclick = () => { follow = true; scrollAfterLayout(); };
+new ResizeObserver(scrollAfterLayout).observe(chat);
+async function init() {
+  try {
+    const unsubscribe = app.listen(onEvent);
+    window.addEventListener('unload', unsubscribe, {once:true});
+    const initial = await app.call('state');
+    if (!state) render(initial);
+    if (state.connected) composer.focus();
+    else $('signIn').focus();
+  } catch (error) {
+    notice('Glidebridge could not start. ' + (app ? error.message : 'Open the Windows app instead of this file.'), true);
+  }
+}
+init();

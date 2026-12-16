@@ -1,0 +1,139 @@
+// Hardware-free native checks. Unlike a Windows smoke test, this never calls Win32.
+// mcs -langversion:5 -r:System.Drawing.dll -out:windows-native-check.exe native/Desktop.cs tests/windows-native.cs
+// mono windows-native-check.exe
+using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+static class WindowsNativeCheck
+{
+    const BindingFlags Nested = BindingFlags.NonPublic;
+    const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
+
+    static void Equal(object actual, object expected) {
+        if (!actual.Equals(expected)) throw new Exception("Expected " + expected + "; got " + actual);
+    }
+
+    static void Field(Type t, object o, string name, object v) { t.GetField(name).SetValue(o,v); }
+
+    static object Rect(Type t,int left,int top,int right,int bottom) {
+        object rect = Activator.CreateInstance(t);
+        Field(t,rect,"Left",left); Field(t,rect,"Top",top);
+        Field(t,rect,"Right",right); Field(t,rect,"Bottom",bottom);
+        return rect;
+    }
+
+    static void AssertRect(Type t,object r,int left,int top,int right,int bottom) {
+        Equal(t.GetField("Left").GetValue(r),left); Equal(t.GetField("Top").GetValue(r),top);
+        Equal(t.GetField("Right").GetValue(r),right); Equal(t.GetField("Bottom").GetValue(r),bottom);
+    }
+
+    public static void Main() {
+        Type cls = typeof(GlideDesktop), rectType = cls.GetNestedType("Rect",Nested);
+        Type inputType = cls.GetNestedType("Input",Nested), unionType = cls.GetNestedType("Union",Nested);
+        Type mouseType = cls.GetNestedType("Mouse",Nested), displayType = cls.GetNestedType("Display",Nested);
+        // Win32 INPUT is 40 bytes on x64, 28 on x86.
+        Equal(Marshal.SizeOf(inputType),IntPtr.Size == 8 ? 40 : 28);
+        Equal(Marshal.OffsetOf(inputType,"Value").ToInt32(),IntPtr.Size == 8 ? 8 : 4);
+
+        object rect = Activator.CreateInstance(rectType);
+        Field(rectType,rect,"Left",-1920); Field(rectType,rect,"Top",-1080);
+        Field(rectType,rect,"Right",2880); Field(rectType,rect,"Bottom",1620);
+        MethodInfo move = cls.GetMethod("Move",StaticPrivate);
+        // Test a negative-origin screen's corners, the primary origin and desktop bounds.
+        foreach (int x in new int[] { -1920,-1919,-1,0,2879 })
+            foreach (int y in new int[] { -1080,-1079,-1,0,1619 }) {
+                object input = move.Invoke(null,new object[] { x,y,rect });
+                object u = inputType.GetField("Value").GetValue(input);
+                object mouse = unionType.GetField("Mouse").GetValue(u);
+                int nx = (int)mouseType.GetField("X").GetValue(mouse);
+                int ny = (int)mouseType.GetField("Y").GetValue(mouse);
+                Equal(mouseType.GetField("Flags").GetValue(mouse),0xE001u);
+                Equal(nx*4800/65536-1920,x);
+                Equal(ny*2700/65536-1080,y);
+            }
+
+        object display = Activator.CreateInstance(displayType);
+        Field(rectType,rect,"Right",0); Field(rectType,rect,"Bottom",0);
+        Field(displayType,display,"Bounds",rect);
+        MethodInfo crop = cls.GetMethod("CaptureRect",StaticPrivate);
+        object result = crop.Invoke(null,new object[] { display,100,150,640,640 });
+        Equal(rectType.GetField("Left").GetValue(result),-1820);
+        Equal(rectType.GetField("Top").GetValue(result),-930);
+        Equal(rectType.GetField("Right").GetValue(result),-1180);
+        Equal(rectType.GetField("Bottom").GetValue(result),-290);
+        bool rejected = false;
+        try { crop.Invoke(null,new object[] { display,1600,150,321,640 }); }
+        catch (TargetInvocationException e) { rejected = e.InnerException is InvalidOperationException; }
+        Equal(rejected,true);
+        // Widget straddles crop's top-left edge on a negative-origin monitor.
+        MethodInfo intersect = cls.GetMethod("Intersect",StaticPrivate), imageClip = cls.GetMethod("ImageClip",StaticPrivate);
+        object widget = Rect(rectType,-1830,-950,-1609,-799);
+        object clip = intersect.Invoke(null,new object[]{widget,result});
+        AssertRect(rectType,clip,-1820,-930,-1609,-799);
+        object mask = imageClip.Invoke(null,new object[]{clip,result,320,320});
+        AssertRect(rectType,mask,0,0,106,66); // non-integer sides rounded outward
+        object clipNoIntersection = intersect.Invoke(null,new object[]{widget,Rect(rectType,-1100,-250,-1000,0)});
+        Equal((int)rectType.GetProperty("Width").GetValue(clipNoIntersection,null) > 0,false);
+        // Both endpoints are outside the overlay, but a diagonal crossing it
+        // still blocks the drag. An exterior path through the same bounding
+        // box as a diagonal is not overblocked.
+        MethodInfo overlaps = cls.GetMethod("SegmentOverlaps",StaticPrivate);
+        Equal(overlaps.Invoke(null,new object[]{widget,-1860,-1000,-1570,-750}),true);
+        Equal(overlaps.Invoke(null,new object[]{widget,-1860,-805,-1570,-700}),false);
+        Equal(overlaps.Invoke(null,new object[]{widget,-1860,-799,-1570,-799}),true);
+        Equal(overlaps.Invoke(null,new object[]{widget,-1860,-1000,-1860,-750}),false);
+        Type dispatchType = cls.GetNestedType("DispatchState",Nested);
+        object dispatch = Activator.CreateInstance(dispatchType);
+        MethodInfo classify = dispatchType.GetMethod("Classify");
+        MethodInfo fresh = cls.GetMethod("RequireFresh",StaticPrivate);
+        foreach (string code in new string[]{"cursor-stale","focus-stale","frame-stale"}) {
+            Exception failure = null;
+            try { fresh.Invoke(null,new object[] { false,code,"Test guard." }); }
+            catch (TargetInvocationException e) { failure = e.InnerException; }
+            Field(dispatchType,dispatch,"Attempted",false);
+            var before = (GlideDesktop.DesktopInputException)classify.Invoke(dispatch,new object[]{failure});
+            Equal(before.Code,code);
+            Equal(before.Effect,"none");
+            // This same stale error after a successful earlier Unicode chunk,
+            // or uncertain SendInput, must never be eligible for replay.
+            Field(dispatchType,dispatch,"Attempted",true);
+            var after = (GlideDesktop.DesktopInputException)classify.Invoke(dispatch,new object[]{failure});
+            Equal(after.Code,"dispatch-unverified");
+            Equal(after.Effect,"unverified");
+        }
+        Field(dispatchType,dispatch,"Attempted",false);
+        var opaqueFailure = new InvalidOperationException("Generic errors get no delivery certification.");
+        Equal(classify.Invoke(dispatch,new object[]{opaqueFailure}),opaqueFailure);
+        // A timed observation can only sample at/after the FPS interval,
+        // schedules its last sample close to the deadline and does not spin.
+        MethodInfo next = cls.GetMethod("NextSample",StaticPrivate);
+        Equal(next.Invoke(null,new object[]{10L,27L,2510L,500}),510L);
+        Equal(next.Invoke(null,new object[]{10L,27L,650L,500}),650L);
+        Equal(next.Invoke(null,new object[]{10L,27L,300L,500}),-1L);
+        Equal(next.Invoke(null,new object[]{10L,1100L,1000L,500}),-1L);
+        foreach (int interval in new int[]{500,1000,2000,4000}) {
+            for (long budget = 100; budget <= 2500; budget += 37) {
+                long last = 0;
+                int count = 1;
+                for (;;) {
+                    long t = (long)next.Invoke(null,new object[]{last,last+7L,budget,interval});
+                    if (t < 0) break;
+                    Equal(t >= last+interval && t <= budget,true);
+                    ++count;
+                    last = t;
+                }
+                Equal(count <= 1 + budget/interval,true);
+            }
+        }
+        // Even valid-looking hashes may not authorize out-of-bounds timing.
+        foreach (int wait in new int[]{-1,1,99,2501}) {
+            bool denied = false;
+            try { GlideDesktop.CaptureObserved(new GlideDesktop.Context(),false,0,0,0,0,new string('a',64),wait,500); }
+            catch (InvalidOperationException) { denied = true; }
+            Equal(denied,true);
+        }
+        Console.WriteLine("PASS: sampling deadlines, FPS cap, and bounds (no Win32 calls)");
+        Console.WriteLine("PASS: virtual coordinates, crop geometry, INPUT layout, privacy clips/drag paths and dispatch-state errors (no Win32 calls)");
+    }
+}

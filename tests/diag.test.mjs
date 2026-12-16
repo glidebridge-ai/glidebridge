@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,rmSync,readdirSync,symlinkSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Diagnostics} from '../app/diag.mjs';
+import {briefTitle} from '../app/sessions.mjs';
+
+test('titles are local, meaningful, bounded and fall back for sensitive lines',()=>{
+  assert.equal(briefTitle('Hi, could you summarize these notes?\nMore'), 'Summarize these notes');
+  assert.equal(briefTitle('این متن را خلاصه کن'), 'این متن را خلاصه کن');
+  assert.ok(Array.from(briefTitle('explain this concept with a real-world architecture example')).length<=50);
+  for(const value of [null,'','export API_KEY=some-credential','sk-abc123def456ghi789','mail@example.com','open C:\\Users\\private','https://example.com','Here is my passphrase: something','123456789','\u202eSpoof'])
+    assert.equal(briefTitle(value),'New chat');
+});
+test('rotates twice and cannot serialize unrecognized or extra values',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-diag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const diag=new Diagnostics({dir,maxBytes:240});
+  for(let i=0;i<50;i++)diag.record({stage:'provider-error',code:'timeout',retryable:true,status:503});
+  diag.record({stage:'a-secret-value',code:'my-password',status:'token',retryable:{},text:'my-private-message'});
+  assert.deepEqual(readdirSync(dir).sort(),['diagnostics.jsonl','diagnostics.previous.jsonl']);
+  for(const name of readdirSync(dir)){
+    const data=readFileSync(join(dir,name),'utf8');
+    assert.ok(Buffer.byteLength(data)<=240);
+    assert.doesNotMatch(data,/secret|password|token|message/);
+    for(const line of data.trim().split('\n'))assert.ok(JSON.parse(line).at.endsWith('Z'));
+  }
+  assert.equal(JSON.parse(readFileSync(diag.path,'utf8').trim().split('\n').at(-1)).stage,'unknown');
+  assert.doesNotThrow(()=>diag.record({get code(){throw Error('untrusted');}}));
+});
+test('blocked or redirected diagnostic storage never alters app state',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-diag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const target=join(dir,'target');
+  writeFileSync(target,'preserve');
+  const diag=new Diagnostics({dir:target});
+  assert.doesNotThrow(()=>diag.record({stage:'app-start'}));
+  assert.equal(readFileSync(target,'utf8'),'preserve');
+  const real=new Diagnostics({dir:join(dir,'real')});
+  real.record({stage:'app-start'});
+  symlinkSync(join(dir,'real'),join(dir,'linked'),'junction');
+  const linked=new Diagnostics({dir:join(dir,'linked')});
+  const original=readFileSync(real.path,'utf8');
+  linked.record({stage:'app-start'});
+  assert.equal(readFileSync(real.path,'utf8'),original);
+});
+
+test('provider cache diagnostics contain only allowlisted metadata and field statuses',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-usage-diag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const diag=new Diagnostics({dir});
+  diag.record({stage:'provider-usage',route:'siwc-http-v1',requestKind:'summary',
+    model:'gpt-6.3-astra',cacheKeySent:false,cacheRetentionSent:false,
+    usage:{input_tokens:123456,output_tokens:null,input_tokens_details:{cached_tokens:0,
+      private:'secret-response'},private:'secret-body'},input:'secret-input',requestId:'secret-id'});
+  diag.record({stage:'provider-usage',route:'secret-route',requestKind:'secret-kind',
+    model:'gpt-6.3-astra-secret',cacheKeySent:'secret-key',cacheRetentionSent:'secret-retention',
+    usage:{input_tokens:'123',input_tokens_details:{cached_tokens:-1,cache_write_tokens:10}}});
+  const raw=readFileSync(diag.path,'utf8');
+  assert.doesNotMatch(raw,/secret|123456/);
+  const [first,second]=raw.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(first.fields,{input:'positive',output:'null',cacheRead:'zero',cacheWrite:'missing'});
+  assert.equal(first.route,'siwc-http-v1');
+  assert.equal(first.requestKind,'summary');
+  assert.equal(first.model,'gpt-6.3-astra');
+  assert.equal(first.cacheKeySent,false);
+  assert.equal(first.cacheRetentionSent,false);
+  assert.deepEqual(Object.keys(second),['at','stage','fields']);
+  assert.deepEqual(second.fields,{input:'invalid',output:'missing',cacheRead:'invalid',cacheWrite:'positive'});
+});
