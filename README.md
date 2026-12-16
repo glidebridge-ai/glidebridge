@@ -8,7 +8,7 @@ Not an OpenAI product or a port of Skydive. Windows hardware and account testing
 
 ## Get started
 
-1. If you received a trusted test ZIP, extract it and compare the installer's hash with `SHA256SUMS.txt`. Read the [bundled DevKit license](vendor/siwc/LICENSE). The installer is unsigned. No administrator access is needed. [Build from source](docs/BOOTSTRAP.md) if you prefer.
+1. If you received a trusted test ZIP, extract it and compare the installer's hash with `SHA256SUMS.txt`. Read the [bundled DevKit license](vendor/siwc/LICENSE). The installer is unsigned. No administrator access is needed. [Build from source](docs/BOOTSTRAP.md) if you prefer. Or install the newest published release in one line (it checks `SHA256SUMS.txt` first): `irm https://raw.githubusercontent.com/glidebridge-ai/glidebridge/main/tools/install.ps1 | iex`
 2. Open **Glidebridge Offline Demo**. Try “Select the sample tab.” Nothing is sent or performed on your desktop.
 3. In **Glidebridge**, choose **Try it safely** or **Preferences → Device check**. Test your mic and screen without signing in.
 4. To use a live model, **Sign in** and approve ChatGPT plan usage.

@@ -5,6 +5,7 @@ on:
     branches: [main, dev]
   push:
     branches: [dev]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       prerelease:
@@ -47,7 +48,7 @@ jobs:
 
   installer:
     name: Unsigned x64 build and Offline Demo
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
     needs: fixture-tests
     runs-on: windows-2022
     timeout-minutes: 30
@@ -119,7 +120,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "checks=$checks" >> $env:GITHUB_OUTPUT
       - name: Attach only the verified Windows and source ZIPs and the unsigned installer
-        if: github.event_name == 'workflow_dispatch' || github.event.repository.private == true || vars.GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS == 'true'
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || github.event.repository.private == true || vars.GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: glidebridge-windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
@@ -132,7 +133,7 @@ jobs:
           compression-level: 0
           include-hidden-files: false
       - name: Attach the generated verification receipt (not raw logs)
-        if: github.event_name == 'workflow_dispatch' || github.event.repository.private == true || vars.GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS == 'true'
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || github.event.repository.private == true || vars.GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: glidebridge-checks-${{ github.run_id }}-${{ github.run_attempt }}
@@ -142,23 +143,34 @@ jobs:
           include-hidden-files: false
 
   release:
-    name: Publish unsigned GitHub Release (manual runs only)
-    if: github.event_name == 'workflow_dispatch'
+    name: Draft GitHub Release (manual run or v* tag)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: installer
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Only this job can write: it creates the tag and the release. It never
-    # checks out or runs project code; it only republishes this run's files.
+    # Only this job can write. It never checks out or runs project code; it
+    # republishes this run's verified files as a DRAFT that a maintainer
+    # reviews and publishes by hand.
     permissions:
       contents: write
       actions: read
+      id-token: write       # build provenance signing
+      attestations: write   # build provenance storage
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.installer.outputs.version }}
+      TAG: v${{ needs.installer.outputs.version }}
       ARTIFACT: ${{ needs.installer.outputs.artifact }}
-      PRERELEASE: ${{ inputs.prerelease }}
+      PRERELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.prerelease }}
     steps:
+      - name: A pushed tag must match package.json
+        if: github.event_name == 'push'
+        run: |
+          if [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version ($TAG)."
+            exit 1
+          fi
       - name: Download the verified files from this run
         run: |
           gh run download "$GITHUB_RUN_ID" --name "$ARTIFACT" --dir downloaded
@@ -168,29 +180,59 @@ jobs:
           test -f "release/Glidebridge-$VERSION-Setup-x64.exe"
           test -f "release/Glidebridge-$VERSION-Windows-x64.zip"
           test -f "release/Glidebridge-$VERSION-Source.zip"
-      - name: Refuse to overwrite an existing release
+      - name: SBOM (SPDX, from the GitHub dependency graph)
         run: |
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "::error::Release v$VERSION already exists. Bump the version in package.json first."
-            exit 1
+          sbom="release/glidebridge-$VERSION-sbom.spdx.json"
+          if ! gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > "$sbom"; then
+            rm -f "$sbom"
+            echo "::warning::No SBOM: enable the dependency graph in repository settings."
           fi
-      - name: Create the tag and release with checksums
+      - name: SHA256SUMS
         run: |
           cd release
-          sha256sum -- *.exe *.zip > SHA256SUMS.txt
-          cat > ../notes.md <<EOF
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+      - name: Build provenance attestation (public repositories)
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.exe
+            release/*.zip
+      - name: Release notes
+        run: |
+          cat > notes.md <<EOF
           Glidebridge $VERSION for Windows 11 x64. Noncommercial preview.
 
           **The installer is not code-signed.** Windows SmartScreen may warn about an unknown publisher.
           Check the file against \`SHA256SUMS.txt\` before running it. No administrator access is needed.
 
+          One-line install (checks SHA256SUMS first): \`irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/tools/install.ps1 | iex\`
+
           - \`Glidebridge-$VERSION-Setup-x64.exe\`: per-user installer.
           - \`Glidebridge-$VERSION-Windows-x64.zip\`: installer, checksums, docs, licenses and source.
           - \`Glidebridge-$VERSION-Source.zip\`: source only.
+          - \`glidebridge-$VERSION-sbom.spdx.json\`: software bill of materials (when available).
+
+          Public builds carry a GitHub build provenance attestation: \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`.
 
           Read the bundled Sign in with ChatGPT DevKit license (noncommercial use only) before installing.
           Built by workflow run $GITHUB_RUN_ID from commit $GITHUB_SHA.
           EOF
-          flags=(--target "$GITHUB_SHA" --title "Glidebridge $VERSION (unsigned)" --notes-file ../notes.md)
-          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "v$VERSION" "${flags[@]}" -- *.exe *.zip SHA256SUMS.txt
+      - name: Draft release (never published here)
+        run: |
+          state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case "$state" in
+            false)
+              echo "::error::Release $TAG is already published. Bump the version in package.json first."
+              exit 1 ;;
+            true)
+              gh release upload "$TAG" release/* --clobber
+              gh release edit "$TAG" --notes-file notes.md ;;
+            none)
+              flags=(--draft --title "Glidebridge $VERSION (unsigned)" --notes-file notes.md)
+              if [ "$GITHUB_EVENT_NAME" = push ]; then flags+=(--verify-tag); else flags+=(--target "$GITHUB_SHA"); fi
+              if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+              gh release create "$TAG" "${flags[@]}" -- release/* ;;
+          esac
