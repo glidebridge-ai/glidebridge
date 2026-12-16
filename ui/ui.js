@@ -45,6 +45,13 @@ let rejectedSpeech = 0;
 let voiceLanguageSignature = '';
 let lookedUpLanguages = false;
 let frame;
+const devices = mountDeviceCheck({
+  bridge:app,
+  appState:() => state,
+  appIdle:() => Boolean(state) && !state.authBusy && !pending.has('signIn') &&
+    !pending.has('disconnect') && !pending.has('send') && !active() && !state.steering &&
+    !state.desktop && !handsfreeActive() && state.voice === 'off'
+});
 
 function node(tag, text, cls) {
   const el = document.createElement(tag);
@@ -456,7 +463,7 @@ function controls() {
   show('taskProgress',active() && !desktop && voice === 'off');
   setText('taskLabel', pending.has('stop') ? 'Stopping…' : steering ? 'Updating task…' : busy ? 'Working…' : 'Worker active');
   show('composeHint', !active() && !desktop && ready && $('voicePill').hidden);
-
+  devices.refresh();
 }
 function formatNumber(value) {
   return Number.isFinite(value) ? value.toLocaleString('en-US') : '—';
@@ -490,6 +497,8 @@ function render(next) {
   $('compact').querySelector('use').setAttribute('href', compact ? '#large' : '#small');
 
   show('welcome', empty);
+  show('starters', connected || demo);
+  show('tryDeviceCheck', empty && !authBusy && (demo || !connected));
   $('greeting').textContent = authBusy ? 'Continue in your browser' : 'What can I help with?';
   $('intro').textContent = authBusy ? 'Return here after signing in to ChatGPT.' :
     !connected ? 'Sign in with ChatGPT to start a conversation.' :
@@ -839,6 +848,7 @@ function scrollAfterLayout() {
   });
 }
 function onEvent(event) {
+  if (event.type === 'device-check') { devices.accept(event.detail); return; }
   if (event.type === 'voice' && state) {
     state.voiceDetail = event.detail;
     if (Number.isSafeInteger(event.detail?.rejections)) rejectedSpeech = event.detail.rejections;
@@ -1110,7 +1120,32 @@ $('sessionList').onkeydown = event => {
   if (index === 0 && event.key === 'ArrowUp') $('sessionQuery').focus();
   else enabled[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
 };
+function renderTiming(timing) {
+  const status = {working:'In progress',completed:'Turn ended',stopped:'Stopped',error:'Error',steered:'Steered'};
+  const usable = Number.isFinite(timing?.elapsedMs) && timing.elapsedMs >= 0 &&
+    timing.elapsedMs <= 86400000 && Object.hasOwn(status,timing.status);
+  show('runTiming',usable);
+  const milestones = $('timingMilestones');
+  milestones.replaceChildren();
+  if (!usable) return;
+  setText('timingStatus',(state.demo ? 'Demo · ' : '') + status[timing.status]);
+  $('timingStatus').dataset.tone = timing.status === 'stopped' || timing.status === 'error' ? 'warning' : 'neutral';
+  const fields = [
+    ['Elapsed','elapsedMs'], ['Request started','requestMs'], ['First reply text','firstTextMs'],
+    ['First desktop input sent','firstDesktopMs'], ['First post-action view','firstViewMs'], ['Speech decode','voiceDecodeMs']
+  ];
+  for (const [title,key] of fields) {
+    const ms = timing[key];
+    const limit = key === 'voiceDecodeMs' ? 86400000 : timing.elapsedMs;
+    if (!Number.isFinite(ms) || ms < 0 || ms > limit) continue;
+    const time = ms < 1000 ? (ms && ms < 1 ? '<1' : Math.round(ms)) + ' ms' : (ms/1000).toFixed(1) + ' s';
+    const value = node('div');
+    value.append(node('dt',title),node('dd',time));
+    milestones.append(value);
+  }
+}
 function renderUsage() {
+  renderTiming(state.timing);
   const {message, session, hour, legacy} = state.usageStats || {};
   const scopes = [
     [message,['messageInput','messageOutput','messageRead','messageWrite','messageRequests'],'messagePartial'],
@@ -1150,6 +1185,7 @@ async function refreshUsage() {
     // Don't paint an older snapshot over a streamed update or a switched chat.
     if (state === current && snapshot?.sessionId === current.sessionId && panel.open && activePanel === 'activity') {
       state.usageStats = snapshot.usageStats;
+      state.timing = snapshot.timing;
       renderUsage();
     }
   } catch { /* Keep the last measured counters if a refresh is unavailable. */ }
@@ -1429,6 +1465,13 @@ composer.onkeydown = event => {
   }
 };
 document.addEventListener('keydown', event => {
+  if (devices.open) {
+    if (!event.isComposing && hotkeyMatch(event)) {
+      event.preventDefault();
+      if (!event.repeat) void devices.stop();
+    }
+    return;
+  }
   if (event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && !panel.open && !previewDialog.open) {
     if (!event.shiftKey && event.key.toLowerCase() === 'k' && !$('sessions').hidden) {
       event.preventDefault();

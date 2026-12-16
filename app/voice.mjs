@@ -18,10 +18,11 @@ const runtimeHashes = Object.freeze({
 const systemRoot = process.env.SystemRoot || 'C:\\Windows'
 const system32 = win32.join(systemRoot, 'System32')
 const windowsEnv = { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: system32 }
-async function verifyRuntime(dir) {
+async function verifyRuntime(dir,signal) {
   for (const [name, want] of Object.entries(runtimeHashes)) {
+    signal?.throwIfAborted()
     const hash = createHash('sha256')
-    for await (const chunk of createReadStream(join(dir, name))) hash.update(chunk)
+    for await (const chunk of createReadStream(join(dir, name),{signal})) hash.update(chunk)
     if (hash.digest('hex') !== want) throw failure('model')
   }
 }
@@ -242,7 +243,8 @@ export class Voice {
     try {
       onStatus({ status: 'starting' })
       try {
-        await this.verify(cwd)
+        await this.verify(cwd,local.signal)
+        if (signal.aborted) return
         await Promise.all([this.executable, this.model, this.vad].map(path => this.check(path)))
       }
       catch { throw failure('model') }

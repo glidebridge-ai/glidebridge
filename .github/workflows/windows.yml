@@ -1,0 +1,129 @@
+name: Windows checks
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+  NPM_CONFIG_IGNORE_SCRIPTS: "true"
+
+jobs:
+  fixture-tests:
+    name: Windows fixture tests
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned x64 Node from the verified official ZIP
+        shell: pwsh
+        run: |
+          $node = Join-Path $env:RUNNER_TEMP 'glide-node'
+          python tools/windows-inputs.py node $node
+          if ($LASTEXITCODE -ne 0) { throw 'Node bootstrap failed' }
+          $node >> $env:GITHUB_PATH
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm.cmd ci --ignore-scripts --no-audit --no-fund
+      - name: Run isolated Node tests
+        run: npm.cmd test
+      - name: Exercise package download and archive guards using local fixtures
+        run: python -B -m unittest discover -s tests -p windows_inputs_test.py
+
+  installer:
+    name: Unsigned x64 build and Offline Demo
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: fixture-tests
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Node, Electron, NSIS and offline speech files
+        shell: pwsh
+        run: |
+          $node = Join-Path $env:RUNNER_TEMP 'glide-node'
+          $inputs = Join-Path $env:RUNNER_TEMP 'glide-build-inputs'
+          python tools/windows-inputs.py node $node
+          if ($LASTEXITCODE -ne 0) { throw 'Node bootstrap failed' }
+          python tools/windows-inputs.py runtime $inputs
+          if ($LASTEXITCODE -ne 0) { throw 'Verified runtime bootstrap failed' }
+          $node >> $env:GITHUB_PATH
+          "GLIDE_ELECTRON_DIST=$(Join-Path $inputs 'electron')" >> $env:GITHUB_ENV
+          "NSISDIR=$(Join-Path $inputs 'nsis')" >> $env:GITHUB_ENV
+          "MAKENSIS=$(Join-Path $inputs 'nsis/makensis.exe')" >> $env:GITHUB_ENV
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm.cmd ci --ignore-scripts --no-audit --no-fund
+      - name: Run the fresh and migrated Offline Demo, never the live adapter
+        shell: pwsh
+        run: |
+          $env:ELECTRON_OVERRIDE_DIST_PATH = $env:GLIDE_ELECTRON_DIST
+          # npm ci skipped install.js. Tell the Electron npm launcher the exact
+          # basename within the checksum-verified, pre-extracted distribution.
+          Set-Content -Encoding ascii -NoNewline -LiteralPath 'node_modules/electron/path.txt' -Value 'electron.exe'
+          npm.cmd run test:ui
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh Electron Offline Demo failed' }
+          npm.cmd run test:ui -- --migrated
+          if ($LASTEXITCODE -ne 0) { throw 'Migrated Electron Offline Demo failed' }
+      - name: Bundle the Windows app without running the installer
+        shell: pwsh
+        run: npm.cmd run pack:win -- "--config.electronDist=$env:GLIDE_ELECTRON_DIST"
+      - name: Build the unsigned per-user installer
+        shell: pwsh
+        run: |
+          $compiler = & $env:MAKENSIS /VERSION
+          if ($LASTEXITCODE -ne 0 -or ($compiler -join '').Trim() -ne 'v3.11') { throw 'Expected NSIS v3.11' }
+          npm.cmd run setup:win
+      - name: Verify installer integrity and create both ZIPs
+        run: python tools/release.py
+      - name: Select exact output files
+        id: files
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected package version' }
+          $windows = (Get-Item -LiteralPath "../Glidebridge-$version-Windows-x64.zip").FullName
+          $source = (Get-Item -LiteralPath "../Glidebridge-$version-Source.zip").FullName
+          $checks = Join-Path $env:RUNNER_TEMP 'glidebridge-ci-checks.txt'
+          @(
+            'Windows fixture tests, fresh and migrated Electron Offline Demo, and unsigned package integrity checks passed.'
+            'No Windows installation, desktop control, microphone, or account test ran.'
+            "Version: $version"
+            "Commit: $env:GITHUB_SHA"
+            "Windows ZIP SHA-256: $((Get-FileHash -LiteralPath $windows -Algorithm SHA256).Hash.ToLowerInvariant())"
+            "Source ZIP SHA-256: $((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant())"
+          ) | Set-Content -Encoding utf8 -LiteralPath $checks
+          "windows=$windows" >> $env:GITHUB_OUTPUT
+          "source=$source" >> $env:GITHUB_OUTPUT
+          "checks=$checks" >> $env:GITHUB_OUTPUT
+      - name: Attach only the verified Windows and source ZIPs
+        if: github.event.repository.private == true || vars.GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glidebridge-windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.files.outputs.windows }}
+            ${{ steps.files.outputs.source }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          include-hidden-files: false
+      - name: Attach the generated verification receipt (not raw logs)
+        if: github.event.repository.private == true || vars.GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glidebridge-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.files.outputs.checks }}
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
