@@ -192,7 +192,8 @@ async function startWidget(p){
     widget.showInactive();
     if(!widget.isVisible()&&!smoke)throw Error('The Stop widget is not visible. Hands-free was not started.');
     // Do not turn on the microphone until the reachable Stop/Restore surface is visible.
-    windowRef.hide();
+    // Minimize (not hide) so the main window stays on the taskbar during hands-free.
+    windowRef.minimize();
     owner.microphone('handsfree',{firstScreenshot:true});
     owner.push();publishWidget(owner);
     return widgetState(owner);
@@ -456,7 +457,8 @@ async function boot(){
   secureWindow(w);
   w.webContents.on('render-process-gone',()=>{trace?.stop('app-error');stop({restore:false});app.quit();});
   w.on('close',()=>{stop({restore:false});});
-  w.on('minimize',()=>{if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images)stop();});
+  // During hands-free the widget is the Stop surface, so minimizing the main window keeps listening.
+  w.on('minimize',()=>{if(widgetRef||widgetStarting)return;if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images)stop();});
   w.on('closed',()=>{windowRef=null;app.quit();});
   diagnostics=new Diagnostics({dir:base});diagnostics.record({stage:'app-start'});
   store=new SessionStore({root:base});

@@ -166,7 +166,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await screen('handsfree-disclosure');
   assert.equal(captureCount,0);
   await click('confirmHandsfree');
-  await until(()=>!!widget()&&!win.isVisible()&&agent.state.voice==='handsfree','visible widget and hidden main');
+  await until(()=>!!widget()&&win.isMinimized()&&agent.state.voice==='handsfree','visible widget and minimized main');
   const widgetRun=js=>widget().webContents.executeJavaScript(js);
   assert.ok(widget().isVisible());
   assert.equal(captureCount,0);
@@ -185,12 +185,12 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   const originalShow=win.show.bind(win);
   win.show=()=>{if(agent.main&&!agent.main.hard.signal.aborted)restoreBeforeAbort=true;return originalShow();};
   await widgetRun('document.querySelector("#widgetStop").click()');
-  await until(()=>!widget()&&win.isVisible()&&!agent.main&&!agent.state.desktop&&agent.state.voice==='off','widget Stop restores main');
+  await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&!agent.main&&!agent.state.desktop&&agent.state.voice==='off','widget Stop restores main');
   assert.equal(restoreBeforeAbort,false);win.show=originalShow;
   await click('handsfreeEntry');
-  await until(()=>!!widget()&&!win.isVisible(),'subsequent widget activation');
+  await until(()=>!!widget()&&win.isMinimized(),'subsequent widget activation');
   await widgetRun('document.querySelector("#widgetRestore").click()');
-  await until(()=>!widget()&&win.isVisible()&&agent.state.voice==='off','second widget restores without active microphone');
+  await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&agent.state.voice==='off','second widget restores without active microphone');
   await screen('voice');
   const startVoice=agent.voice.start;
   // Exercise visible expired/backlogged states and the local command via
@@ -209,12 +209,12 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   scripted.expire();
   await until(()=>widgetRun('document.querySelector("#widget").dataset.status==="expired"'),'expired voice shown');
   await widgetRun('document.querySelector("#widgetRestore").click()');
-  await until(()=>!widget()&&win.isVisible()&&agent.state.voice==='off','expired widget restore');
+  await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&agent.state.voice==='off','expired widget restore');
   const previous=scripted,turns=userTexts().length,prior=captureCount;
   await click('handsfreeEntry');
   await until(()=>!!widget()&&scripted!==previous&&agent.state.voice==='handsfree','local voice Stop ready');
   scripted.onText('Stop.');
-  await until(()=>!widget()&&win.isVisible()&&agent.state.voice==='off','local voice Stop restores main');
+  await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&agent.state.voice==='off','local voice Stop restores main');
   assert.equal(userTexts().length,turns);
   assert.equal(captureCount,prior);
   agent.windows.capture=capture;
