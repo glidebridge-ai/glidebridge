@@ -4,7 +4,7 @@
 Electron desktop assistant for Windows: chat, on-device voice, guarded desktop actions, ChatGPT sign-in.
 - Main process: `app/main.mjs`; renderer: `ui/`; C# helpers in `native/` compiled at runtime by `Add-Type`.
 - Renderer talks to main only via `app/preload.cjs` (`gb:request`).
-- `--demo` is offline; `--demo --smoke` is the smoke test.
+- `--demo` is offline; `--demo --smoke` is the smoke test; CI is `.github/workflows/windows.yml`.
 - `vendor/siwc` is noncommercial vendored code.
 - **Open the full file when:** adding IPC, tools, native helpers or tests, or touching packaging/release.
 
@@ -26,22 +26,24 @@ Design notes: `docs/ENGINEERING.md`. User flows: `docs/WORKFLOWS.md`. Windows ac
 | Desktop | `app/windows.mjs` (`Windows`), `native/Desktop.cs`, `native/Editable.cs` | Spawns Windows PowerShell, `Add-Type` on the C# source; capture, input, UI Automation editable check |
 | Voice | `app/voice.mjs` (`Voice`), `app/voice-worker.mjs` (`openDecoder`), `app/speech-queue.mjs` (`SpeechQueue`), `native/Mic.cs`, `native/Decoder.cs` | Mic capture, voice detection, resident whisper decoder with CLI fallback; pinned SHA-256 checks |
 | Context/history | `app/context.mjs` (`compactIfNeeded`), `app/history.mjs` (`History`, `safeText`), `app/media.mjs` (`MediaStore`) | Segments, compaction, encrypted retained images |
+| Device check | `app/device-check.mjs` (`DeviceCheck`), `app/device-desktop.mjs` (`checkDesktop`), `ui/device.js` | Opt-in mic/screen rehearsal without sign-in, chat or provider; while active, `request()` only allows `deviceAllowedWhileChecking` calls |
 | Chats & files | `app/sessions.mjs` (`SessionStore`), `app/attachments.mjs` (`Attachments`), `app/skills.mjs` (`discoverSkills`) | Chat index, attachment copies, local SKILL.md selection |
-| Local telemetry | `app/diag.mjs` (`Diagnostics`), `app/trace.mjs` (`RequestTrace`), `app/usage.mjs` (`UsageLedger`) | Rotated diagnostics JSONL, opt-in request trace, usage counters |
+| Local telemetry | `app/diag.mjs` (`Diagnostics`), `app/trace.mjs` (`RequestTrace`), `app/usage.mjs` (`UsageLedger`), `app/turn-timing.mjs` (`TurnTiming`) | Rotated diagnostics JSONL, opt-in request trace, usage counters, device-local turn timings (never sent to the model) |
 | Demo/smoke | `app/demo.mjs` (`demoAdapter`), `tools/smoke.mjs` (`verify`) | Offline adapters; renderer smoke check driven from `app/main.mjs` |
 
-- Profiles: AppData `Glidebridge`, `Glidebridge Demo` for `--demo`, or a temporary `gb-smoke-*` folder for smoke runs.
+- Profiles: AppData `Glidebridge`, `Glidebridge Demo` for `--demo`, or a temporary `gb-smoke-*` folder for smoke runs. On Windows the parent folder is checked by `app/managed-root.mjs` (`managedRoot`): local drive path, no links.
 - Native sources load from the packaged resources `native` folder, or from the repo `native/` when unpacked.
 - `native/Voice.cs` (`GlideVoice`) is not referenced from `app/` (appears unused).
 
 ## Build, Test, Run
-Prerequisite: Node.js 24 LTS (per `docs/BOOTSTRAP.md`, unverified in `package.json`). Scripts are in `package.json` (`scripts`):
+Prerequisite: Node.js 24 LTS (CI pins it in `tools/windows-inputs.py` (`NODE_VERSION`); `package.json` has no `engines`). Scripts are in `package.json` (`scripts`):
 - `npm ci`, then `npm test` (`node --test tests/*.test.mjs`). Runs on any OS; real-speech tests in `tests/speech-real.test.mjs` skip unless `GLIDE_TEST_*` fixtures are set (see `docs/TESTING.md`).
 - `npm run test:ui` — headless Electron offline smoke (`--demo --smoke`, unpacked only); add `-- --migrated` for a pre-seeded old profile.
 - `npm run demo` — offline demo. `npm start` — live mode (Windows + `safeStorage`). Close the demo before opening a live profile.
 - Packaging: `npm run pack:win` → `npm run setup:win` (`tools/installer.cjs`, needs makensis 3.11+ or `MAKENSIS`) → optional `python tools/release.py` (runs `tools/verify-package.cjs`, builds delivery and source ZIPs). Source ZIP only: `python tools/source-release.py`. `npm run dist:win` is the stock electron-builder NSIS alternative. No code signing.
-- Whisper payload (binaries/models) is not in Git. Restore with `py -3 tools/restore-whisper.py [payload-dir]`; it verifies against `native/whisper/payload-sha256.json`. Never substitute unverified assets.
-- C# checks are not run by npm: compile by hand with Mono `mcs` using the command lines in the headers of `tests/windows-native.cs`, `tests/windows-editable.cs`, `tests/decoder-native.cs`. `tests/practice-form.cs` is a manual practice form (`docs/BENCHMARK.md`). `tests/ui-smoke.mjs` is an optional Chromium renderer check.
+- Whisper payload (binaries/models) is not in Git. Restore with `py -3 tools/restore-whisper.py [payload-dir]` from an installed release, or download the pinned files with `python tools/windows-inputs.py runtime <new-dir>` (writes them into `native/whisper`, git-ignored). Both verify against `native/whisper/payload-sha256.json`. Never substitute unverified assets.
+- C# checks are not run by npm: compile by hand with Mono `mcs` using the command lines in the headers of `tests/windows-native.cs`, `tests/windows-editable.cs`, `tests/decoder-native.cs`. `tests/practice-form.cs` is a manual practice form (`docs/BENCHMARK.md`). `tests/ui-smoke.mjs` and `tests/ui-device-smoke.mjs` are optional Playwright/Chromium renderer checks. Python guard tests: `python -B -m unittest discover -s tests -p windows_inputs_test.py`.
+- CI (`.github/workflows/windows.yml`, documented in `docs/CI.md`): PRs to `main`/`dev` run `npm test` and the Python guard tests on `windows-2022`; a push to `dev` also runs the Offline Demo smoke (fresh and `--migrated`), builds the unsigned installer and both ZIPs via `tools/release.py`, and uploads them as Actions artifacts kept 7 days (private repo, or repo variable `GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS`). Build inputs (Node, Electron, NSIS, whisper) are pinned and hash-checked by `tools/windows-inputs.py`. Nothing is signed, tagged or published to GitHub Releases.
 - Not covered by automated tests: real UI Automation, input routing, microphone, sign-in, install/uninstall (plan in `docs/BENCHMARK.md`).
 
 ## Conventions
@@ -60,7 +62,7 @@ Prerequisite: Node.js 24 LTS (per `docs/BOOTSTRAP.md`, unverified in `package.js
 No scoped instructions exist yet. Add rows here when files are created under .github/instructions/.
 
 ## Related Areas
-- `docs/ENGINEERING.md` — design rationale and module table; `docs/BOOTSTRAP.md` — build and payload restore; `docs/GUIDE.md` — user guide.
+- `docs/ENGINEERING.md` — design rationale and module table; `docs/BOOTSTRAP.md` — build and payload restore; `docs/CI.md` — CI, pinned inputs, local repeat of the CI build; `docs/GUIDE.md` — user guide and upgrades.
 - `native/whisper/SOURCES.md` — pinned upstream sources and checksums for the whisper payload.
 - `vendor/siwc/LICENSE`, `vendor/siwc/THIRD_PARTY_NOTICES.md` — licensing that limits commercial use.
 - No Git submodules.

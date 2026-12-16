@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync,existsSync,symlinkSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,existsSync,linkSync,mkdirSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {RequestTrace} from '../app/trace.mjs';
@@ -92,9 +92,18 @@ test('trace never follows redirected files or exceeds event limit',t=>{
   trace.clear();
   const target=join(root,'target');
   writeFileSync(target,'preserve');
-  symlinkSync(target,trace.path,'file');
+  // Test safe redirects without requiring Windows Developer Mode.
+  if(process.platform==='win32')linkSync(target,trace.path);
+  else symlinkSync(target,trace.path,'file');
   assert.throws(()=>trace.start({sessionId:'current'}));
   assert.equal(readFileSync(target,'utf8'),'preserve');
+  const foreign=join(root,'foreign'),alias=join(root,'alias');
+  mkdirSync(foreign);
+  writeFileSync(join(foreign,'request-trace.jsonl'),'do not overwrite');
+  symlinkSync(foreign,alias,process.platform==='win32'?'junction':'dir');
+  const redirected=new RequestTrace({dir:alias});
+  assert.throws(()=>redirected.start({sessionId:'current'}));
+  assert.equal(readFileSync(join(foreign,'request-trace.jsonl'),'utf8'),'do not overwrite');
 });
 
 test('detailed text omits all flattened untrusted inputs',t=>{

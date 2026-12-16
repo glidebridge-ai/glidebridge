@@ -13,7 +13,7 @@ const docs = resources + '/docs';
 const asar = resources + '/app.asar';
 const previews = new Set([
   'home', 'compact', 'models', 'settings', 'skills', 'voice', 'chats',
-  'usage', 'handsfree-disclosure', 'widget', 'trace'
+  'usage', 'handsfree-disclosure', 'widget', 'trace', 'device-check', 'timing'
 ].map(key => key + '.png'));
 
 assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
@@ -70,7 +70,7 @@ function verifyPackage() {
     for (const file of files(dir)) {
       if (dir === 'vendor/siwc' && !/\.(js|json)$/.test(file)) continue;
       assert(archive.has(file), 'Missing ASAR resource: ' + file);
-      assert.equal(hash(extractFile(asar, file)), hash(read(file)), 'Stale ASAR resource: ' + file);
+      assert.equal(hash(extractFile(asar, file.split('/').join(path.sep))), hash(read(file)), 'Stale ASAR resource: ' + file);
       matched++;
     }
   }

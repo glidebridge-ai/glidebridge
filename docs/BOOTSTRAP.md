@@ -1,5 +1,7 @@
 # Rebuild the offline voice payload
 
+For the pinned Windows toolchain, pull request checks, and trusted dev build artifacts, see [Windows CI](CI.md).
+
 The source ZIP does not duplicate the Whisper executable, DLLs or voice models. The app never downloads these at runtime. Use either verified local release assets or the explicit build-time procedure below.
 
 ## Restore from an installed or unpacked release (no network)
