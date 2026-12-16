@@ -166,7 +166,7 @@ async function startWidget(p){
   if(p.screenshotAcknowledged!==true)throw Error('Confirm that the first spoken instruction includes a screenshot.');
   if(widgetRef||widgetStarting)throw Error('The hands-free widget is already active.');
   if(!assistant.state.connected||!assistant.model?.images)
-    throw Error('Choose a connected image- and tool-capable model first.');
+    throw Error('Choose a connected image-capable model first.');
   if(assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy)
     throw Error('Finish work and turn off dictation before starting hands-free.');
   const owner=assistant, generation=++widgetGeneration;

@@ -423,7 +423,7 @@ function controls() {
   setText('handsfreeLabel',inHandsfree ? 'End hands-free' : 'Hands-free');
   const handsfreeTitle = inHandsfree ? 'Stop hands-free' : blockedByTask ? 'Finish the current task before starting hands-free' :
     voice !== 'off' ? 'Stop dictation first' : !canHandsfree ?
-    'Hands-free requires an image- and tool-capable model' :
+    'Hands-free requires an image-capable model' :
     'Enter hands-free · Your first voice message sends a screenshot that this chat can reuse';
   $('handsfreeEntry').title = handsfreeTitle;
   $('handsfreeEntry').setAttribute('aria-label',handsfreeTitle);

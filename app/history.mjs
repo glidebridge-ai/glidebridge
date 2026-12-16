@@ -80,6 +80,19 @@ export class History {
     if(this.current.seal)this.roll();
     this.save({...this.current,toolReplay:[...new Set([...this.recentToolIds(),...ids])].slice(-replayLimit)});
   }
+  // Replace retained images in place with a hidden text note. No summary: every
+  // other event keeps its position and form, so the request prefix before the
+  // first dropped image stays cacheable.
+  dropMedia(ids,note) {
+    const drop=new Set(ids);
+    if(!drop.size)return 0;
+    if(this.current.seal)this.roll();
+    let count=0;
+    const events=this.current.events.map(e=>e.role==='media'&&drop.has(e.mediaId)?(count++,
+      {role:'system',id:e.id,at:e.at,hidden:true,text:safeText(note+' '+e.text)}):e);
+    if(count)this.save({...this.current,events});
+    return count;
+  }
   seal(summary,keepCount,{keepMedia=[]}={}) {
     if (this.current.seal) throw Error('History is already sealed.');
     const next=number(Number(this.current.id)+1);

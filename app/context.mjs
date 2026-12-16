@@ -25,6 +25,8 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
         input.push(untrusted('attachment references (local until user authorizes reading)',e.attachments.map(({id,name,bytes,kind,path})=>
           ({id,name,bytes,kind,...(allowPaths&&kind==='file'?{localCopy:path}:{})}))));
     }
+    // Recorded once at send time; replayed in place so it stays in the cached prefix.
+    else if(e.role==='skill'&&e.skill)input.push(untrusted('explicitly selected local skill for the preceding user message',e.skill));
     else if(e.role==='tool'&&replayableCall(e.call,toolNames,currentCalls)&&!replayed.has(e.call.call_id)) {
       replayed.add(e.call.call_id);
       input.push(e.call,{type:'function_call_output',call_id:e.call.call_id,output:JSON.stringify({untrusted_result:e.text})});

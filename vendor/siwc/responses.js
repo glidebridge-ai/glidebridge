@@ -106,6 +106,9 @@ export async function streamResponse(accessToken, options, signal) {
             input,
             ...(tools.length ? {tools} : {}),
             ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
+            // Glidebridge: optional per-chat/per-worker cache route; an opaque hash, never chat text.
+            ...(typeof options.promptCacheKey === "string" && /^[\w:-]{1,64}$/.test(options.promptCacheKey) ? { prompt_cache_key: options.promptCacheKey } : {}),
+            ...(["in_memory", "24h"].includes(options.promptCacheRetention) ? { prompt_cache_retention: options.promptCacheRetention } : {}),
             store: false,
             stream: true,
         };
