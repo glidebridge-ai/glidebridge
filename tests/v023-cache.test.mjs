@@ -35,7 +35,9 @@ function exactPrefix(earlier,later){
   assert.equal(JSON.stringify(later.tools),JSON.stringify(earlier.tools));
   assert.equal(later.store,false);
   assert.equal(later.stream,true);
-  for(const k of ['prompt_cache_key','prompt_cache_retention','prompt_cache_options'])assert.equal(Object.hasOwn(later,k),false);
+  assert.match(later.prompt_cache_key,/^gb-[a-f0-9]{40}$/);
+  assert.equal(later.prompt_cache_key,earlier.prompt_cache_key);
+  for(const k of ['prompt_cache_retention','prompt_cache_options'])assert.equal(Object.hasOwn(later,k),false);
 }
 test('actual assembled SIWC body: text-only and closed PowerShell pairs are append-only across adjacent requests',async t=>{
   const {requests,shellCount}=await fixture(t,['Hi.',call('powershell',{command:'Get-ChildItem -Name'},'shell1'),'report.txt','Finished.'],

@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {existsSync,readFileSync,readdirSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -56,6 +56,10 @@ function errorDetails(err){
     err.retryable===true?'You can retry this request.':err.retryable===false?'Resolve the cause before retrying.':''].filter(Boolean).join(' · ');
 }
 function requireThat(condition,message) { if(!condition) throw Error(message); }
+// One stable cache route per chat and per worker. Hashed, so no chat or worker ID leaves the device.
+const promptCacheKey=(chat,worker)=>'gb-'+createHash('sha256').update('glidebridge-cache-v1:'+chat+(worker?':worker:'+worker:'')).digest('hex').slice(0,40);
+// A route that does not accept prompt_cache_key names it as the rejected parameter.
+const cacheKeyRejected=err=>err?.param==='prompt_cache_key'&&[400,422].includes(err?.status);
 const visual = new Set(['capture','desktop_batch','desktop_displays']);
 const canSee=model=>Boolean(model?.images);
 function sameRegion(a,b){
@@ -92,7 +96,7 @@ export class Assistant {
         usageLedger?.record({sessionId,requestId,usage:result.usage??null,messageId});
         this.log('provider-stream');
         this.diagnostics?.record({stage:'provider-usage',usage:result.usage,model:options.model,
-          route:demo?'offline':'siwc-http-v1',requestKind,cacheKeySent:false,cacheRetentionSent:false});
+          route:demo?'offline':'siwc-http-v1',requestKind,cacheKeySent:Boolean(options.promptCacheKey),cacheRetentionSent:false});
         this.push();return result;
       }catch(err){if(!traced)end?.(undefined,false);this.logError('provider-error',err);throw err;}
     }};
@@ -211,13 +215,13 @@ export class Assistant {
     finally{this.state.authBusy=false;this.push();}
   }
   screenOnSend(on){
-    requireThat(!on||(this.state.connected&&canSee(this.model)),'Choose a connected image- and tool-capable model first.');
+    requireThat(!on||(this.state.connected&&canSee(this.model)),'Choose a connected image-capable model first.');
     if(!on)this.screenEpoch++;
     this.state.sendScreen=on;this.push();
   }
   activeWorkers(){return [...this.pool.values()].filter(w=>w.status==='running').length;}
   async refreshDisplays({signal}={}){
-    requireThat(this.state.connected&&canSee(this.model),'Display information needs an image- and tool-capable model.');
+    requireThat(this.state.connected&&canSee(this.model),'Display information needs an image-capable model.');
     requireThat(!!this.windows.listDisplays,'Display information is unavailable.');
     const displays=await this.windows.listDisplays({signal});
     signal?.throwIfAborted();
@@ -245,7 +249,7 @@ export class Assistant {
     if(mode==='off'){this.micOff();this.push();return;}
     requireThat(['dictate','handsfree'].includes(mode),'Invalid microphone mode.');
     requireThat(this.voice&&!this.state.authBusy,'On-device dictation is unavailable. You can use Win+H in the composer.');
-    requireThat(mode!=='handsfree'||(this.state.connected&&canSee(this.model)),'Connect an image- and tool-capable model for hands-free steering.');
+    requireThat(mode!=='handsfree'||(this.state.connected&&canSee(this.model)),'Connect an image-capable model for hands-free steering.');
     if(this.voiceControl)throw Error('Turn off the current microphone mode first.');
     const control=new AbortController();
     this.voiceArm=mode==='handsfree'&&firstScreenshot===true?{epoch:++this.voiceViewEpoch,available:true}:null;
@@ -332,6 +336,9 @@ export class Assistant {
     requireThat(skillCount<=5,'Five skills are already queued. Wait for the next turn or remove skills.');
     const origin=voice?'hands-free':dictated?'reviewed-dictation':null;
     const e=event('user',value.trim(),{...(origin?{origin}:{}),...(selected?.files.length?{attachments:selected.asContext}:{})});
+    // Skills were loaded and frozen at selection. Store them once in history; they are never re-read.
+    const skillEvents=Array.from(new Map(skills.map(i=>[i.id,i])).values()).slice(0,5).map(({name,description,body})=>
+      event('skill','Selected local skill: '+name+(description?' — '+description:''),{hidden:true,skill:{name,description,instructions:body}}));
     const priorMessage=this.latestMessageId,first=!priorMessage;
     const mediaEvents=[];
     try{
@@ -341,7 +348,7 @@ export class Assistant {
         mediaEvents.push(hiddenMedia(this.mediaStore.put(url),'UNTRUSTED_DATA user-selected image '+JSON.stringify(file.name),file.png.length,file.id));
       }
       this.latestMessageId=e.id;
-      this.record(this.history,e,...mediaEvents);
+      this.record(this.history,e,...skillEvents,...mediaEvents);
     }catch(err){
       this.latestMessageId=priorMessage;
       // Nothing is detached from the draft unless its history commit succeeded.
@@ -434,15 +441,12 @@ export class Assistant {
     };
     mark('accepted');
     let proactiveRecovered=false;
+    const cacheKey=promptCacheKey(this.sessionId??this.root,worker?.id);
     // Tools stay offered after a desktop failure; a fresh frame is still required for more input.
     const allowed=()=>toolset({worker,model});
     const report=()=>{};
     let frame=null, observedAt=0,usage=worker?null:this.state.usage;
     const media=[];
-    const guidance=Array.from(new Map(newEntries.flatMap(i=>i.skills??[]).map(i=>[i.id,i])).values()).slice(0,5);
-    const scoped=guidance.map(({name,description,body})=>untrusted('explicitly selected local skill for this turn only',{
-      name,description,instructions:body
-    }));
     // The production store already recorded selected images, atomically with
     // their user's text. An unmounted test adapter may supply one-use images.
     const freshMediaIds=newEntries.flatMap(e=>e.mediaIds??[]);
@@ -507,10 +511,26 @@ export class Assistant {
     for(let turn=0;turn<maxTurns;turn++) {
       signal.throwIfAborted();
       const keepMedia=turn===0?freshMediaIds:[];
-      const archived=!worker&&this.mediaStore?retained(history):[];
+      let archived=!worker&&this.mediaStore?retained(history):[];
       const upcoming=[...media,...(initialMedia&&wantInitial()?[initialMedia]:[])];
       const extraBytes=upcoming.reduce((n,i)=>n+imageBytes(i.content[1].image_url),0);
-      const historicalBytes=archived.reduce((n,i)=>n+i.imageBytes,0);
+      let historicalBytes=archived.reduce((n,i)=>n+i.imageBytes,0);
+      if(archived.length+upcoming.length>=MEDIA_LIMITS.count-1||historicalBytes+extraBytes>maxRequestImages){
+        // At the image limit, drop the oldest images in place instead of summarizing
+        // the chat. Drop down to half the limit so this happens rarely, not on every capture.
+        const fresh=new Set(keepMedia),drop=[];
+        let count=archived.length+upcoming.length,bytes=historicalBytes+extraBytes;
+        for(const e of archived){
+          if(count<=MEDIA_LIMITS.count/2&&bytes<=maxRequestImages/2)break;
+          if(fresh.has(e.mediaId))continue;
+          drop.push(e.mediaId);count--;bytes-=e.imageBytes;
+        }
+        if(history.dropMedia(drop,'Earlier image removed to stay within the image limit.')){
+          this.pruneMedia();
+          archived=retained(history);historicalBytes=archived.reduce((n,i)=>n+i.imageBytes,0);
+          this.note('Older images were removed from this chat to stay within the image limit. The text was kept.');
+        }
+      }
       const force=archived.length+upcoming.length>=MEDIA_LIMITS.count-1||historicalBytes+extraBytes>maxRequestImages;
       if(await compactIfNeeded({history,provider:this.provider,model,messageId,threshold:this.state.threshold,usage,signal,report,force,keepMedia})) {
         const removed=!worker&&this.mediaStore?this.pruneMedia():0;
@@ -543,7 +563,7 @@ export class Assistant {
       const input=[{role:'developer',content:instructions(worker)},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
         ...toInput(history.current,{currentCalls,toolNames,allowPaths:!worker,
           loadMedia:!worker&&model.images&&this.mediaStore?(id=>this.mediaStore.get(id)):null}),
-        ...scoped,...(this.mediaStore?[]:attached)];
+        ...(this.mediaStore?[]:attached)];
       signal.throwIfAborted();
       const draft=event('assistant','');
       mark('request');
@@ -553,7 +573,8 @@ export class Assistant {
         // with an unknown message ID and be invisible until completion.
         this.draft=draft;this.push();
       }
-      const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,requestKind:worker?'worker':turn===0?'chat':'follow-up',
+      const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,
+        ...(this.cacheKeyRejected?{}:{promptCacheKey:cacheKey}),requestKind:worker?'worker':turn===0?'chat':'follow-up',
         onDelta:piece=>{
           if(signal.aborted||worker)return;
           if(typeof piece!=='string'||!piece)return;
@@ -561,11 +582,17 @@ export class Assistant {
           draft.text+=piece;this.emit({type:'delta',id:draft.id,text:piece});
         }});
       let result;
-      try{result=await request();}
-      catch(err){
-        // Search is always on; an account or model that refuses it must not block ordinary chat.
-        if(!webSearch||signal.aborted||err?.code!=='web_search_unavailable')throw err;
-        this.logError('web-search',err);webSearch=false;result=await request();
+      // Each optional feature is turned off at most once, so this runs at most three times.
+      for(;;){
+        try{result=await request();break;}
+        catch(err){
+          if(signal.aborted)throw err;
+          // Search is always on; an account or model that refuses it must not block ordinary chat.
+          if(webSearch&&err?.code==='web_search_unavailable'){this.logError('web-search',err);webSearch=false;continue;}
+          // The cache key is an optimization; stop sending it in this chat if the route rejects it.
+          if(!this.cacheKeyRejected&&cacheKeyRejected(err)){this.logError('cache-key',err);this.cacheKeyRejected=true;continue;}
+          throw err;
+        }
       }
       signal.throwIfAborted();
       usage=measured(result.usage);

@@ -28,6 +28,10 @@ Hum and silence produced no transcript. Two synthetic English phrases passed thr
 
 Follow [build steps](BOOTSTRAP.md). Without test fixtures, `npm test` skips four optional real speech tests. On Linux, use FFmpeg with Flite and set absolute paths for `GLIDE_TEST_WHISPER` (pinned Linux CLI), `GLIDE_TEST_MODEL` and `GLIDE_TEST_VAD` (verified model files). Compile `native/Decoder.cs` and `tests/decoder-native.cs` together with Mono `mcs` for the resident tests. Make the matching Linux shared library available to that test executable as `whisper.dll`, with its dependencies on the test loader path. Set `GLIDE_TEST_MONO`, `GLIDE_TEST_DECODER` and `GLIDE_TEST_ESPEAK` to the Mono runtime, test executable and espeak-ng. Set `GLIDE_SPEECH_BENCH=1` for five paired timings, then run `node --test tests/speech-real.test.mjs`. Do not replace the Windows release DLLs with Linux libraries.
 
+## Prompt cache probe
+
+Close Glidebridge first, then run `npx electron tools/cache-probe.mjs [model] [rounds]` on Windows with a signed-in live profile. It sends real requests (they count against usage) with and without `prompt_cache_key`, and with `prompt_cache_retention: "24h"`, and prints one JSON line per request with input and cached tokens. A random nonce starts each prompt, so shared prefixes from other chats are not counted. Result on 2026-12-16 (Terra and Sol, 4 rounds, no web search): append-only input, `prompt_cache_key` accepted but 0 cached tokens with or without it; `24h` retention rejected with HTTP 400. The app sends the key and never sends retention.
+
 ## Package verification
 
 The unsigned installer uses a 32-bit NSIS bootstrapper for a 64-bit application. The packaging checks compare the app archive to source, the pinned offline payload to its SHA-256 manifest and the installer’s decompressed blocks to unpacked files. They also check NSIS CRC, both ZIPs and their embedded source bytes. They verify integrity, not publisher identity or Windows behavior. Compare the installer with the delivery checksum from the extracted folder:

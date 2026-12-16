@@ -132,7 +132,7 @@ test('attachments normalize supported images, use exact local copies, reject sym
   const bad=Buffer.from(png);bad.writeUInt32BE(129000,16);await writeFile(join(root,'bad.png'),bad);
   await assert.rejects(store.add([join(root,'bad.png')]),/large/);
 });
-test('selected skill and attached image are scoped to the sent turn; no raw file or guidance is written to chat',async()=>{
+test('selected skill is stored once in history and replayed in place; attached image is scoped to the sent turn; no raw file is written to chat',async()=>{
   const tmp=await temporary(),photo=join(tmp,'photo.png'),other=join(tmp,'script.txt');
   await writeFile(photo,png);await writeFile(other,'raw private attachment data');
   const store=new Attachments({root:join(tmp,'copies'),normalizer:async b=>b});await store.add([photo,other]);
@@ -145,7 +145,14 @@ test('selected skill and attached image are scoped to the sent turn; no raw file
       assert.match(wire,/data:image/);assert.match(wire,/selected skill style/);
       assert.ok(input.some(e=>e.role==='user'&&e.content.startsWith?.('UNTRUSTED_DATA explicitly selected')));
       assert.doesNotMatch(JSON.stringify(input.filter(e=>e.role==='developer')),/selected skill style/);
-    }else {assert.doesNotMatch(wire,/data:image|selected skill style/);}
+    }else {
+      assert.doesNotMatch(wire,/data:image/);
+      // The skill stays at the same position after the first user message, so the prefix is reused.
+      const skillAt=input.findIndex(e=>e.role==='user'&&e.content.startsWith?.('UNTRUSTED_DATA explicitly selected'));
+      const userAt=input.findIndex(e=>e.role==='user'&&e.content==='Look at these notes.');
+      assert.ok(userAt>=0&&skillAt>userAt&&skillAt<input.findIndex(e=>e.content==='Next question'));
+      assert.match(input[skillAt].content,/selected skill style/);
+    }
     return {text:'done'};
   };
   const agent=new Assistant({root:tmp,provider:fake.provider,windows:fake.windows,attachments:store,emit(){}});
@@ -153,7 +160,9 @@ test('selected skill and attached image are scoped to the sent turn; no raw file
   await agent.pending;
   agent.send('Next question');await agent.pending;
   assert.equal(pass,2);assert.equal(agent.messages.at(-1).text,'done');
-  assert.doesNotMatch(JSON.stringify(agent.history.current),/data:image|selected skill style|raw private attachment data/);
+  assert.doesNotMatch(JSON.stringify(agent.history.current),/data:image|raw private attachment data/);
+  assert.equal(agent.history.current.events.filter(e=>e.role==='skill').length,1);
+  assert.ok(!agent.messages.some(m=>/selected skill style/.test(m.text)),'skill events are hidden from the chat view');
 });
 test('steering does not overlap a PowerShell command already dispatched',async()=>{
   const fake=demoAdapter();let call=0,working=false,completed=false,release;
