@@ -19,10 +19,11 @@ import {demoAdapter} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
+import {DiagramRenderer} from './diagram.mjs';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
-const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html');
+const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html'),diagramPage=join(root,'ui','diagram.html');
 const demo=process.argv.includes('--demo');
 const smoke=demo&&!app.isPackaged&&process.argv.includes('--smoke');
 const migratedSmoke=smoke&&process.argv.includes('--migrated');
@@ -37,7 +38,7 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let deviceCheck=null,deviceViewer=false;
+let deviceCheck=null,deviceViewer=false,diagrams=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
 const defaultHotkey='Ctrl+Alt+Backspace';
 const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
@@ -342,6 +343,10 @@ async function request(name,p={}) {
       await shell.openExternal(url);
       return {opened:true};
     }
+    case 'renderDiagram':
+      if(quitting)throw Error('Glidebridge is closing.');
+      diagrams??=new DiagramRenderer({BrowserWindow,page:diagramPage,secure:secureWindow});
+      return diagrams.render(p.source,p.dark===true);
     case 'previewAttachment': {
       const owner=assistant;
       const preview=await owner.previewAttachment(p.id);
@@ -517,7 +522,7 @@ async function boot(){
     app.quit();
   }
 }
-app.on('before-quit',()=>{quitting=true;stop({restore:false});trace?.clear('app-quit');});
+app.on('before-quit',()=>{quitting=true;stop({restore:false});diagrams?.close();trace?.clear('app-quit');});
 app.on('will-quit',()=>globalShortcut.unregisterAll());
 if(!smoke&&!app.requestSingleInstanceLock())app.quit();
 else{

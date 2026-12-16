@@ -643,7 +643,51 @@ function codeBlock(language, value, label, cls) {
   figure.append(head, pre);
   return figure;
 }
-function blockCode(fragment, language, code, allowSuggestions) {
+// Mermaid is drawn by main in a hidden, isolated window and comes back as an SVG image.
+const diagramJobs = new Map();
+function diagramImage(source, dark) {
+  const key = (dark ? 'dark:' : 'light:') + source;
+  let job = diagramJobs.get(key);
+  if (!job) {
+    job = app.call('renderDiagram', {source, dark});
+    diagramJobs.set(key, job);
+    job.catch(() => diagramJobs.delete(key));
+    if (diagramJobs.size > 40) diagramJobs.delete(diagramJobs.keys().next().value);
+  }
+  return job;
+}
+function diagramBlock(value, closed) {
+  const figure = codeBlock('mermaid', value, 'Mermaid diagram', 'diagram');
+  // An unclosed fence may still be incomplete, so it stays as source text.
+  if (!closed || !value.trim() || value.length > 20000) return figure;
+  const pre = figure.querySelector('pre');
+  const view = node('div', 'Drawing the diagram…', 'diagramView');
+  const toggle = node('button', 'Show source', 'copyCode');
+  toggle.type = 'button';
+  toggle.hidden = true;
+  toggle.onclick = () => {
+    const source = pre.hidden;
+    pre.hidden = !source;
+    view.hidden = source;
+    toggle.textContent = source ? 'Show diagram' : 'Show source';
+  };
+  figure.querySelector('.copyCode').before(toggle);
+  pre.hidden = true;
+  figure.append(view);
+  diagramImage(value, matchMedia('(prefers-color-scheme: dark)').matches).then(src => {
+    const image = node('img');
+    image.alt = 'Diagram drawn from the Mermaid source';
+    image.src = src;
+    view.replaceChildren(image);
+    toggle.hidden = false;
+  }, err => {
+    view.classList.add('diagramError');
+    view.textContent = 'Could not draw this diagram. ' + (err?.message || '');
+    pre.hidden = false;
+  });
+  return figure;
+}
+function blockCode(fragment, language, code, allowSuggestions, closed) {
   const value = code.join('\n');
   const text = value.trim();
   if (allowSuggestions && language === 'suggestion' && text && text.length <= 4000 && !/[\u0000-\u0008\u000b-\u001f]/.test(text)) {
@@ -662,7 +706,7 @@ function blockCode(fragment, language, code, allowSuggestions) {
     suggestion.append(node('p',text), button);
     fragment.append(suggestion);
   } else if (language === 'mermaid') {
-    fragment.append(codeBlock(language, value, 'Mermaid diagram source · interactive rendering unavailable', 'diagramFallback'));
+    fragment.append(diagramBlock(value, closed));
   } else fragment.append(codeBlock(language, value));
 }
 // GitHub-style pipe tables. A pipe inside `code` or written as \| stays in the cell.
@@ -722,7 +766,7 @@ function formatReply(container, text, {suggestions = false, messageId = null} = 
       const code = [];
       const closing = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
       while (++index<lines.length && !closing.test(lines[index])) code.push(lines[index]);
-      blockCode(fragment, fence[2].toLowerCase() || undefined, code, suggestions && index < lines.length);
+      blockCode(fragment, fence[2].toLowerCase() || undefined, code, suggestions && index < lines.length, index < lines.length);
       continue;
     }
     if (!line.trim()) { paragraph = quote = null; continue; }
