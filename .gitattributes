@@ -1,0 +1,2 @@
+# Vendored Mermaid is hash-pinned (vendor/mermaid/SOURCE.md); keep its bytes exact.
+vendor/mermaid/** -text

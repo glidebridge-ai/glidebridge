@@ -72,6 +72,7 @@ try {
             update({stopHotkey}); return stopHotkey;
           }
           case 'openCitation':case 'openLink':break;
+          case 'renderDiagram':return 'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>');
           case 'attachFiles':
             update({attachments:[{id:'a',name:'sample.png',kind:'image',bytes:17410},{id:'b',name:'<notice>.txt',kind:'file',bytes:102}].filter(a=>!state.attachments.some(b=>b.id===a.id))});
             break;
@@ -421,8 +422,11 @@ try {
   await page.keyboard.press('Escape');
   await wait(()=>!document.querySelector('#previewDialog').open);
   assert.equal(await page.locator('.reply .checkmark').count(),2);
-  assert.equal(await page.locator('.reply input,.reply img,.reply a').count(),0);
-  assert.match(await page.locator('.diagramFallback').innerText(),/A-->B/);
+  assert.equal(await page.locator('.reply input,.reply a,.reply img:not(.diagramView img)').count(),0);
+  await page.locator('.diagramView img').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.testCalls.find(c=>c.name==='renderDiagram')?.payload.source),'flowchart LR\nA-->B');
+  await page.getByRole('button',{name:'Show source'}).click();
+  assert.match(await page.locator('.diagram pre').innerText(),/A-->B/);
   assert.equal(await page.locator('.messageSources button').count(),1);
   await page.getByRole('button',{name:/Primary source/}).click();
   assert.deepEqual(await page.evaluate(()=>window.testCalls.find(c=>c.name==='openCitation')?.payload),{messageId:'reply-rich',index:0});

@@ -68,7 +68,7 @@ Choose a compatible model, turn on **Search the web** for the next message, and 
 
 ## Reply cards and attachment previews
 
-Checklist cards organize tasks. A suggested reply goes into the composer for review; it does not send itself. Preview local images and Markdown from files you picked. Previews do not render raw HTML, open external links, fetch network content or run diagrams. Mermaid appears as text.
+Checklist cards organize tasks. A suggested reply goes into the composer for review; it does not send itself. Preview local images and Markdown from files you picked. Previews do not render raw HTML, open external links or fetch network content. A Mermaid block is drawn as a picture in a hidden, offline window; use Show source to see its text. If it cannot be drawn, the source and the error appear instead.
 
 ## Skills
 

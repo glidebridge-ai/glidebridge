@@ -12,7 +12,8 @@ assert lock['version']==lock['packages']['']['version']==version
 fixed=['.gitignore','.github/workflows/windows.yml','README.md','package.json','package-lock.json',
        'ui/glidebridge.ico','ui/glide.svg','ui/mark.svg','vendor/siwc/LICENSE',
        'vendor/siwc/THIRD_PARTY_NOTICES.md','vendor/siwc/package.json',
-       'vendor/siwc/docs/dependency-inventory.json']
+       'vendor/siwc/docs/dependency-inventory.json','vendor/mermaid/mermaid.min.js',
+       'vendor/mermaid/LICENSE','vendor/mermaid/THIRD_PARTY_NOTICES.txt','vendor/mermaid/SOURCE.md']
 whisper=['SOURCES.md','SHA256SUMS','payload-sha256.json','LICENSE-whisper.cpp.txt',
          'LICENSE-openai-whisper.txt','LICENSE-silero-vad.txt']
 fixed += ['native/whisper/'+name for name in whisper]

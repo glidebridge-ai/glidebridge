@@ -11,6 +11,9 @@ test('output rules teach the rendered Markdown subset and its limits',()=>{
   assert.match(output,/\[label\]\(https:\/\/example\.com\/page\)/,'https link syntax');
   assert.match(output,/- \[ \][\s\S]*- \[x\]/,'checklists');
   assert.match(output,/hands-free mode, write plain sentences/i);
-  assert.match(output,/Not supported: HTML, images, math and rendered diagrams/);
+  assert.match(output,/```mermaid block[\s\S]*flowchart LR[\s\S]*sequenceDiagram/,'mermaid diagrams with the type on the first line');
+  assert.match(output,/A\["Read file \(UTF-8\)"\] --> B\{"Valid\?"\}/,'quoted labels example');
+  assert.match(output,/Not supported: HTML, images and math\./);
+  assert.doesNotMatch(output,/rendered diagrams|shows only its source/);
   assert.match(output,/fenced block labeled suggestion/);
 });

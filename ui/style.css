@@ -360,6 +360,11 @@ button.suggestion {margin-top:9px; color:var(--bright); background:var(--blue); 
 .rich .codeBlock pre {margin:0; padding:12px 14px; border-radius:0; background:transparent}
 .copyCode {border:0; background:transparent; padding:3px 6px; font-size:12px; color:var(--muted)}
 .copyCode svg {width:14px; height:14px}
+.diagram figcaption>span {margin-right:auto}
+.diagram [hidden] {display:none}
+.diagramView {padding:12px; overflow:auto; background:#fff; color:#41495b; font-size:13px}
+.diagramView img {display:block; max-width:100%; height:auto; margin:0 auto}
+.diagramView.diagramError {background:transparent; color:var(--alert); font-family:Consolas,monospace; font-size:12px; white-space:pre-wrap}
 .tokComment {color:#687390; font-style:italic}
 .tokString {color:#17784a}
 .tokKeyword {color:#7a3fd1}
@@ -377,6 +382,7 @@ button.suggestion {margin-top:9px; color:var(--bright); background:var(--blue); 
   .tokParam {color:#f3a0d0}
   .tokCommand {color:#a5b8ff}
   .tokKey {color:#8fb8ff}
+  .diagramView {background:var(--surface); color:var(--text)}
 }
 .tableWrap {max-width:100%; overflow:auto; margin:8px 0; border:1px solid var(--line); border-radius:10px}
 .rich table {min-width:100%; border-collapse:collapse; font-size:14px; line-height:1.45}

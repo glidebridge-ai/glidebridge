@@ -31,6 +31,15 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('!!document.querySelector("#workspace,#display,#desktop,#sendScreen")'),false);
   assert.equal(await run('document.querySelector("#skills").nextElementSibling.id'),'attachFiles');
   assert.equal(await run('window.bridge.call("startMicCheck",{language:"en"}).then(()=>false,e=>e.message.includes("Open Device check"))'),true);
+  // Mermaid is drawn in the isolated hidden window and returned only as an SVG image.
+  const diagram=source=>run('window.bridge.call("renderDiagram",'+JSON.stringify({source})+').then(v=>v,e=>"error: "+e.message)');
+  assert.match(await diagram('flowchart LR\n  A["Start"] --> B{"Ok?"}'),/^data:image\/svg\+xml;base64,/);
+  assert.match(await diagram('flowchart LR\n  A -->'),/^error: Parse error/);
+  const drawn=await run('(async()=>{const box=document.createElement("div");box.className="rich";document.body.append(box);'+
+    'formatReply(box,'+JSON.stringify('Flow:\n\n```mermaid\nflowchart LR\n  A-->B\n```')+',{messageId:"smoke"});'+
+    'for(let i=0;i<120&&!box.querySelector(".diagramView img");i++)await new Promise(r=>setTimeout(r,50));'+
+    'const img=box.querySelector(".diagramView img");const result=[!!img&&img.naturalWidth>0,box.querySelector(".diagram pre").hidden];box.remove();return result;})()');
+  assert.deepEqual(drawn,[true,true],'a closed mermaid fence shows the drawn image and hides its source');
   await click('tryDeviceCheck');
   await until(()=>run('document.querySelector("#deviceDialog").open&&!document.querySelector("#deviceScreenRun").disabled'),'device check ready');
   assert.equal(await run('document.activeElement.id'),'deviceTitle');

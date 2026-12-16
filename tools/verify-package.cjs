@@ -66,7 +66,7 @@ function verifyPackage() {
   const installed = JSON.parse(extractFile(asar, 'package.json').toString());
   for (const key of ['name','version','main']) assert.equal(installed[key], pkg[key], key);
   let matched = 0;
-  for (const dir of ['app','ui','vendor/siwc']) {
+  for (const dir of ['app','ui','vendor/siwc','vendor/mermaid']) {
     for (const file of files(dir)) {
       if (dir === 'vendor/siwc' && !/\.(js|json)$/.test(file)) continue;
       assert(archive.has(file), 'Missing ASAR resource: ' + file);
