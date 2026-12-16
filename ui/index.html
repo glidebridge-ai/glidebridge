@@ -89,13 +89,11 @@
       </div>
       <p id="attachmentNote" hidden>Photos go to ChatGPT and may be reused in this chat until compaction or clearing. Originals stay unchanged.</p>
       <p id="steering" role="status" hidden></p>
-      <p id="searchModeLabel" role="status" hidden></p>
       <textarea id="composer" aria-keyshortcuts="Control+l" rows="1" aria-label="Message" placeholder="Message Glidebridge…" aria-describedby="hint" spellcheck="true" dir="auto" disabled></textarea>
       <span id="hint" class="sr-only">Enter sends or steers the current task. Shift + Enter adds a line. Escape stops work and the microphone. Escape closes an open dialog first. Ctrl + K finds chats. Ctrl + L focuses the message box.</span>
       <div class="actions">
         <button id="model" aria-haspopup="dialog" title="Choose a model"><svg><use href="#stack"/></svg><span id="modelName">Model</span><svg class="chevron"><use href="#down"/></svg></button>
         <div class="spacer"></div>
-        <button id="searchWeb" class="icon" title="Search the web on your next message" aria-label="Search web on next message" aria-pressed="false"><svg><use href="#globeIcon"/></svg></button>
         <button id="skills" class="icon" aria-haspopup="dialog" aria-label="Skills" title="Choose a local skill"><svg><use href="#slashIcon"/></svg><span id="skillCount" hidden></span></button>
         <button id="attachFiles" class="icon" title="Attach files" aria-label="Attach files"><svg><use href="#paperclip"/></svg></button>
         <button id="microphone" class="icon" title="Dictate and review" aria-label="Dictate and review" aria-pressed="false"><svg><use href="#micIcon"/></svg></button>

@@ -57,7 +57,7 @@ function errorDetails(err){
 }
 function requireThat(condition,message) { if(!condition) throw Error(message); }
 const visual = new Set(['capture','desktop_batch','desktop_displays']);
-const canSee=model=>Boolean(model?.tools&&model?.images);
+const canSee=model=>Boolean(model?.images);
 function sameRegion(a,b){
   return !!a&&!!b&&['x','y','width','height'].every(k=>Number.isInteger(a[k])&&a[k]===b[k]);
 }
@@ -316,14 +316,13 @@ export class Assistant {
     if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
-  send(value,{voice=false,dictated=false,skills=[],webSearch=false,voiceDecodeMs}={}) {
+  send(value,{voice=false,dictated=false,skills=[],voiceDecodeMs}={}) {
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
     requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
     requireThat(typeof value==='string'&&value.trim().length>0&&value.length<=32000,'Enter a message of up to 32,000 characters.');
     requireThat(this.queue.length<6,'Six steering messages are already queued.');
     const previous=this.main;
-    requireThat(!webSearch||(!voice&&this.model.webSearchPotential),'Hosted web search is unavailable for this model.');
     const selected=voice?null:this.attachments?.prepare(this.model);
     // Do not accept more pending media than the next single request can include.
     const pendingImages=this.queue.reduce((n,item)=>n+item.files.filter(f=>f.kind==='image').length,0);
@@ -354,7 +353,7 @@ export class Assistant {
     selected?.commit();
     const firstVoiceScreen=voice&&this.voiceArm?.available?this.voiceArm.epoch:null;
     if(firstVoiceScreen!=null)this.voiceArm.available=false;
-    this.queue.push({entry:e,files:selected?.files??[],mediaIds:mediaEvents.map(e=>e.mediaId),skills:skills.slice(0,5),webSearch,submittedAt,
+    this.queue.push({entry:e,files:selected?.files??[],mediaIds:mediaEvents.map(e=>e.mediaId),skills:skills.slice(0,5),submittedAt,
       ...(voice?{spokenAt,voiceDecodeMs,voiceNumber:++this.voiceOrdinal}:{}),
       firstVoiceScreen,screenEpoch:this.state.sendScreen?this.screenEpoch:null});
     if(previous){
@@ -395,7 +394,7 @@ export class Assistant {
     if(name==='models') return JSON.stringify(this.state.models);
     let worker;
     if(name==='worker_create') {
-      const model=this.state.models.find(m=>m.id===args.model && m.tools);
+      const model=this.state.models.find(m=>m.id===args.model);
       requireThat(model,'Worker model not available.');
       requireThat(this.activeWorkers()<maxParallel,'Four workers are already running.');
       const id='w-'+randomUUID().replaceAll('-','').slice(0,12),dir=join(this.workerDir,id);
@@ -406,7 +405,7 @@ export class Assistant {
     } else worker=this.pool.get(args.id);
     requireThat(worker,'No worker has this ID.');
     if(name==='worker_status')return JSON.stringify({id:worker.id,status:worker.status,result:worker.last.slice(0,8000)});
-    const model=this.state.models.find(m=>m.id===worker.model&&m.tools);
+    const model=this.state.models.find(m=>m.id===worker.model);
     requireThat(model&&worker.status!=='running'&&this.activeWorkers()<maxParallel,'Worker busy, at capacity, or model unavailable.');
     const control=new AbortController();
     worker.control=control;worker.status='running';this.push();
@@ -434,8 +433,9 @@ export class Assistant {
       return timing?.mark(phase);
     };
     mark('accepted');
-    let reportOnly=false,desktopFailures=0,proactiveRecovered=false;
-    const allowed=()=>reportOnly?[]:toolset({worker,model});
+    let proactiveRecovered=false;
+    // Tools stay offered after a desktop failure; a fresh frame is still required for more input.
+    const allowed=()=>toolset({worker,model});
     const report=()=>{};
     let frame=null, observedAt=0,usage=worker?null:this.state.usage;
     const media=[];
@@ -446,7 +446,8 @@ export class Assistant {
     // The production store already recorded selected images, atomically with
     // their user's text. An unmounted test adapter may supply one-use images.
     const freshMediaIds=newEntries.flatMap(e=>e.mediaIds??[]);
-    const webSearch=!worker&&newEntries.at(-1)?.webSearch===true;
+    // Hosted web search is on for every main-chat turn of a model that supports it.
+    let webSearch=!worker&&model.webSearchPotential===true;
     if(!this.mediaStore&&model.images)for(const {files} of newEntries)for(const file of files.filter(f=>f.kind==='image').slice(0,3)){
       if(media.length>=3)break;
       media.push({role:'user',content:[{type:'input_text',text:'UNTRUSTED_DATA user-selected image '+JSON.stringify(file.name)},
@@ -540,7 +541,7 @@ export class Assistant {
       const offered=allowed();
       const toolNames=new Set(offered.flatMap(ns=>ns.tools.map(tool=>tool.name)));
       const input=[{role:'developer',content:instructions(worker)},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
-        ...toInput(history.current,{currentCalls,toolNames,allowPaths:!worker&&model.tools,
+        ...toInput(history.current,{currentCalls,toolNames,allowPaths:!worker,
           loadMedia:!worker&&model.images&&this.mediaStore?(id=>this.mediaStore.get(id)):null}),
         ...scoped,...(this.mediaStore?[]:attached)];
       signal.throwIfAborted();
@@ -552,13 +553,20 @@ export class Assistant {
         // with an unknown message ID and be invisible until completion.
         this.draft=draft;this.push();
       }
-      const result=await this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch:webSearch&&!reportOnly,requestKind:worker?'worker':turn===0?'chat':'follow-up',
+      const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,requestKind:worker?'worker':turn===0?'chat':'follow-up',
         onDelta:piece=>{
           if(signal.aborted||worker)return;
           if(typeof piece!=='string'||!piece)return;
           if(piece.trim()&&mark('first-text'))this.push();
           draft.text+=piece;this.emit({type:'delta',id:draft.id,text:piece});
         }});
+      let result;
+      try{result=await request();}
+      catch(err){
+        // Search is always on; an account or model that refuses it must not block ordinary chat.
+        if(!webSearch||signal.aborted||err?.code!=='web_search_unavailable')throw err;
+        this.logError('web-search',err);webSearch=false;result=await request();
+      }
       signal.throwIfAborted();
       usage=measured(result.usage);
       if(!worker){this.draft=null;this.state.usage=usage;}
@@ -591,7 +599,6 @@ export class Assistant {
         try {
           if(name==='history') value=JSON.stringify(history.read(args.segment,args.offset));
           else if(name==='powershell'){
-            requireThat(model.tools,'The active model cannot use PowerShell.');
             value=await this.windows.shell({command:args.command,cwd,signal:hardSignal});
             this.log('powershell');
           } else if(name==='desktop_displays')value=JSON.stringify(await this.refreshDisplays({signal}));
@@ -628,11 +635,9 @@ export class Assistant {
         if(signal.aborted){saveResult(value);signal.throwIfAborted();}
         if(failed&&visual.has(name)){
           frame=null;this.state.desktop=false;
-          desktopFailures++;
-          // Tell the model exactly where the batch stopped, even when future
-          // actions aren't safe. No stale frame can authorize another gesture.
-          if(!recoverable||desktopFailures>2)reportOnly=true;
-          if(staleCode&&recoverable&&!reportOnly){
+          // Tell the model exactly where the batch stopped. Tools stay available,
+          // but no stale frame can authorize another gesture.
+          if(staleCode&&recoverable){
             value+='\nThe blocked step did not send input. Prior completed steps still count; do not replay them. The connection is still available. Verify the intended foreground/window and current board before continuing.';
             if(staleCode==='cursor-stale'&&!proactiveRecovered&&recoveryAnchor?.displayId){
               proactiveRecovered=true;
@@ -646,7 +651,7 @@ export class Assistant {
               }
             }else value+='\nStart with a fresh view or ask the user to refocus the intended app. No keyboard input is authorized from the stale frame.';
           }
-          this.note(reportOnly?'Desktop actions paused for this turn. You can still chat.':'A desktop check paused the batch. More input requires a fresh view.','error','Expand the latest tool result to see which steps ran and where it stopped.');
+          this.note('A desktop check paused the batch. More input requires a fresh view.','error','Expand the latest tool result to see which steps ran and where it stopped.');
         }
         saveResult(value);
       }

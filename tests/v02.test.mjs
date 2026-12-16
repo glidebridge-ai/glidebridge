@@ -230,7 +230,7 @@ test('failed desktop checks and unknown effect reach the model without authorizi
       }
       const output=input.find(i=>i.type==='function_call_output');
       assert.match(output.output,ambiguous?/focus unverified/:/Guard false or unknown/);
-      assert.equal(tools.length,ambiguous?0:1);
+      assert.equal(tools.length,1); // tools stay offered; only the stale frame is dropped
       return {text:'Explained after the batch stopped.'};
     };
     const app=new Assistant({root,...fake,emit(){}});

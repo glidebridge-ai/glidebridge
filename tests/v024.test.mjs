@@ -134,10 +134,7 @@ test('authored web citations are allowlisted and cannot be opened outside their 
     {url:'https://user:pass@example.com/',title:'Should never open',start:0,end:5},
     {url:'file:///secret',title:'Should never open',start:0,end:5}]};}}});
   await a.connect();
-  a.send('This is normal chat.');await a.pending;
-  assert.equal(requests.at(-1).webSearch,false);
-  assert.equal(a.messages.at(-1).citations,undefined);
-  a.send('Search a public topic.',{webSearch:true});await a.pending;
+  a.send('Search a public topic.');await a.pending;
   assert.equal(requests.at(-1).webSearch,true);
   const result=a.messages.at(-1);
   assert.equal(result.citations.length,1);assert.equal(a.citationURL(result.id,0),'https://example.com/');

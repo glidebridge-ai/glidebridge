@@ -165,7 +165,7 @@ async function startWidget(p){
   if(quitting)throw Error('Glidebridge is closing.');
   if(p.screenshotAcknowledged!==true)throw Error('Confirm that the first spoken instruction includes a screenshot.');
   if(widgetRef||widgetStarting)throw Error('The hands-free widget is already active.');
-  if(!assistant.state.connected||!assistant.model?.images||!assistant.model.tools)
+  if(!assistant.state.connected||!assistant.model?.images)
     throw Error('Choose a connected image- and tool-capable model first.');
   if(assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy)
     throw Error('Finish work and turn off dictation before starting hands-free.');
@@ -342,7 +342,7 @@ async function request(name,p={}) {
       // its selected skill files are being checked. Load already-selected guidance
       // (which was explicitly loaded and frozen at selection), not new disk content.
       const picked=[...selectedSkills.values()];
-      const result=assistant.send(p.text,{skills:picked,dictated:p.dictated===true,webSearch:p.webSearch===true});
+      const result=assistant.send(p.text,{skills:picked,dictated:p.dictated===true});
       for(const {id} of picked) selectedSkills.delete(id);
       publishSkills();
       return result;
@@ -443,7 +443,7 @@ async function boot(){
   secureWindow(w);
   w.webContents.on('render-process-gone',()=>{trace?.stop('app-error');stop({restore:false});app.quit();});
   w.on('close',()=>{stop({restore:false});});
-  w.on('minimize',()=>{if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images&&assistant?.model?.tools)stop();});
+  w.on('minimize',()=>{if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images)stop();});
   w.on('closed',()=>{windowRef=null;app.quit();});
   diagnostics=new Diagnostics({dir:base});diagnostics.record({stage:'app-start'});
   store=new SessionStore({root:base});
