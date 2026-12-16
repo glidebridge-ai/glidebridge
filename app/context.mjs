@@ -1,4 +1,5 @@
 import {safeText} from './history.mjs';
+import {modeNote} from './tools.mjs';
 
 export const untrusted = (kind,value) => ({role:'user',content:'UNTRUSTED_DATA '+kind+' '+JSON.stringify(value)});
 function replayableCall(call, names, currentCalls) {
@@ -11,6 +12,7 @@ function replayableCall(call, names, currentCalls) {
 // as long as its tool is still offered. Never reconstruct missing calls or media.
 export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=null,loadMedia=null}={}) {
   const input=[], replayed=new Set();
+  let spoken=false;
   if (record.previous) input.push(untrusted('prior summary',{segment:record.previous,summary:record.summary}));
   for(const e of record.events) {
     if(e.role==='media'){
@@ -24,6 +26,13 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
       if(e.role==='user'&&Array.isArray(e.attachments))
         input.push(untrusted('attachment references (local until user authorizes reading)',e.attachments.map(({id,name,bytes,kind,path})=>
           ({id,name,bytes,kind,...(allowPaths&&kind==='file'?{localCopy:path}:{})}))));
+      // A mode note follows each hands-free message and the first typed one after it. It depends
+      // only on stored origins, so it stays in place and requests remain append-only.
+      if(e.role==='user'){
+        const handsFree=e.origin==='hands-free';
+        if(handsFree||spoken)input.push({role:'developer',content:modeNote(handsFree)});
+        spoken=handsFree;
+      }
     }
     // Recorded once at send time; replayed in place so it stays in the cached prefix.
     else if(e.role==='skill'&&e.skill)input.push(untrusted('explicitly selected local skill for the preceding user message',e.skill));

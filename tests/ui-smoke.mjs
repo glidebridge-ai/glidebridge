@@ -71,7 +71,7 @@ try {
             const stopHotkey = {requested,effective:requested==='F9'?'Ctrl+Alt+Backspace':requested,registered:true};
             update({stopHotkey}); return stopHotkey;
           }
-          case 'openCitation':break;
+          case 'openCitation':case 'openLink':break;
           case 'attachFiles':
             update({attachments:[{id:'a',name:'sample.png',kind:'image',bytes:17410},{id:'b',name:'<notice>.txt',kind:'file',bytes:102}].filter(a=>!state.attachments.some(b=>b.id===a.id))});
             break;
@@ -399,7 +399,11 @@ try {
     '## Review status','','- [x] Indexed **files**','- [ ] Confirm follow-up',
     '', '<img src="https://example.org/model-marker" onerror="alert(1)">',
     '', '~~~suggestion', 'Summarize the data.', '~~~',
-    '', '~~~mermaid', 'flowchart LR', 'A-->B', '~~~'
+    '', '~~~mermaid', 'flowchart LR', 'A-->B', '~~~',
+    '', '| Name | Size |', '|:--|--:|', '| `a|b` | 2 |',
+    '', 'Read [the docs](https://example.org/docs) or [bad](javascript:alert(1)).',
+    '', '- parent', '  - child',
+    '', '~~~powershell', 'Get-ChildItem -Path $env:TEMP # list', '~~~'
   ].join('\n');
   await update({messages:[
     {id:'msg-local',role:'user',text:'Preview a local file',attachments:[
@@ -425,6 +429,12 @@ try {
   await page.getByRole('button',{name:'Use suggestion in draft'}).click();
   assert.equal(await q('composer').inputValue(),'Summarize the data.');
   assert.equal(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='send').length),2,'suggestion only edits the draft');
+  assert.deepEqual(await page.locator('.reply table td').allInnerTexts(),['a|b','2']);
+  assert.equal(await page.locator('.reply ul ul li').innerText(),'child');
+  assert.equal(await page.locator('.reply .tokCommand').first().innerText(),'Get-ChildItem');
+  assert.equal(await page.locator('.reply .inlineLink').count(),1,'only https links become buttons');
+  await page.getByRole('button',{name:/Open link the docs on example\.org/}).click();
+  assert.deepEqual(await page.evaluate(()=>window.testCalls.find(c=>c.name==='openLink')?.payload),{messageId:'reply-rich',url:'https://example.org/docs'});
   assert.equal(await page.evaluate(()=>document.body.scrollWidth),360);
   await page.setViewportSize({width:1050,height:760});
   await update({busy:true,compact:false});

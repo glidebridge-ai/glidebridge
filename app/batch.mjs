@@ -4,29 +4,32 @@ const integer=(lo,hi,description)=>({type:'integer',minimum:lo,maximum:hi,descri
 const string=(max,description)=>({type:'string',maxLength:max,description});
 const enumValue=(...enums)=>({type:'string',enum:enums});
 const object=(properties,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
-const x=integer(0,16384,'Physical display-local X, or image-relative X for actions.');
-const y=integer(0,16384,'Physical display-local Y, or image-relative Y for actions.');
+const x=integer(0,16384,'X in pixels of the newest frame image; 0 is the left edge.');
+const y=integer(0,16384,'Y in pixels of the newest frame image; 0 is the top edge.');
 const tag=k=>enumValue(k);
-const delay=integer(0,2500,'Milliseconds (default 0).');
-const truth={type:'boolean'};
-const guard=enumValue('desktopStable','displayStable','windowStable','cursorStable','focusOutsideAssistant','editableFocused');
-export const regionSchema=object({x,y,width:integer(1,1440),height:integer(1,1440)});
+const delay=integer(0,2500,'Pause before the screenshot, in milliseconds (default 0).');
+const truth={type:'boolean',description:'Expected guard value (default true).'};
+const guard={...enumValue('desktopStable','displayStable','windowStable','cursorStable','focusOutsideAssistant','editableFocused'),
+  description:'Local check against the frame. desktopStable and displayStable: the monitor layout and this display are unchanged. windowStable: the same window is still in front. cursorStable: the pointer is where the last step left it. focusOutsideAssistant: keyboard focus is not in Glidebridge. editableFocused: the plain click before it landed in an editable text field.'};
+export const regionSchema=object({x:integer(0,16384,'Left edge in physical display pixels.'),y:integer(0,16384,'Top edge in physical display pixels.'),
+  width:integer(1,1440,'Width in physical display pixels.'),height:integer(1,1440,'Height in physical display pixels.')});
 const mouse=(k,extra={})=>object({kind:tag(k),x,y,...extra});
 export const stepSchemas=Object.freeze([
   ...['click','rightClick','doubleClick','move'].map(k=>mouse(k)),
   mouse('drag',{toX:x,toY:y}),
-  mouse('scroll',{delta:integer(-20,20,'Signed, nonzero wheel notches.')}),
-  object({kind:tag('type'),text:string(2000,'Literal text for the last explicitly clicked target (not a command).')}),
-  object({kind:tag('key'),keys:string(60,'One named key or chord.')}),
+  mouse('scroll',{delta:integer(-20,20,'Wheel notches, not zero: positive scrolls up, negative scrolls down.')}),
+  object({kind:tag('type'),text:string(2000,'Text to type into the target clicked earlier in this batch. It is entered as plain text, never run as a command.')}),
+  object({kind:tag('key'),keys:string(60,'One key or chord joined with +, for example ENTER, CTRL+L or SHIFT+TAB. Modifiers: CTRL, SHIFT, ALT, WIN. Keys: A-Z, 0-9, F1-F24, ENTER, TAB, ESC, SPACE, BACKSPACE, DELETE, INSERT, HOME, END, PAGEUP, PAGEDOWN, LEFT, UP, RIGHT, DOWN, COMMA, PERIOD, SEMICOLON, SLASH, BACKSLASH, MINUS, EQUALS, QUOTE, BACKTICK, BRACKETLEFT, BRACKETRIGHT.')}),
   object({kind:tag('check'),guard,expected:truth},['kind','guard']),
   object({kind:tag('wait'),ms:integer(1,2500,'Interruptible pause in milliseconds.')}),
-  object({kind:tag('wait_until'),guard,expected:truth,timeoutMs:integer(100,3000,'Maximum local guard polling time.')},['kind','guard','timeoutMs']),
+  object({kind:tag('wait_until'),guard,expected:truth,timeoutMs:integer(100,3000,'Longest time to wait for the guard, in milliseconds.')},['kind','guard','timeoutMs']),
   object({kind:tag('screenshot'),delayMs:delay,region:regionSchema,
-    waitForChangeMs:integer(100,2500,'Optional local wait for pixel changes in the current view. Omit region to keep the same crop. Only the last image is returned.')},['kind'])
+    waitForChangeMs:integer(100,2500,'Wait up to this many milliseconds for the view to change before the final image. Leave region out to keep the same crop. Only the last image is returned.')},['kind'])
 ]);
 export const batchSchema=object({
-  frame:string(80,'Latest frame ID, from the observation metadata.'),
-  steps:{type:'array',minItems:1,maxItems:12,items:{anyOf:stepSchemas}}
+  frame:string(80,'The frame ID from the newest screen snapshot metadata.'),
+  steps:{type:'array',minItems:1,maxItems:12,items:{anyOf:stepSchemas},
+    description:'Steps in the order they run. Kinds: click, rightClick, doubleClick, move, drag, scroll, type, key, check, wait, wait_until, and screenshot as the last step only.'}
 });
 
 /** Minimal, closed validator shared by tool declarations and dispatch. */

@@ -533,14 +533,115 @@ function render(next) {
 }
 
 // Small, text-only Markdown subset. No links, remote images, HTML or script are interpreted.
-function inline(target, text) {
-  for (const token of text.split(/(\`[^\`\n]+\`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~)/g)) {
-    if (token.startsWith('\`') && token.endsWith('\`') && token.length > 2) target.append(node('code', token.slice(1,-1)));
-    else if (token.startsWith('**') && token.endsWith('**') && token.length > 4) target.append(node('strong', token.slice(2,-2)));
-    else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) target.append(node('em', token.slice(1,-1)));
-    else if (token.startsWith('~~') && token.endsWith('~~') && token.length > 4) target.append(node('s', token.slice(2,-2)));
-    else target.append(token);
+// Links are inert buttons: main re-checks the URL against the saved reply and asks before opening.
+const inlinePattern = /`[^`\n]+`|\[[^[\]\n]{1,300}\]\([^()\s]{1,2048}\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|https:\/\/[^\s<>()[\]`"']+/g;
+function safeLink(value) {
+  if (typeof value !== 'string' || value.length > 2048 || /[\u0000-\u0020\u007f]/.test(value)) return null;
+  try {
+    const address = new URL(value);
+    return address.protocol === 'https:' && !address.username && !address.password && address.hostname ? address : null;
+  } catch { return null; }
+}
+function inlineLink(target, label, href, context) {
+  const address = safeLink(href);
+  if (!address || !context.messageId) {
+    target.append(label === href ? href : label + ' (' + href + ')');
+    return;
   }
+  const button = node('button', label, 'inlineLink');
+  button.type = 'button';
+  button.title = address.href;
+  button.setAttribute('aria-label', 'Open link ' + label + ' on ' + address.hostname);
+  button.onclick = () => call('openLink', {messageId:context.messageId, url:href});
+  target.append(button);
+}
+function inline(target, text, context = {}) {
+  let at = 0;
+  for (const match of text.matchAll(inlinePattern)) {
+    const token = match[0];
+    if (match.index > at) target.append(text.slice(at, match.index));
+    at = match.index + token.length;
+    if (token.startsWith('`')) target.append(node('code', token.slice(1,-1)));
+    else if (token.startsWith('[')) {
+      const split = token.indexOf('](');
+      inlineLink(target, token.slice(1, split), token.slice(split + 2, -1), context);
+    } else if (token.startsWith('https://')) {
+      const href = token.replace(/[.,;:!?]+$/, '');
+      inlineLink(target, href, href, context);
+      if (href !== token) target.append(token.slice(href.length));
+    } else {
+      const [tag, size] = token.startsWith('**') ? ['strong', 2] : token.startsWith('~~') ? ['s', 2] : ['em', 1];
+      const element = node(tag);
+      inline(element, token.slice(size, -size), context);
+      target.append(element);
+    }
+  }
+  if (at < text.length) target.append(text.slice(at));
+}
+// Local, text-only syntax colours: each token becomes a span with textContent.
+const codeAliases = {powershell:'ps', ps:'ps', ps1:'ps', pwsh:'ps', javascript:'js', js:'js', mjs:'js', cjs:'js', jsx:'js',
+  typescript:'js', ts:'js', tsx:'js', json:'json', python:'py', py:'py', bash:'sh', sh:'sh', shell:'sh', zsh:'sh',
+  csharp:'cs', cs:'cs', 'c#':'cs', cmd:'cmd', bat:'cmd', batch:'cmd'};
+const words = list => new Set(list.split(' '));
+const codeRules = {
+  ps:{caseless:true, command:/^[A-Za-z]+-[A-Za-z]\w*$/,
+    pattern:/(?<c><#[\s\S]*?#>|#[^\n]*)|(?<s>@"[\s\S]*?\n"@|@'[\s\S]*?\n'@|"(?:[^"`\n]|`.)*"|'(?:[^'\n]|'')*')|(?<v>\$(?:\{[^}\n]*\}|[\w:?^]+))|(?<p>(?<![\w$])-[A-Za-z]\w*)|(?<n>\b(?:0x[\da-f]+|\d+(?:\.\d+)?(?:[kmgtp]b)?)\b)|(?<w>\b[A-Za-z_][\w-]*)/gi,
+    keywords:words('begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach function if in param process return switch throw trap try until using while')},
+  js:{pattern:/(?<c>\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(?<s>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`)|(?<n>\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)n?\b)|(?<w>\b[A-Za-z_$][\w$]*)/g,
+    keywords:words('async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield')},
+  cs:{pattern:/(?<c>\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(?<s>\$?@"(?:[^"]|"")*"|\$?"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(?<n>\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)[fdmlu]?\b)|(?<w>\b[A-Za-z_]\w*)/gi,
+    keywords:words('abstract async await base bool break byte case catch char class const continue decimal default delegate do double else enum event false finally float for foreach get if in int interface internal is lock long namespace new null object out override params private protected public readonly record ref return sealed set short static string struct switch this throw true try typeof uint ulong using var virtual void while yield')},
+  py:{pattern:/(?<c>#[^\n]*)|(?<s>[rbfuRBFU]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'))|(?<n>\b\d+(?:\.\d+)?\b)|(?<w>\b[A-Za-z_]\w*)/g,
+    keywords:words('and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return self True try while with yield')},
+  json:{pattern:/(?<k>"(?:[^"\\\n]|\\.)*"(?=\s*:))|(?<s>"(?:[^"\\\n]|\\.)*")|(?<n>-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|(?<w>\b[a-z]+\b)/g,
+    keywords:words('true false null')},
+  sh:{pattern:/(?<c>(?<![\w$])#[^\n]*)|(?<s>"(?:[^"\\]|\\[\s\S])*"|'[^']*')|(?<v>\$(?:\{[^}\n]*\}|\w+|[@#?*!$-]))|(?<p>(?<![\w-])--?[A-Za-z][\w-]*)|(?<n>\b\d+\b)|(?<w>\b[A-Za-z_][\w-]*)/g,
+    keywords:words('case do done echo elif else esac exit export fi for function if in local readonly return set then unset until while')},
+  cmd:{caseless:true,
+    pattern:/(?<c>^[ \t@]*(?:rem\b|::)[^\n]*)|(?<s>"[^"\n]*")|(?<v>%~?\w+%?|!\w+!)|(?<p>(?<!\w)\/[A-Za-z?]+\b)|(?<n>\b\d+\b)|(?<w>\b[A-Za-z_][\w-]*)/gim,
+    keywords:words('call defined do echo else endlocal equ errorlevel exist exit for geq goto gtr if in leq lss neq not set setlocal')}
+};
+const tokenClass = {c:'tokComment', s:'tokString', k:'tokKey', v:'tokVariable', p:'tokParam', n:'tokNumber'};
+function highlight(target, language, value) {
+  const rule = codeRules[codeAliases[language]];
+  if (!rule || value.length > 50000) { target.textContent = value; return; }
+  let at = 0;
+  for (const match of value.matchAll(rule.pattern)) {
+    const [token] = match;
+    const group = Object.keys(tokenClass).find(name => match.groups[name] !== undefined);
+    let cls = tokenClass[group];
+    if (!cls && match.groups.w !== undefined) {
+      cls = rule.keywords.has(rule.caseless ? token.toLowerCase() : token) ? 'tokKeyword' :
+        rule.command?.test(token) ? 'tokCommand' : null;
+    }
+    if (!cls) continue;
+    if (match.index > at) target.append(value.slice(at, match.index));
+    target.append(node('span', token, cls));
+    at = match.index + token.length;
+  }
+  if (at < value.length) target.append(value.slice(at));
+}
+function codeBlock(language, value, label, cls) {
+  const figure = node('figure', null, cls ? 'codeBlock ' + cls : 'codeBlock');
+  figure.dir = 'ltr';
+  const head = node('figcaption');
+  const copy = node('button', null, 'copyCode');
+  const caption = node('span', 'Copy');
+  copy.type = 'button';
+  copy.append(icon('copy'), caption);
+  copy.setAttribute('aria-label', 'Copy code');
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      caption.textContent = 'Copied';
+      setTimeout(() => { caption.textContent = 'Copy'; }, 1600);
+    } catch { notice('Copy was blocked. Select the text and press Ctrl+C.', true); }
+  };
+  head.append(node('span', label || language || 'code'), copy);
+  const pre = node('pre');
+  highlight(pre, language, value);
+  figure.append(head, pre);
+  return figure;
 }
 function blockCode(fragment, language, code, allowSuggestions) {
   const value = code.join('\n');
@@ -561,39 +662,89 @@ function blockCode(fragment, language, code, allowSuggestions) {
     suggestion.append(node('p',text), button);
     fragment.append(suggestion);
   } else if (language === 'mermaid') {
-    const figure = node('figure', null, 'diagramFallback');
-    figure.append(node('figcaption','Mermaid diagram source · interactive rendering unavailable'), node('pre',value));
-    fragment.append(figure);
-  } else fragment.append(node('pre',value));
+    fragment.append(codeBlock(language, value, 'Mermaid diagram source · interactive rendering unavailable', 'diagramFallback'));
+  } else fragment.append(codeBlock(language, value));
 }
-function formatReply(container, text, allowSuggestions = false) {
+// GitHub-style pipe tables. A pipe inside `code` or written as \| stays in the cell.
+const tableDelimiter = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+function tableCells(line) {
+  let text = line.trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1);
+  const cells = [];
+  let cell = '', code = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && text[i+1] === '|') { cell += '|'; i++; continue; }
+    if (ch === '`') code = !code;
+    if (ch === '|' && !code) { cells.push(cell.trim()); cell = ''; continue; }
+    cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+function tableBlock(header, delimiter, rows, context) {
+  const align = delimiter.map(cell => cell.startsWith(':') && cell.endsWith(':') ? 'alignCenter' : cell.endsWith(':') ? 'alignEnd' : null);
+  const wrap = node('div', null, 'tableWrap');
+  const table = node('table');
+  table.dir = 'auto';
+  const head = node('thead'), body = node('tbody');
+  const row = (cells, tag) => {
+    const tr = node('tr');
+    align.forEach((cls, column) => {
+      const cell = node(tag, null, cls);
+      inline(cell, cells[column] ?? '', context);
+      tr.append(cell);
+    });
+    return tr;
+  };
+  head.append(row(header, 'th'));
+  for (const cells of rows) body.append(row(cells, 'td'));
+  table.append(head);
+  if (rows.length) table.append(body);
+  wrap.append(table);
+  return wrap;
+}
+// Small, text-only Markdown subset. No raw HTML, images or script are interpreted.
+const fencePattern = /^ {0,3}(`{3,}|~{3,})[ \t]*([\w+#.-]*)[^`\n]*$/;
+function formatReply(container, text, {suggestions = false, messageId = null} = {}) {
+  const context = {messageId};
   const fragment = document.createDocumentFragment();
-  let list, listType, paragraph;
+  const width = indent => indent.replace(/\t/g, '    ').length;
+  let lists = [], paragraph = null, quote = null;
   const lines = text.replace(/\r\n?/g,'\n').split('\n');
   for (let index=0; index<lines.length; index++) {
     const line = lines[index];
-    const fence = /^ {0,3}(\`{3,}|~{3,})(?:\s*([\w+-]+))?\s*$/.exec(line);
+    const fence = fencePattern.exec(line);
     if (fence) {
-      list = paragraph = null;
+      lists = [];
+      paragraph = quote = null;
       const code = [];
       const closing = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
       while (++index<lines.length && !closing.test(lines[index])) code.push(lines[index]);
-      blockCode(fragment, fence[2]?.toLowerCase(), code, allowSuggestions && index < lines.length);
+      blockCode(fragment, fence[2].toLowerCase() || undefined, code, suggestions && index < lines.length);
       continue;
     }
-    if (!line.trim()) { list = paragraph = null; continue; }
-    const row = /^ {0,3}(?:([-+*])|(\d{1,9})\.)[ \t]+(.+)$/.exec(line);
-    if (row) {
-      paragraph = null;
-      const task = !row[2] && /^\[([ xX])\][ \t]+(.+)$/.exec(row[3]);
-      const kind = row[2] ? 'ol' : task ? 'checklist' : 'ul';
-      if (!list || listType !== kind) {
-        listType = kind;
-        list = node(kind === 'ol' ? 'ol' : 'ul', null, kind === 'checklist' ? kind : null);
-        if (kind === 'ol') list.start = Number(row[2]);
-        fragment.append(list);
+    if (!line.trim()) { paragraph = quote = null; continue; }
+    const row = /^([ \t]*)(?:([-+*])|(\d{1,9})[.)])[ \t]+(.+)$/.exec(line);
+    const indent = row ? width(row[1]) : 0;
+    if (row && (lists.length || indent <= 3)) {
+      paragraph = quote = null;
+      const task = !row[3] && /^\[([ xX])\][ \t]+(.+)$/.exec(row[4]);
+      const kind = row[3] ? 'ol' : task ? 'checklist' : 'ul';
+      while (lists.length && indent < lists.at(-1).indent) lists.pop();
+      let level = lists.at(-1), parent = fragment;
+      if (level && indent >= level.indent + 2 && lists.length < 6) { parent = level.item; level = null; }
+      else if (level && level.kind !== kind) { parent = level.parent; lists.pop(); level = null; }
+      if (!level) {
+        const list = node(kind === 'ol' ? 'ol' : 'ul', null, kind === 'checklist' ? kind : null);
+        if (kind === 'ol') list.start = Number(row[3]);
+        parent.append(list);
+        level = {indent, kind, list, parent};
+        lists.push(level);
       }
       const item = node('li');
+      level.item = level.text = item;
       if (task) {
         const done = task[1].toLowerCase() === 'x';
         const mark = node('span', null, done ? 'checkmark done' : 'checkmark');
@@ -601,31 +752,49 @@ function formatReply(container, text, allowSuggestions = false) {
         mark.setAttribute('aria-label',done ? 'Checked' : 'Not checked');
         if (done) mark.append(icon('check'));
         const body = node('span');
-        inline(body,task[2]);
+        inline(body,task[2],context);
         item.append(mark,body);
-      } else inline(item,row[3]);
-      list.append(item);
+        level.text = body;
+      } else inline(item,row[4],context);
+      level.list.append(item);
       continue;
     }
-    list = null;
+    // An indented line under a list item continues that item.
+    if (lists.length && /^(?: {2,}|\t)\S/.test(line)) {
+      const indent = width(/^[ \t]*/.exec(line)[0]);
+      while (lists.length > 1 && lists.at(-1).indent >= indent) lists.pop();
+      const target = lists.at(-1).text;
+      target.append('\n');
+      inline(target,line.trim(),context);
+      continue;
+    }
+    lists = [];
     const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*$/.exec(line);
     if (heading) {
-      paragraph = null;
+      paragraph = quote = null;
       const element = node('h'+Math.min(6,heading[1].length+2));
-      inline(element,heading[2]);
+      inline(element,heading[2],context);
       fragment.append(element);
     } else if (/^ {0,3}[-*_]{3,}\s*$/.test(line)) {
-      paragraph = null;
+      paragraph = quote = null;
       fragment.append(node('hr'));
+    } else if (line.includes('|') && tableDelimiter.test(lines[index+1] ?? '') && lines[index+1].includes('|') &&
+        tableCells(line).length === tableCells(lines[index+1]).length && tableCells(line).length <= 24) {
+      paragraph = quote = null;
+      const header = tableCells(line), delimiter = tableCells(lines[++index]), rows = [];
+      while (rows.length < 1000 && index+1 < lines.length && lines[index+1].trim() && lines[index+1].includes('|') &&
+        !fencePattern.test(lines[index+1])) rows.push(tableCells(lines[++index]));
+      fragment.append(tableBlock(header, delimiter, rows, context));
     } else if (/^ {0,3}>\s?/.test(line)) {
       paragraph = null;
-      const quote = node('blockquote');
-      inline(quote,line.replace(/^ {0,3}>\s?/,''));
-      fragment.append(quote);
+      if (!quote) { quote = node('blockquote'); fragment.append(quote); }
+      else quote.append('\n');
+      inline(quote,line.replace(/^ {0,3}>\s?/,''),context);
     } else {
+      quote = null;
       if (!paragraph) { paragraph = node('p'); fragment.append(paragraph); }
       else paragraph.append('\n');
-      inline(paragraph,line);
+      inline(paragraph,line,context);
     }
   }
   // Mixed-language turns keep the app controls LTR, independently of the
@@ -807,7 +976,7 @@ function renderMessages(messages) {
     item.text = text;
     item.formatted = format;
     if (format) {
-      formatReply(item.reply, text, true);
+      formatReply(item.reply, text, {suggestions:true, messageId:id});
       inlineCitations(item.reply,text,sources,id);
     }
     else {

@@ -10,6 +10,7 @@ import {Attachments} from '../app/attachments.mjs';
 import {SessionStore} from '../app/sessions.mjs';
 import {streamResponse} from '../vendor/siwc/responses.js';
 import {managedRoot} from '../app/managed-root.mjs';
+import {modeNote} from '../app/tools.mjs';
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
 const url='data:image/png;base64,'+png;
@@ -111,6 +112,9 @@ test('hands-free screenshot is one per activation, never on open, plus origin an
   await eventually(()=>a.state.voice==='handsfree');assert.equal(captures,0);
   heard('Open the safe test window.');await a.pending;assert.equal(captures,1);
   assert.match(requests.at(-1).input.find(x=>typeof x.content==='string'&&x.content.includes('Open the safe')).content,/unreviewed hands-free/);
+  const spoken=requests.at(-1).input,at=spoken.findIndex(x=>typeof x.content==='string'&&x.content.includes('Open the safe'));
+  assert.deepEqual(spoken[at+1],{role:'developer',content:modeNote(true)});
+  assert.equal(requests[0].input.filter(x=>x.role==='developer').length,2,'a typed chat carries no mode note');
   heard('Tell me what was visible.');await a.pending;assert.equal(captures,1);
   assert.equal(images(requests.at(-1)).length,1);
   a.stop();await eventually(()=>a.state.voice==='off');
@@ -140,4 +144,17 @@ test('authored web citations are allowlisted and cannot be opened outside their 
   assert.equal(result.citations.length,1);assert.equal(a.citationURL(result.id,0),'https://example.com/');
   assert.throws(()=>a.citationURL('other-chat',0),/not available/);
   assert.throws(()=>a.citationURL(result.id,1),/not available/);
+});
+test('reply links open only when https and written in that assistant reply',async t=>{
+  const root=temp(t);
+  const a=agent(root,{provider:{async run(){return {text:'See [docs](https://example.com/a?b=1) or http://plain.example/.'};}}});
+  await a.connect();
+  a.send('Where are the docs?');await a.pending;
+  const reply=a.messages.at(-1),question=a.messages.find(m=>m.role==='user');
+  assert.equal(a.linkURL(reply.id,'https://example.com/a?b=1'),'https://example.com/a?b=1');
+  assert.throws(()=>a.linkURL(reply.id,'https://evil.example/'),/not available/);
+  assert.throws(()=>a.linkURL(reply.id,'http://plain.example/'),/https/);
+  assert.throws(()=>a.linkURL(reply.id,'https://user:pw@example.com/'),/https/);
+  assert.throws(()=>a.linkURL(question.id,'https://example.com/a?b=1'),/not available/);
+  assert.throws(()=>a.linkURL('other-chat','https://example.com/a?b=1'),/not available/);
 });

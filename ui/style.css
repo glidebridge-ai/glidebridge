@@ -346,12 +346,48 @@ button.danger:hover {color:var(--alert); background:var(--caution)}
 .checkmark {display:inline-flex; width:14px; height:14px; flex:none; border:1px solid var(--muted); border-radius:4px; transform:translateY(2px); align-items:center; justify-content:center}
 .checkmark.done {background:var(--blue); border-color:var(--bright); color:var(--bright)}
 .checkmark svg {width:12px; height:12px}
-.suggestionCard,.diagramFallback {padding:10px 13px; margin:10px 0; border:1px solid var(--line); border-radius:11px; background:var(--subtle)}
+.suggestionCard {padding:10px 13px; margin:10px 0; border:1px solid var(--line); border-radius:11px; background:var(--subtle)}
 .suggestionCard p {font-size:13px; color:var(--text)}
 button.suggestion {margin-top:9px; color:var(--bright); background:var(--blue); font-size:12px}
 .suggestion svg {width:15px; height:15px}
-.diagramFallback figcaption {font-size:12px; font-weight:600; color:var(--muted)}
 .previewMarkdown pre {white-space:pre; overflow:auto; padding:10px 12px; margin:8px 0; background:var(--subtle); border-radius:8px}
+.rich li>:is(ul,ol) {margin:.25em 0}
+.checklist li {flex-wrap:wrap}
+.checklist li>:is(ul,ol) {flex-basis:100%}
+.codeBlock {min-width:0; margin:8px 0; border:1px solid var(--line); border-radius:12px; background:var(--subtle); overflow:hidden}
+.codeBlock figcaption {display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:2px 4px 2px 12px; border-bottom:1px solid var(--line); font-size:12px; font-weight:600; color:var(--muted); white-space:nowrap}
+.codeBlock figcaption>span {min-width:0; overflow:hidden; text-overflow:ellipsis}
+.rich .codeBlock pre {margin:0; padding:12px 14px; border-radius:0; background:transparent}
+.copyCode {border:0; background:transparent; padding:3px 6px; font-size:12px; color:var(--muted)}
+.copyCode svg {width:14px; height:14px}
+.tokComment {color:#687390; font-style:italic}
+.tokString {color:#17784a}
+.tokKeyword {color:#7a3fd1}
+.tokNumber {color:#a9530b}
+.tokVariable {color:#0d6a99}
+.tokParam {color:#9c3b75}
+.tokCommand {color:#2a54c9}
+.tokKey {color:#1f5fbf}
+@media(prefers-color-scheme:dark) {
+  .tokComment {color:#939cb6}
+  .tokString {color:#8ad6a8}
+  .tokKeyword {color:#c6a2ff}
+  .tokNumber {color:#ffb877}
+  .tokVariable {color:#7ccfff}
+  .tokParam {color:#f3a0d0}
+  .tokCommand {color:#a5b8ff}
+  .tokKey {color:#8fb8ff}
+}
+.tableWrap {max-width:100%; overflow:auto; margin:8px 0; border:1px solid var(--line); border-radius:10px}
+.rich table {min-width:100%; border-collapse:collapse; font-size:14px; line-height:1.45}
+.rich :is(th,td) {padding:6px 10px; border-bottom:1px solid var(--line); text-align:start; vertical-align:top; white-space:pre-line}
+.rich :is(th,td)+:is(th,td) {border-inline-start:1px solid var(--line)}
+.rich th {background:var(--subtle); color:var(--ink); font-weight:600}
+.rich tbody tr:last-child td {border-bottom:0}
+.rich .alignCenter {text-align:center}
+.rich .alignEnd {text-align:end}
+button.inlineLink {display:inline; padding:0; border:0; border-radius:0; background:none; font:inherit; color:var(--bright); text-align:inherit; text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere}
+button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 @media(max-width:620px) {
   #quickNewSession {display:none}
 }
