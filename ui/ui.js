@@ -214,7 +214,7 @@ function renderVoice() {
   const tooLong = rejected && feedbackCode === 'too-long';
   const label =
     full ? 'Voice queue full · mic off' :
-    expired ? '5-minute limit · mic off' :
+    expired ? '20-minute limit · mic off' :
     failed ? 'Local microphone unavailable' :
     stopped ? 'Microphone off' :
     queued ? (depth ? depth + (depth === 1 ? ' phrase' : ' phrases') + ' queued' : 'Speech queued') :
@@ -227,7 +227,7 @@ function renderVoice() {
     noSignal ? 'No microphone signal' :
     level > 0 ? 'Audio detected' : 'Ready · waiting for speech';
   const hint = full ? 'Decoding fell behind. Check which messages arrived, then restart the microphone and repeat only missing phrases.' :
-    expired ? 'The microphone turns off after five minutes. Start it again when you’re ready.' :
+    expired ? 'The microphone turns off after 20 minutes. Start it again when you’re ready.' :
     queued ? 'Speech is waiting for local transcription. Pause until the queue clears.' :
     failed ? voiceTrouble[detail?.code] || 'Try restarting the microphone. You can still type in chat.' :
     status === 'transcribing' ? 'Whisper is converting speech to text on this computer.' :

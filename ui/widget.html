@@ -10,6 +10,7 @@
 </head>
 <body>
   <main id="widget">
+    <div class="bar">
     <div class="mark" aria-hidden="true">
       <img src="mark.svg" alt="" width="22" height="22">
       <svg id="wave" viewBox="0 0 36 26" hidden>
@@ -36,6 +37,11 @@
     </button>
     <kbd id="widgetShortcut" hidden></kbd>
     </div>
+    </div>
+    <section id="widgetTalk" aria-label="Current instruction and reply" hidden>
+      <div class="turn you"><span class="who">You said</span><p id="widgetHeard" dir="auto"></p></div>
+      <div class="turn ai"><span class="who">Glidebridge</span><div id="widgetReply" dir="auto" aria-live="polite"></div></div>
+    </section>
   </main>
 </body>
 </html>

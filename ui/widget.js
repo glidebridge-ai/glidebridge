@@ -6,12 +6,15 @@ const stop = byId('widgetStop');
 const statusText = byId('widgetStatus');
 const details = byId('widgetDetail');
 const meter = byId('widgetLevel');
+const talk = byId('widgetTalk');
+const heardText = byId('widgetHeard');
+const replyText = byId('widgetReply');
 const labels = {
   starting:'Starting microphone…', listening:'Listening', transcribing:'Transcribing locally…',
   acting:'Working…', paused:'Not ready', error:'Hands-free paused',
   waiting:'Listening', ready:'Listening', speech:'Speech detected', audio:'Listening',
   recognized:'Speech recognized', rejected:'Not recognized', queued:'Speech queued',
-  expired:'5-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off'
+  expired:'20-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off'
 };
 let busy = false;
 let revision = 0;
@@ -50,9 +53,18 @@ function render(next) {
   const level = measured ? Math.max(0,Math.min(100,next.level)) : 0;
   const shortcut = typeof next?.shortcut === 'string' ? next.shortcut : '';
   const detail = typeof next?.detail === 'string' ? next.detail : '';
-  const update = typeof next?.update === 'string' ? next.update : '';
-  const secondary = finished || ['paused','queued','rejected'].includes(code) ? detail || update :
-    update || detail || 'On-device microphone';
+  // The status line shows only status text. The AI reply has its own area below.
+  const secondary = detail || (finished ? '' : 'On-device microphone');
+  const heard = typeof next?.heard === 'string' ? next.heard : '';
+  const reply = typeof next?.reply === 'string' ? next.reply : '';
+  widget.classList.toggle('talking',!!heard);
+  talk.hidden = !heard;
+  text(heardText,heard ? '“' + heard + '”' : '');
+  heardText.title = heard;
+  const shown = reply || (heard ? (code === 'acting' ? 'Thinking…' : 'No reply yet.') : '');
+  if (replyText.textContent !== shown) { replyText.textContent = shown; replyText.scrollTop = replyText.scrollHeight; }
+  replyText.classList.toggle('pending',!reply);
+  replyText.classList.toggle('streaming',!!reply && next?.replying === true);
   widget.dataset.status = code;
   widget.classList.toggle('signal', measured && level > 0);
   widget.classList.toggle('finished',finished);

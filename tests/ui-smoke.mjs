@@ -307,7 +307,7 @@ try {
   assert(!(await q('desktopLive').isVisible()));
   assert(await page.evaluate(()=>window.testCalls.every(c=>!['grantDesktop','enable'].includes(c.name))));
   await update({voice:'off',voiceDetail:{status:'stopped',code:'expired'}});
-  assert.match(await text('voiceInline'),/5-minute limit/);
+  assert.match(await text('voiceInline'),/20-minute limit/);
   assert(await q('voiceTimer').isHidden());
   await update({voice:'off',voiceDetail:{status:'stopped',code:'queue-full'}});
   assert.match(await text('voiceInline'),/queue full/);

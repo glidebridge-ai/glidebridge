@@ -33,7 +33,7 @@ First open **Preferences → Device check**. Verify the screen probe reports a s
 | Long phrase / too many pending phrases | No truncated command. Overflow visibly ends listening and hands-free work. |
 | Hands-free | Widget visible before the main app hides. No screen on opening. One automatic view with first accepted spoken instruction. Later captures only for the task. |
 | Interrupt transcription and a running task | Test widget Stop, Restore and registered shortcut independently. No queued sends after Stop. Check already dispatched effects. Spoken Stop is not an emergency control. |
-| Five-minute timeout | Countdown ends, mic closes, hands-free work stops, reason is visible, restart is explicit. |
+| 20-minute timeout | Countdown ends, mic closes, hands-free work stops, reason is visible, restart is explicit. |
 
 Use short test instructions such as “List three colors”, “Actually, just two”, “سه رنگ بگو” and “فقط دو تا”. First test in **Dictate**. Do not use Hands-free for sensitive or consequential tasks. Test with your actual microphone and accent, not only synthetic speech.
 

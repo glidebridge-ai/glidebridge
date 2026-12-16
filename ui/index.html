@@ -170,7 +170,7 @@
         </div>
         <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
         <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
-        <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after five minutes.</p>
+        <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes.</p>
         </div>
         <div class="setting" id="toolSafety" tabindex="-1">
           <h3>Windows tools</h3>
@@ -244,7 +244,7 @@
       <section id="handsfreePanel" hidden>
         <div class="feature"><svg><use href="#micIcon"/></svg><div><h3>Speak, then pause</h3><p>This PC transcribes speech and sends the text automatically. Nearby voices can give instructions. Use Dictate to review first.</p></div></div>
         <div class="feature"><svg><use href="#monitor"/></svg><div><h3>Check your screen first</h3><p>The first finalized voice message sends a screenshot to ChatGPT. This chat keeps the image and can send it again.</p></div></div>
-        <div class="feature"><svg><use href="#stopIcon"/></svg><div><h3>Stop at any time</h3><p><span id="handsfreeStopHint"></span> Saying just “Stop” or “<bdi lang="fa" dir="rtl">توقف</bdi>” works after local recognition. After five minutes, the mic and active task stop.</p></div></div>
+        <div class="feature"><svg><use href="#stopIcon"/></svg><div><h3>Stop at any time</h3><p><span id="handsfreeStopHint"></span> Saying just “Stop” or “<bdi lang="fa" dir="rtl">توقف</bdi>” works after local recognition. After 20 minutes, the mic and active task stop.</p></div></div>
         <div class="buttonGroup">
           <button id="confirmHandsfree" class="primary"><svg><use href="#handsfreeIcon"/></svg>Start hands-free</button>
           <button id="cancelHandsfree">Cancel</button>
