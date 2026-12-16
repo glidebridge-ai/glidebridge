@@ -21,6 +21,8 @@ powershell.exe -NoProfile -STA -Command "Add-Type -LiteralPath '.\tests\practice
 
 ## Voice checks
 
+First open **Preferences → Device check**. Verify the screen probe reports a small sample without moving your mouse or sending a model request. Select **English**, press **Check mic**, then say “The library is open today.” Repeat in **Persian** with “امروز کتابخانه باز است”. The input meter should rise while speaking. One final transcript should remain for review with the mic off. Close and reopen: text should be gone. Confirm the chat, usage and request trace have not changed. Try denying microphone access and stopping during warm-up. Do not apply a simulated result to a physical device.
+
 | Scenario | Expected result |
 | --- | --- |
 | Mic denied or wrong input | Actionable message or no-signal state. No cloud fallback. |
@@ -44,7 +46,7 @@ For a comparison, use the same PC, microphone distance, input, language setting,
 | Current | | | | | | |
 | Comparison | | | | | | |
 
-Measure last spoken word → final text → first visible action → verified outcome with a stopwatch. Count failed runs separately from completed latency measurements. In **Preferences → Show log file**, `voice.afterQuietMs` starts **after** endpoint detection. `voice-turn.elapsedMs` starts at submission; group its milestones by local ordinal within a run. Only the newest instruction responsible for a turn is measured. A desktop receipt measures dispatch, not the outcome. Never publish a speed claim without reporting correctness and interruption failures.
+Measure last spoken word → final text → first visible action → verified outcome with a stopwatch. Count failed runs separately from completed latency measurements. **Activity → Latest run timing** and `voice-turn.elapsedMs` in **Preferences → Show log file** start at submission; the latter groups milestones by local ordinal. Only the newest instruction responsible for a turn is measured. Device check time to final text and `voice.afterQuietMs` start **after** endpoint detection. A desktop receipt measures dispatch, not the outcome. Never publish a speed claim without reporting correctness and interruption failures.
 
 ## Before using live content
 

@@ -30,6 +30,29 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await screen('home');
   assert.equal(await run('!!document.querySelector("#workspace,#display,#desktop,#sendScreen")'),false);
   assert.equal(await run('document.querySelector("#skills").nextElementSibling.id'),'attachFiles');
+  assert.equal(await run('window.bridge.call("startMicCheck",{language:"en"}).then(()=>false,e=>e.message.includes("Open Device check"))'),true);
+  await click('tryDeviceCheck');
+  await until(()=>run('document.querySelector("#deviceDialog").open&&!document.querySelector("#deviceScreenRun").disabled'),'device check ready');
+  assert.equal(await run('document.activeElement.id'),'deviceTitle');
+  await click('deviceScreenRun');
+  await until(()=>run('document.querySelector("#deviceScreenStatus").textContent==="Simulated"'),'simulated local screen probe');
+  await click('deviceMicRun');
+  await until(()=>run('document.querySelector("#deviceTranscript").textContent.includes("sample tab")'),'simulated local transcript');
+  assert.equal(agent.snapshot().retainedImages,0);
+  assert.equal(agent.messages.length,0);
+  assert.doesNotMatch(readFileSync(join(dir,'diagnostics.jsonl'),'utf8'),/provider-request|desktop-capture|sample tab/);
+  await screen('device-check');
+  await click('deviceClose');
+  await until(()=>run('!document.querySelector("#deviceDialog").open&&document.querySelector("#deviceTranscript").textContent===""'),'transcript dropped on close');
+  await click('tryDeviceCheck');
+  await until(()=>run('document.querySelector("#deviceDialog").open&&!document.querySelector("#deviceMicRun").disabled'),'ready to rerun microphone check');
+  await click('deviceMicRun');
+  await until(()=>run('!document.querySelector("#deviceStop").hidden&&!document.querySelector("#deviceStop").disabled'),'Stop visible in local mic check');
+  await click('deviceStop');
+  await until(()=>run('document.querySelector("#deviceDialog").open&&!document.querySelector("#deviceMicRun").disabled'),'Stop leaves the panel usable');
+  await click('deviceClose');
+  await until(()=>run('!document.querySelector("#deviceDialog").open'),'back to chat after cancelled mic check');
+  assert.equal(agent.messages.length,0);
   await click('model');await screen('models');await click('close');
 
   await click('skills');
@@ -63,7 +86,8 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.match(readFileSync(join(dir,'diagnostics.jsonl'),'utf8'),/app-start/);
   await screen('settings');await click('close');
   await ask('Delegate a file review to a worker.');
-  await until(()=>run('document.querySelector(".assistant .reply")?.textContent?.includes("I’ll")'),'streamed output');
+  await until(()=>agent.main&&agent.draft?.text.startsWith('I’ll')&&!agent.messages.some(m=>m.role==='assistant')&&
+    run('document.querySelector(".assistant .reply")?.textContent?.includes("I’ll")'),'first reply visible while the draft is still streaming');
   await until(()=>agent.pool.size&&agent.activeWorkers()===0&&!agent.main,'worker result');
   assert.equal([...agent.pool.values()][0].status,'done');
   assert.equal(agent.state.skillChips.length,0);
@@ -97,6 +121,13 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.ok(seen('Captured once after the ordered steps'));
   assert.ok(seen('sample-2'));
   assert.equal(agent.state.sendScreen,false);
+  assert.equal(agent.snapshot().timing.status,'completed');
+  assert.ok(Number.isSafeInteger(agent.snapshot().timing.firstDesktopMs));
+  assert.ok(Number.isSafeInteger(agent.snapshot().timing.firstViewMs));
+  await click('activity');
+  await until(()=>run('document.querySelector("#timingMilestones").textContent.includes("First desktop input sent")'),'outcome-neutral desktop timing');
+  await screen('timing');
+  await click('close');
   await screen('compact');
 
   assert.equal(agent.snapshot().retainedImages,2);
@@ -231,5 +262,5 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   if(await run('document.querySelector("#panel").open'))await click('close');
   await click('activity');
   await screen('usage');
-  console.log('PASS: real Electron entry point: built-in folder inspection, explicit screenshot with auto off, chat, worker, attachments, Skills, monitor selection, ordered desktop batch, steering, direct dictation, hands-free widget Stop/Restore, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
+  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, steering, direct dictation, hands-free widget Stop/Restore, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
 }

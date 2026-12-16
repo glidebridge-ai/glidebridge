@@ -2,6 +2,12 @@
 
 Try **Glidebridge Offline Demo** first. For live checks, use a standard Windows test profile, disposable data and no sensitive windows. Never use a form that can submit or publish real data.
 
+## See what your microphone actually hears
+
+Open **Preferences → Device check**, choose English or Persian and press **Check mic**. Speak one short phrase after the meter appears or the panel says Listening. Pause and compare the transcript with what you said. The mic stops on the first result. Close the panel to discard it. This uses no model request and does not draft a chat message.
+
+Press **Check screen** separately to test a tiny sample of your main display. It will not move the pointer, save an image, or authorize an agent. A pass tells you Windows capture could read that sample, not that input will reach another app.
+
 ## Fill two fields in a single batch
 
 1. Open the [local practice form](BENCHMARK.md) or a disposable two-field form without a submit action. Choose an image-capable model. No extra Settings switch is needed. Tell Glidebridge which physical display has the form; it discovers displays itself. Request one explicit capture as part of this desktop task. Normal typed sends do not attach a screen. Test initial capture only in the hands-free example below.

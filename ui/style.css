@@ -315,6 +315,9 @@ button.danger:hover {color:var(--alert); background:var(--caution)}
 #usageInline {color:var(--text); font-weight:600}
 .usageGrid {grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; margin:9px 0 12px}
 .usageGrid div {padding:9px 8px}
+@media(max-width:530px) {
+  .usageGrid {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
 #activityPanel>h3:not(:first-child) {margin-top:16px}
 #previewDialog {width:min(740px,100% - 26px)}
 #previewTitle {flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -355,7 +358,6 @@ button.suggestion {margin-top:9px; color:var(--bright); background:var(--blue); 
 @media(max-width:400px) {
   header .icon {width:30px}
   header .icon svg {width:17px;height:17px}
-  .usageGrid {grid-template-columns:repeat(3,minmax(0,1fr))}
   #preview {padding-inline:14px}
 }
 

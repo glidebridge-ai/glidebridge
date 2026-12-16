@@ -6,6 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Glidebridge</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="device.css">
+  <script defer src="device.js"></script>
   <script defer src="ui.js"></script>
 </head>
 <body>
@@ -67,11 +69,14 @@
       <img src="glide.svg" alt="" id="scene" width="680" height="285">
       <h1 id="greeting">What can I help with?</h1>
       <p id="intro"></p>
-      <div class="starters" role="group" aria-label="Start a draft">
+      <div id="starters" class="starters" role="group" aria-label="Start a draft">
         <button data-starter="plan"><svg><use href="#note"/></svg><span>Make a plan<small>Break a goal into steps</small></span><svg><use href="#openDraft"/></svg></button>
         <button data-starter="files"><svg><use href="#directory"/></svg><span>Explore files<small>See what’s in this chat</small></span><svg><use href="#openDraft"/></svg></button>
         <button data-starter="worker"><svg><use href="#branch"/></svg><span>Ask a worker<small>Get a second opinion</small></span><svg><use href="#openDraft"/></svg></button>
       </div>
+      <button id="tryDeviceCheck" data-device-check type="button" aria-haspopup="dialog" hidden>
+        <svg aria-hidden="true"><use href="#pulse"/></svg>Try it safely
+      </button>
     </section>
     <div id="messages" role="log" aria-label="Messages" aria-relevant="additions"></div>
   </main>
@@ -144,7 +149,9 @@
           <p id="stopHotkeyStatus" role="status"></p>
         </div>
         <div class="setting" id="voiceSetup" tabindex="-1">
-        <h3>Microphone</h3>
+        <div class="row"><h3>Microphone</h3>
+          <button id="openDeviceCheck" data-device-check type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#pulse"/></svg>Device check</button>
+        </div>
         <div id="voiceReadout">
           <h3 id="voiceStatus" role="status">Microphone off</h3>
           <meter id="voiceMeter" hidden min="0" max="100" value="0" aria-label="Local microphone input level"></meter>
@@ -282,6 +289,11 @@
         </div>
       </section>
       <section id="activityPanel" hidden>
+        <section id="runTiming" aria-labelledby="timingTitle" hidden>
+          <div class="row"><h3 id="timingTitle">Latest run timing</h3><span id="timingStatus"></span></div>
+          <dl id="timingMilestones"></dl>
+          <p>Times are relative to the message, except speech decoding. Input sent doesn’t confirm the requested change.</p>
+        </section>
         <div id="cacheView" hidden>
           <div class="row"><h3>Cache reuse in this chat</h3><strong id="cacheRate"></strong></div>
           <progress id="cacheBar" aria-label="Share of input tokens read from cache" max="100" value="0"></progress>
@@ -319,6 +331,61 @@
         <h3 class="setting">Workers</h3>
         <div id="workers"></div>
       </section>
+    </div>
+  </dialog>
+  <dialog id="deviceDialog" aria-labelledby="deviceTitle" aria-describedby="deviceIntro">
+    <div class="panelHead">
+      <h2 id="deviceTitle" tabindex="-1">Device check</h2>
+      <div class="spacer"></div>
+      <span id="deviceMode">On this PC</span>
+      <button id="deviceClose" class="icon" type="button" aria-label="Close device check" title="Close (Esc)"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    </div>
+    <div class="deviceBody">
+      <p id="deviceIntro">Try your screen and microphone before signing in. Nothing in this check goes to ChatGPT.</p>
+      <p id="deviceProblem" role="status" hidden></p>
+      <section class="deviceCard" aria-labelledby="deviceScreenTitle">
+        <div class="deviceHeading">
+          <svg class="deviceIcon" aria-hidden="true"><use href="#monitor"/></svg>
+          <h3 id="deviceScreenTitle">Screen capture</h3>
+          <span id="deviceScreenStatus" class="deviceBadge" role="status">Not checked</span>
+        </div>
+        <p id="deviceScreenNote">Checks a tiny screen sample without saving it or moving your mouse.</p>
+        <p id="deviceScreenResult" class="deviceMeasure" hidden></p>
+        <button id="deviceScreenRun" type="button" disabled>Check screen</button>
+      </section>
+      <section class="deviceCard" aria-labelledby="deviceMicTitle">
+        <div class="deviceHeading">
+          <svg class="deviceIcon" aria-hidden="true"><use href="#micIcon"/></svg>
+          <h3 id="deviceMicTitle">Microphone</h3>
+          <span id="deviceMicStatus" class="deviceBadge" role="status">Not checked</span>
+        </div>
+        <p id="deviceMicNote">Speak, then pause. This opens a short local check, not a chat.</p>
+        <div id="deviceSample" class="deviceSample">
+          <span id="deviceEnglishSample">Try “This is a microphone check.”</span>
+          <span id="devicePersianSample" hidden>Try “<bdi lang="fa" dir="rtl">این یک آزمایش میکروفون است.</bdi>”</span>
+        </div>
+        <div id="deviceMicSignal" class="deviceSignal" hidden>
+          <label for="deviceMicLevel">Microphone level</label>
+          <progress id="deviceMicLevel" max="100" value="0"></progress>
+        </div>
+        <div id="deviceTranscriptWrap" hidden>
+          <p class="deviceLabel">Transcript preview</p>
+          <p id="deviceTranscript" dir="auto" tabindex="0" aria-label="Local transcript preview"></p>
+        </div>
+        <p id="deviceMicTime" class="deviceMeasure" hidden></p>
+        <div class="deviceActions">
+          <label id="deviceLanguageLabel" for="deviceMicLanguage">Language</label>
+          <select id="deviceMicLanguage">
+            <option value="auto">Automatic</option>
+            <option value="en">English</option>
+            <option value="fa">Persian</option>
+          </select>
+          <div class="spacer"></div>
+          <button id="deviceMicRun" class="primary" type="button" disabled>Check mic</button>
+          <button id="deviceStop" class="danger" type="button" hidden>Stop check</button>
+        </div>
+      </section>
+      <p id="deviceShortcut" class="deviceHelp"></p>
     </div>
   </dialog>
   <dialog id="previewDialog" aria-labelledby="previewTitle">

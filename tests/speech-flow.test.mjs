@@ -66,6 +66,29 @@ test('resident helper fails closed on invalid frame, unexpected output or bad st
   }
 })
 
+test('Stop aborts speech asset verification before a helper or mic can launch',async()=>{
+  const started=Promise.withResolvers(),ctrl=new AbortController();
+  const events=[];
+  let launched=0,postVerificationChecks=0;
+  const voice=new Voice({nativeDir:'/fixture',
+    verify:(_dir,signal)=>new Promise((_,reject)=>{
+      started.resolve(signal);
+      signal?.addEventListener('abort',()=>reject(signal.reason),{once:true});
+    }),
+    check:async()=>{postVerificationChecks++;},
+    launch:()=>{launched++;throw Error('must not launch after Stop');}
+  });
+  const done=voice.start({signal:ctrl.signal,onStatus:e=>events.push(e.status)});
+  const verifying=await started.promise;
+  assert.ok(verifying instanceof AbortSignal);
+  ctrl.abort();
+  await done;
+  assert.equal(verifying.aborted,true);
+  assert.equal(launched,0);
+  assert.equal(postVerificationChecks,0);
+  assert.deepEqual(events,['starting']);
+});
+
 async function active(t,decode,{handsFree=false,...extra}={}){
   const c=child(),ctrl=new AbortController(),heard=[],events=[]
   const v=new Voice({nativeDir:'/fixture',launch:()=>c,verify:async()=>{},check:async()=>{},

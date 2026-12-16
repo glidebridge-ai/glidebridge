@@ -9,7 +9,7 @@ version=json.loads((root/'package.json').read_text(encoding='utf-8'))['version']
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
 lock=json.loads((root/'package-lock.json').read_text(encoding='utf-8'))
 assert lock['version']==lock['packages']['']['version']==version
-fixed=['.gitignore','README.md','package.json','package-lock.json',
+fixed=['.gitignore','.github/workflows/windows.yml','README.md','package.json','package-lock.json',
        'ui/glidebridge.ico','ui/glide.svg','ui/mark.svg','vendor/siwc/LICENSE',
        'vendor/siwc/THIRD_PARTY_NOTICES.md','vendor/siwc/package.json',
        'vendor/siwc/docs/dependency-inventory.json']
@@ -18,7 +18,7 @@ whisper=['SOURCES.md','SHA256SUMS','payload-sha256.json','LICENSE-whisper.cpp.tx
 fixed += ['native/whisper/'+name for name in whisper]
 patterns=['app/*.mjs','app/*.cjs','app/capabilities.json','ui/*.html','ui/*.css','ui/*.js',
           'native/*.cs','vendor/siwc/*.js','vendor/siwc/*.d.ts',
-          'tests/*.mjs','tests/*.cs','tools/*.mjs','tools/*.cjs','tools/*.nsi',
+          'tests/*.mjs','tests/*.cs','tests/windows_inputs_test.py','tools/*.mjs','tools/*.cjs','tools/*.nsi',
           'tools/*.py','docs/**/*.md','docs/**/*.txt']
 paths={root/name for name in fixed}
 for pattern in patterns:
@@ -29,7 +29,7 @@ for p in sorted(paths):
     if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(root):
         raise SystemExit(f'Unsafe or missing archive member: {p}')
     name=p.relative_to(root).as_posix()
-    if any(part.startswith('.') for part in p.relative_to(root).parts) and name!='.gitignore':
+    if any(part.startswith('.') for part in p.relative_to(root).parts) and name not in {'.gitignore','.github/workflows/windows.yml'}:
         raise SystemExit(f'Unexpected hidden file: {name}')
     b=p.read_bytes()
     if p.suffix!='.ico':

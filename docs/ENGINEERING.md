@@ -3,9 +3,17 @@
 ## From an instruction to a result
 
 1. The renderer sends a message or a final local transcript to the main process. The main process owns sign-in, app permissions, archives, capture and active work. Opening Hands-free does not capture a frame. Only its first accepted instruction requests an automatic one.
-2. A request carries the model, tools, prior items and selected attachments. Text flows back as server-sent events. The client waits for a **completed** tool call and validates the entire batch. It never acts on partial JSON or prose. A tool result starts another request rather than being injected into that stream.
+2. A request carries the model, tools, prior items and selected attachments. The renderer receives an empty draft with an ID before server-sent events start. It can show the first text without waiting for the response to finish. For actions, the client waits for a **completed** tool call and validates the entire batch. It never acts on partial JSON or prose. A tool result starts another request rather than being injected into that stream.
 3. A fresh view anchors ordered Windows input. One batch can include local checks and multiple actions before an optional final screenshot. A rate cap on captures is not continuous recording. See [examples](WORKFLOWS.md).
 4. Steering interrupts the current request at a safe boundary. All queued instructions enter the next request in order. Stop clears queued speech and steering and cancels current work. Dispatched effects cannot be reversed. No work is replayed on restart.
+
+The in-memory timing card tracks first model request, visible text, desktop input receipt and post-action view separately. It is not an outcome verdict, history item, provider parameter or cache key.
+
+## What Device check does
+
+Device check is separate from chat, accounts, media stores and desktop action anchors. It has no model or input dispatch. A click can run a bounded read-only Windows probe of the current primary display. The native helper tests a tiny region and returns only validated dimensions. That result is checked against the enumerated display in the main process. The local dialog gets only dimensions, count and check time; no PNG is saved or sent.
+
+A separate user click opens the same on-device recognizer for one test sentence. Rehearsal and active work cannot run together. Stop aborts asset hashing and active native helpers; a generation fence ignores late results. Rehearsal has its own shorter timer and its transcript never becomes a chat message. Opening the panel alone touches neither device.
 
 ## Why speech can overlap safely
 

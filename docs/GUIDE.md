@@ -5,10 +5,19 @@
 ## Start in five minutes
 
 1. Extract the entire ZIP. No Node.js, API key, developer account or administrator access is needed to install this build. Use a normal Windows 11 x64 account with Windows PowerShell 5.1 and .NET Framework. Allow at least 1.5 GB of free space during extraction and installation.
-2. Review the included DevKit license. Check the installer against the SHA-256 in the ZIP. Run **Glidebridge-0.2.5-Setup-x64.exe** if you trust the package and your policies allow it. Windows may warn about the unknown publisher. Do not turn off security controls. If blocked, see [source build](BOOTSTRAP.md). Installation is per-user under `%LOCALAPPDATA%\Programs\Glidebridge`. It does not run at startup.
+2. Close both app modes before upgrading. Back up `%APPDATA%\Glidebridge` and `%APPDATA%\Glidebridge Demo`, then uninstall the old version. Check the new installer against the SHA-256 in the ZIP and read the DevKit license. Run **Glidebridge-0.2.6-Setup-x64.exe** only if trusted and permitted. Do not turn off Windows security controls. If blocked, see [source build](BOOTSTRAP.md). Installs per user under `%LOCALAPPDATA%\Programs\Glidebridge` without automatic startup.
 3. First open **Glidebridge Offline Demo** from Start. This separate, clearly labeled profile uses scripted replies and simulated screen and file actions. It never signs in, captures a screen, executes PowerShell or calls a model. Ask for a simulated worker or a simulated screen task. No Settings switches are needed. Try changing your instruction and using Stop.
 4. Close the demo. Open **Glidebridge** from Start. Click **Sign in**, finish in your regular browser, and grant ChatGPT plan usage if offered. Signing in alone does not grant plan usage. The connection is subject to eligibility, plan limits, workspace policies and regional availability. Select a model from the picker at the lower left. If none appear, check your sharing permission or reconnect. There is no API-key fallback or automatic switch to paid API billing.
 5. Try a normal chat first: “Give me three steps for reviewing a small project.” Press Enter to send or Shift+Enter for a new line. A signed-in model response uses your account's allowance. Usage covers three scopes: the latest submitted message, the active chat total, and that chat’s last rolling hour. The latest-message count includes confirmed main, summary and associated worker usage. Steering preserves earlier receipts; instructions received during a task can share the next request. Usage is assigned to the most recent submission in that request. Cache reads (`cached_tokens`) are part of input. Cache writes use only `cache_write_tokens`; missing counters are **Not reported**, not zero. These are usage counts, not a bill.
+
+## Check your devices without a model
+
+Open **Try it safely** from the welcome screen or **Preferences → Device check**. Opening the panel does not start the camera or microphone. Offline Demo shows simulated results.
+
+- **Check screen** reads the Windows display list and takes one 32×32 sample from the upper-left of your main display, at most. Keep that corner unobstructed and the pointer still. The sample is discarded inside the helper; dimensions, count and elapsed time are all you see. A pass does **not** verify desktop control.
+- **Check mic** uses the default Windows recording device and the bundled local recognizer. Select English or Persian if Automatic struggles. After listening appears, say one sentence and pause. A meter indicates sound, not words. The first final transcript stops the check and is never placed in the chat. The time shown starts after the pause is detected. Choose Stop, close the panel, or let it time out after 25 seconds of live listening. Closing clears the transcript. No audio or result goes to OpenAI.
+
+If the meter does not move, check **Windows Settings → System → Sound → Input** and desktop app microphone access. If it moves but words are wrong, review the draft before sending or type. The test does not change your language preference or turn on Hands-free.
 
 ## Find a chat without leaving the keyboard
 
@@ -76,6 +85,8 @@ Open **Skills** from the slash control before the attachment control and select 
 - To uninstall, close both modes and use Windows Settings → Apps → Installed apps → Glidebridge. The uninstaller keeps your AppData, including work and chat. Back up any wanted files before manually deleting those two profile directories.
 
 ## Diagnostics
+
+**Activity → Latest run timing** shows the most recent main turn in this window. Times start when you submit the message. Speech decode is local CPU time for the final hands-free instruction, when available. “First desktop input sent” is a Windows input receipt, not proof the action achieved its goal. A post-action view is separate. Timing is not written to the chat archive or shared with the model.
 
 In Preferences, **Show log file** opens the local diagnostics at `%APPDATA%\Glidebridge\diagnostics.jsonl`. Rotated JSONL contains curated model, route and request metadata, including whether tracked cache fields were absent, zero, null, positive or invalid. It excludes prompts, commands, screenshots, speech and picked files. The default Sign in with ChatGPT route uses supported request parameters only. Glidebridge does not upload logs. If you choose to share a snippet for feedback, inspect and redact it first.
 
