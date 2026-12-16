@@ -328,6 +328,19 @@ async function request(name,p={}) {
       if(!demo)await shell.openExternal(url);
       return {opened:!demo};
     }
+    case 'openLink':{
+      const url=assistant.linkURL(p.messageId,p.url);
+      if(demo)return {opened:false};
+      canPick();
+      // The visible label can differ from the target, so always show the full address first.
+      const {response}=await dialog.showMessageBox(windowRef,{
+        type:'question',title:'Open link?',message:'Open this link in your browser?',detail:url,
+        buttons:['Cancel','Open link'],cancelId:0,defaultId:0,noLink:true
+      });
+      if(response!==1)return {opened:false};
+      await shell.openExternal(url);
+      return {opened:true};
+    }
     case 'previewAttachment': {
       const owner=assistant;
       const preview=await owner.previewAttachment(p.id);

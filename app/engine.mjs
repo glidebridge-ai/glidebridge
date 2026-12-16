@@ -15,10 +15,11 @@ const hiddenMedia=(id,description,bytes,attachmentId)=>event('media',description
 const retained=history=>history.current.events.filter(e=>e.role==='media');
 const imageBytes=url=>Math.floor((url.length-'data:image/png;base64,'.length)*3/4)-
   (url.endsWith('==')?2:url.endsWith('=')?1:0);
-const isTrustedCitation=c=>{
-  if(typeof c?.url!=='string'||typeof c?.title!=='string'||c.url.length>2048||c.title.length>240||/[\x00-\x20\x7f]/u.test(c.url))return false;
-  try{const u=new URL(c.url);return u.protocol==='https:'&&!u.username&&!u.password&&!!u.hostname;}catch{return false;}
+const isSafeLink=url=>{
+  if(typeof url!=='string'||url.length>2048||/[\x00-\x20\x7f]/u.test(url))return false;
+  try{const u=new URL(url);return u.protocol==='https:'&&!u.username&&!u.password&&!!u.hostname;}catch{return false;}
 };
+const isTrustedCitation=c=>typeof c?.title==='string'&&c.title.length<=240&&isSafeLink(c.url);
 const publicMessage=e=>({role:e.role,id:e.id,text:e.text.slice(0,64000),at:e.at,...(Array.isArray(e.attachments)?{
   attachments:e.attachments.map(({id,name,kind,bytes})=>({id,name,kind,bytes}))
 }:{}),...(Array.isArray(e.citations)?{citations:e.citations.slice(0,32).filter(isTrustedCitation)}:{})});
@@ -147,6 +148,13 @@ export class Assistant {
     const c=this.messages.find(m=>m.id===messageId)?.citations?.[index];
     requireThat(isTrustedCitation(c),'This web source is not available in the current chat.');
     return c.url;
+  }
+  // Only an https link written in this chat's assistant reply can be opened.
+  linkURL(messageId,url){
+    requireThat(typeof messageId==='string'&&isSafeLink(url),'Only https links without credentials can be opened.');
+    const m=this.messages.find(m=>m.id===messageId);
+    requireThat(m?.role==='assistant'&&typeof m.text==='string'&&m.text.includes(url),'This link is not available in the current chat.');
+    return new URL(url).href;
   }
 
   get model(){return this.state.models.find(m=>m.id===this.state.model);}
@@ -388,7 +396,7 @@ export class Assistant {
         const msg=errorText(err);this.note(msg,'error',errorDetails(err));
         try{this.record(this.history,event('system',msg));}catch{/* Preserve the original disk error. */}
       }else if(job.steered&&!hard.signal.aborted) {
-        this.record(this.history,event('system','The preceding turn ended at a safe boundary for a newer user message. Do not restart its unstarted steps. Inspect completed results.'));
+        this.record(this.history,event('system','The preceding turn ended at a safe boundary for a newer user message. Its unstarted steps did not run. Inspect completed results and do not replay them; then act on what the user wants now, including earlier requests the newer message did not cancel.'));
       }
     }).catch(e=>{timing.finish('error');this.note(errorText(e));}).finally(()=>{
       timing.finish(hard.signal.aborted?'stopped':job.steered?'steered':'completed');
