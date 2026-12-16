@@ -23,7 +23,7 @@ Use a disposable Windows profile for tests. Desktop and PowerShell tools have yo
 
 ## Run from source
 
-Needs Windows and Node.js 24 LTS.
+Needs Windows and Node.js 24 LTS (`nvm use` reads `.nvmrc`). On older Node, about 20 tests fail.
 
 ```powershell
 npm ci          # install packages

@@ -36,7 +36,7 @@ Design notes: `docs/ENGINEERING.md`. User flows: `docs/WORKFLOWS.md`. Windows ac
 - `native/Voice.cs` (`GlideVoice`) is not referenced from `app/` (appears unused).
 
 ## Build, Test, Run
-Prerequisite: Node.js 24 LTS (CI pins it in `tools/windows-inputs.py` (`NODE_VERSION`); `package.json` has no `engines`). Scripts are in `package.json` (`scripts`):
+Prerequisite: Node.js 24+ (`package.json` `engines`; `.nvmrc` and CI pin the exact version, CI via `tools/windows-inputs.py` (`NODE_VERSION`)). On Node 22 about 20 file/media/trace tests fail with misleading errors — check `node --version` first. Scripts are in `package.json` (`scripts`):
 - `npm ci`, then `npm test` (`node --test tests/*.test.mjs`). Runs on any OS; real-speech tests in `tests/speech-real.test.mjs` skip unless `GLIDE_TEST_*` fixtures are set (see `docs/TESTING.md`).
 - `npm run test:ui` — headless Electron offline smoke (`--demo --smoke`, unpacked only); add `-- --migrated` for a pre-seeded old profile.
 - `npm run demo` — offline demo. `npm start` — live mode (Windows + `safeStorage`). Close the demo before opening a live profile.

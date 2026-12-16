@@ -6,6 +6,9 @@
   "private": true,
   "type": "module",
   "main": "app/main.mjs",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "electron .",
     "demo": "electron . --demo",
