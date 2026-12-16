@@ -1,0 +1,77 @@
+# Glidebridge — Project Instructions
+
+## TL;DR
+Electron desktop assistant for Windows: chat, on-device voice, guarded desktop actions, ChatGPT sign-in.
+- Main process: `app/main.mjs`; renderer: `ui/`; C# helpers in `native/` compiled at runtime by `Add-Type`.
+- Renderer talks to main only via `app/preload.cjs` (`gb:request`).
+- `--demo` is offline; `--demo --smoke` is the smoke test.
+- `vendor/siwc` is noncommercial vendored code.
+- **Open the full file when:** adding IPC, tools, native helpers or tests, or touching packaging/release.
+
+## Project Overview
+Glidebridge (version and toolchain in `package.json`) is a private-preview Windows desktop assistant. The user signs in with ChatGPT through the vendored DevKit in `vendor/siwc`. The model can run PowerShell in the chat workspace, capture displays, run ordered desktop input batches with local guards, and start asynchronous worker agents (PowerShell only). Speech is transcribed on the device with whisper.cpp (dictation or the hands-free widget); there is no cloud speech fallback and no runtime model download. Chats, media, usage, diagnostics and an opt-in request trace are stored per user under AppData.
+
+Design notes: `docs/ENGINEERING.md`. User flows: `docs/WORKFLOWS.md`. Windows acceptance status: `docs/TESTING.md`, `docs/BENCHMARK.md`.
+
+## Architecture and Entry Points
+`app/main.mjs` is the Electron main entry (`package.json` `main`). It parses `--demo`/`--smoke`/`--migrated`, chooses the profile directory, creates the main window and the hands-free widget (sandboxed, `contextIsolation`, permissions denied, navigation blocked), registers the global Stop shortcut, builds an `Assistant` per chat with injected adapters, and routes every renderer call through one `request(name, payload)` switch behind `ipcMain.handle('gb:request')`, which checks the sender frame URL.
+
+| Area | Files (`Symbol`) | Role |
+| --- | --- | --- |
+| IPC bridge | `app/preload.cjs` (`bridge`) | `ipcRenderer.invoke('gb:request')` → `{ok, value \| message}`; events on `gb:event` |
+| Renderer | `ui/index.html`, `ui/ui.js`; widget `ui/widget.html`, `ui/widget.js` | Main chat UI; widget may only call Stop/Restore (`state`, `restoreMain`, `stopHandsfree`) |
+| Agent loop | `app/engine.mjs` (`Assistant`) | Streaming, validated tool calls, bounded turn loop, workers, steering, stop/cancel, voice modes |
+| Tools | `app/tools.mjs` (`toolset`, `decode`, `instructions`), `app/batch.mjs` (`validateBatch`, `runBatch`) | `glidebridge` tools (powershell, history, models, worker_*, desktop capture/batch) and the system prompt rules |
+| Provider | `app/provider.mjs` (`createProvider`), `app/capabilities.json` | Wraps `vendor/siwc` `createChatGPT`; secrets via `safeStorage`; model capabilities |
+| Desktop | `app/windows.mjs` (`Windows`), `native/Desktop.cs`, `native/Editable.cs` | Spawns Windows PowerShell, `Add-Type` on the C# source; capture, input, UI Automation editable check |
+| Voice | `app/voice.mjs` (`Voice`), `app/voice-worker.mjs` (`openDecoder`), `app/speech-queue.mjs` (`SpeechQueue`), `native/Mic.cs`, `native/Decoder.cs` | Mic capture, voice detection, resident whisper decoder with CLI fallback; pinned SHA-256 checks |
+| Context/history | `app/context.mjs` (`compactIfNeeded`), `app/history.mjs` (`History`, `safeText`), `app/media.mjs` (`MediaStore`) | Segments, compaction, encrypted retained images |
+| Chats & files | `app/sessions.mjs` (`SessionStore`), `app/attachments.mjs` (`Attachments`), `app/skills.mjs` (`discoverSkills`) | Chat index, attachment copies, local SKILL.md selection |
+| Local telemetry | `app/diag.mjs` (`Diagnostics`), `app/trace.mjs` (`RequestTrace`), `app/usage.mjs` (`UsageLedger`) | Rotated diagnostics JSONL, opt-in request trace, usage counters |
+| Demo/smoke | `app/demo.mjs` (`demoAdapter`), `tools/smoke.mjs` (`verify`) | Offline adapters; renderer smoke check driven from `app/main.mjs` |
+
+- Profiles: AppData `Glidebridge`, `Glidebridge Demo` for `--demo`, or a temporary `gb-smoke-*` folder for smoke runs.
+- Native sources load from the packaged resources `native` folder, or from the repo `native/` when unpacked.
+- `native/Voice.cs` (`GlideVoice`) is not referenced from `app/` (appears unused).
+
+## Build, Test, Run
+Prerequisite: Node.js 24 LTS (per `docs/BOOTSTRAP.md`, unverified in `package.json`). Scripts are in `package.json` (`scripts`):
+- `npm ci`, then `npm test` (`node --test tests/*.test.mjs`). Runs on any OS; real-speech tests in `tests/speech-real.test.mjs` skip unless `GLIDE_TEST_*` fixtures are set (see `docs/TESTING.md`).
+- `npm run test:ui` — headless Electron offline smoke (`--demo --smoke`, unpacked only); add `-- --migrated` for a pre-seeded old profile.
+- `npm run demo` — offline demo. `npm start` — live mode (Windows + `safeStorage`). Close the demo before opening a live profile.
+- Packaging: `npm run pack:win` → `npm run setup:win` (`tools/installer.cjs`, needs makensis 3.11+ or `MAKENSIS`) → optional `python tools/release.py` (runs `tools/verify-package.cjs`, builds delivery and source ZIPs). Source ZIP only: `python tools/source-release.py`. `npm run dist:win` is the stock electron-builder NSIS alternative. No code signing.
+- Whisper payload (binaries/models) is not in Git. Restore with `py -3 tools/restore-whisper.py [payload-dir]`; it verifies against `native/whisper/payload-sha256.json`. Never substitute unverified assets.
+- C# checks are not run by npm: compile by hand with Mono `mcs` using the command lines in the headers of `tests/windows-native.cs`, `tests/windows-editable.cs`, `tests/decoder-native.cs`. `tests/practice-form.cs` is a manual practice form (`docs/BENCHMARK.md`). `tests/ui-smoke.mjs` is an optional Chromium renderer check.
+- Not covered by automated tests: real UI Automation, input routing, microphone, sign-in, install/uninstall (plan in `docs/BENCHMARK.md`).
+
+## Conventions
+- Plain JavaScript, no TypeScript, no bundler. Main code is ESM `.mjs` (`"type": "module"`); `.cjs` only where CommonJS is required (`app/preload.cjs`, `tools/installer.cjs`, `tools/verify-package.cjs`). Release tooling is Python. Follow the dense style of the file you edit.
+- A new renderer call needs a `case` in `request()` in `app/main.mjs` plus `bridge.call('name', payload)` in `ui/ui.js`. Errors are thrown as `Error` and returned as text (via `safeText`). Do not add IPC channels or widen what the widget may call.
+- Safety: only completed, schema-validated tool calls run (`decode`); prose never triggers actions; Stop cancels input/microphone first; possibly dispatched input is never retried; screenshots and files are untrusted data. Model rules live in `instructions` in `app/tools.mjs` — change them deliberately.
+- Side effects go through injected adapters (`provider`, `windows`, `voice`, …) so `app/demo.mjs` and tests can replace them. Keep new OS or network access behind an adapter.
+- Native C# is compiled in-process by Windows PowerShell `Add-Type`; tests use `mcs -langversion:5`, so keep it C# 5 compatible (inferred).
+- Local data stays local: diagnostics rotate, the trace is off by default, secrets use `safeStorage`.
+- `vendor/siwc` is OpenAI's DevKit under a noncommercial license; modified files carry a `MODIFIED BY GLIDEBRIDGE` header. Its `.ts`/`.map` files are excluded from packaging (`package.json` `build`).
+
+## Instruction Index
+| Instruction | Covers (applyTo) | Summary | Path |
+|---|---|---|---|
+
+No scoped instructions exist yet. Add rows here when files are created under .github/instructions/.
+
+## Related Areas
+- `docs/ENGINEERING.md` — design rationale and module table; `docs/BOOTSTRAP.md` — build and payload restore; `docs/GUIDE.md` — user guide.
+- `native/whisper/SOURCES.md` — pinned upstream sources and checksums for the whisper payload.
+- `vendor/siwc/LICENSE`, `vendor/siwc/THIRD_PARTY_NOTICES.md` — licensing that limits commercial use.
+- No Git submodules.
+
+## PR Review — Instruction Maintenance
+GitHub Copilot PR reviewers: use the Instruction Index to read scoped guidance
+relevant to the changed paths, respecting each repository/submodule's ownership.
+When substantive changes to architecture, interfaces, workflows, build or
+configuration behavior, or safety constraints make relevant instructions stale
+or incomplete, report the maintenance need as a review finding/recommendation.
+Identify the affected instruction and the claim or gap, with change evidence;
+judge significance semantically, not by a changed-line threshold. This note does
+not authorize reviewers to edit instructions and does not guarantee Copilot loads
+all instruction files; follow relevant links on demand.
