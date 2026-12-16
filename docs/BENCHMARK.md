@@ -46,7 +46,7 @@ For a comparison, use the same PC, microphone distance, input, language setting,
 | Current | | | | | | |
 | Comparison | | | | | | |
 
-Measure last spoken word → final text → first visible action → verified outcome with a stopwatch. Count failed runs separately from completed latency measurements. **Activity → Latest run timing** and `voice-turn.elapsedMs` in **Preferences → Show log file** start at submission; the latter groups milestones by local ordinal. Only the newest instruction responsible for a turn is measured. Device check time to final text and `voice.afterQuietMs` start **after** endpoint detection. A desktop receipt measures dispatch, not the outcome. Never publish a speed claim without reporting correctness and interruption failures.
+Measure last spoken word → final text → first visible action → verified outcome with a stopwatch. Count failed runs separately from completed latency measurements. **Activity → Latest run timing** and `voice-turn.elapsedMs` in **Preferences → Show log file** start at submission; the latter groups milestones by local ordinal. For hands-free, the “Speech end →” rows and `voice-turn.afterSpeechMs` start at the last spoken word (approximate: the fixed 800 ms end-of-speech wait plus decoding), and the `turn-end` row closes the turn with its `outcome`. Only the newest instruction responsible for a turn is measured. Device check time to final text and `voice.afterQuietMs` start **after** endpoint detection. A desktop receipt measures dispatch, not the outcome. Never publish a speed claim without reporting correctness and interruption failures.
 
 ## Before using live content
 

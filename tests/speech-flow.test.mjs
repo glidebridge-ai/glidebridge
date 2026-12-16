@@ -124,6 +124,13 @@ test('a completed local draft is reused once after the full quiet boundary, not 
   assert.equal(final.backend,'resident');assert.equal(final.overlapped,true)
   assert.equal(final.depth,0)
 })
+test('a recognized phrase reports time since the end of speech, including the fixed quiet wait',async t=>{
+  const s=await active(t,async()=>'Measured')
+  s.phrase();await tick()
+  const final=s.events.find(e=>e.status==='recognized')
+  assert.ok(Number.isSafeInteger(final.afterQuietMs))
+  assert.equal(final.afterSpeechMs,final.afterQuietMs+800)
+})
 test('quiet late correction below normal speech threshold discards the candidate, even above a fan',async t=>{
   for (const baseline of [0,245]) {
     const s=await active(t,async()=>'Unwanted prefix',{handsFree:true})
@@ -233,15 +240,20 @@ test('only timing and known fields from voice diagnostics; reject unknown fields
   const root=mkdtempSync(join(tmpdir(),'glide-diagnostics-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const d=new Diagnostics({dir:root})
-  d.record({stage:'voice',backend:'resident',status:'recognized',decodeMs:140,queueMs:0,depth:2,afterQuietMs:20,overlapped:true,
+  d.record({stage:'voice',backend:'resident',status:'recognized',decodeMs:140,queueMs:0,depth:2,afterQuietMs:20,afterSpeechMs:820,overlapped:true,
     warmupMs:-100,raw:'private contents',text:'transcript',pcm:'audio'})
   d.record({stage:'voice',backend:'arbitrary',status:'arbitrary',decodeMs:'exfil',depth:10})
   d.record({stage:'voice-turn',phase:'first-text',ordinal:2,elapsedMs:543,body:'private'})
   d.record({stage:'voice-turn',phase:'arbitrary',ordinal:10,elapsedMs:10})
-  const s=readFileSync(d.path,'utf8')
+  d.record({stage:'voice-turn',phase:'turn-end',ordinal:2,elapsedMs:900,afterSpeechMs:1800,outcome:'completed'})
+  d.record({stage:'voice-turn',phase:'turn-end',ordinal:3,elapsedMs:900,afterSpeechMs:100,outcome:'private'})
+  const s=readFileSync(d.path,'utf8'),lines=s.trim().split('\n').map(l=>JSON.parse(l))
   assert.doesNotMatch(s,/arbitrary|private|transcript|audio|exfil|warmup/)
-  assert.equal(JSON.parse(s.split('\n')[0]).decodeMs,140)
-  assert.equal(JSON.parse(s.split('\n')[2]).phase,'first-text')
+  assert.equal(lines[0].decodeMs,140)
+  assert.equal(lines[0].afterSpeechMs,820)
+  assert.equal(lines[2].phase,'first-text')
+  assert.equal(lines[4].afterSpeechMs,1800);assert.equal(lines[4].outcome,'completed')
+  assert.equal(Object.hasOwn(lines[5],'afterSpeechMs'),false);assert.equal(Object.hasOwn(lines[5],'outcome'),false)
 })
 test('a voice turn records local timing milestones without injecting them into the request',async t=>{
   const f=fixture(t),a=f.a,logs=[],prompt=[]
@@ -251,11 +263,16 @@ test('a voice turn records local timing milestones without injecting them into t
   await a.connect()
   a.microphone('handsfree',{firstScreenshot:true});await tick()
   assert.equal(f.voice.handsFree,true)
-  f.voice.onText('An example request.');await a.pending
+  f.voice.onStatus({status:'recognized',decodeMs:300,afterQuietMs:200,afterSpeechMs:1000})
+  f.voice.onText('An example request.');await a.pending;await tick()
   const records=logs.filter(e=>e.stage==='voice-turn')
-  assert.deepEqual(records.map(e=>e.phase),['accepted','request','first-text'])
+  assert.deepEqual(records.map(e=>e.phase),['accepted','request','first-text','turn-end'])
   assert.ok(records.every(e=>e.ordinal===1&&Number.isSafeInteger(e.elapsedMs)&&e.elapsedMs>=0))
+  assert.ok(records.every(e=>e.afterSpeechMs===e.elapsedMs+1000))
+  assert.equal(records.at(-1).outcome,'completed')
+  assert.equal(a.snapshot().timing.speechToSubmitMs,1000)
+  assert.equal(a.snapshot().timing.speechToEndMs,a.snapshot().timing.elapsedMs+1000)
   assert.doesNotMatch(JSON.stringify(records),/An example/)
-  assert.doesNotMatch(JSON.stringify(prompt),/spokenAt|elapsedMs|voiceNumber|voice-turn/)
+  assert.doesNotMatch(JSON.stringify(prompt),/spokenAt|elapsedMs|voiceNumber|voice-turn|afterSpeechMs/)
   a.stop()
 })
