@@ -9,6 +9,7 @@ import {MediaStore} from '../app/media.mjs';
 import {Attachments} from '../app/attachments.mjs';
 import {SessionStore} from '../app/sessions.mjs';
 import {streamResponse} from '../vendor/siwc/responses.js';
+import {managedRoot} from '../app/managed-root.mjs';
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
 const url='data:image/png;base64,'+png;
@@ -22,7 +23,7 @@ const eventually=async(check)=>{
   for(let i=0;i<60&&!check();i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.ok(check());
 };
-const temp=t=>{const dir=mkdtempSync(join(tmpdir(),'gb024-test-'));t.after(()=>rmSync(dir,{force:true,recursive:true}));return dir;};
+const temp=t=>{const dir=mkdtempSync(join(managedRoot(tmpdir()),'gb024-test-'));t.after(()=>rmSync(dir,{force:true,recursive:true}));return dir;};
 const local=(root,chatId='chat-fixture')=>{
   const directory=join(root,'media');mkdirSync(directory,{recursive:true});
   return new MediaStore({directory,chatId,safeStorage:testSafe});

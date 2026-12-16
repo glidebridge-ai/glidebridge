@@ -8,6 +8,7 @@ import {runBatch,validateBatch} from '../app/batch.mjs';
 import {Assistant} from '../app/engine.mjs';
 import {Attachments,imageDimensions,safeName} from '../app/attachments.mjs';
 import {demoAdapter} from '../app/demo.mjs';
+import {managedRoot} from '../app/managed-root.mjs';
 
 const frame={id:'visible-frame',width:800,height:600};
 const click={kind:'click',x:12,y:12},type={kind:'type',text:'first field'};
@@ -18,7 +19,7 @@ const windows={
 function options(steps,override={}) {
   return {args:{frame:frame.id,steps},windows,frame,signal:new AbortController().signal,observe:async()=>({frame:'new'}),...override};
 }
-const temporary=()=>mkdtemp(join(tmpdir(),'gb-test-v02-'));
+const temporary=()=>mkdtemp(join(managedRoot(tmpdir()),'gb-test-v02-'));
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ksAAAAASUVORK5CYII=','base64');
 const done=async predicate=>{
   for(let i=0;i<200;i++){if(predicate())return;await delay(5);}
