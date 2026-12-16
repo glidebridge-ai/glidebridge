@@ -1,0 +1,51 @@
+# Worked examples
+
+Try **Glidebridge Offline Demo** first. For live checks, use a standard Windows test profile, disposable data and no sensitive windows. Never use a form that can submit or publish real data.
+
+## Fill two fields in a single batch
+
+1. Open the [local practice form](BENCHMARK.md) or a disposable two-field form without a submit action. Choose an image-capable model. No extra Settings switch is needed. Tell Glidebridge which physical display has the form; it discovers displays itself. Request one explicit capture as part of this desktop task. Normal typed sends do not attach a screen. Test initial capture only in the hands-free example below.
+2. Send: “In Glidebridge Practice, put Maple in Project and Moncton in City. Use one ordered batch. Click each field, check editableFocused, then type. Click Check draft and take one final screenshot after 1.4 seconds. Read me the result. Don’t submit or save anything.”
+3. Confirm the ordered edits. If focus changes after the input, the optional terminal screenshot remains passive: it does not authorize more input. The result should be “Ready: Maple / Moncton”. A receipt marked sent, or a pixel change, is not that result. If it still says “Checking draft...”, look again without clicking. Only one screenshot is allowed, at the end of the batch.
+4. Repeat with a display or focus guard that fails. A normal failed check should be reported to the model, which must obtain a fresh frame before more input. If the effect of an input is unknown, Glidebridge should only report the issue, not retry or take more actions. Inspect the form yourself. There is no rollback.
+
+## Listen while the assistant works
+
+Click **Microphone**, wait until listening, then say “The library is open today.” It appears as an editable draft. Review it before sending. Click the mic again to stop. In a separate safe setup, close sensitive windows, click **Hands-free**, review the first-use notice and start. The main window hides; the small widget always has **Stop** and **Restore**. Check the visible state and speak one ordinary reversible instruction. Only the first finalized phrase includes an initial screenshot. Extra screenshots happen only if the task specifically requires the model’s capture tool. Use Stop/Restore or your configured global shortcut to end listening and running work. Do not use hands-free on a sensitive screen.
+
+Try “Give me five tips for organizing a test folder”, then after a pause “Make it two tips instead.” Watch the queue while the first phrase decodes. Neither a partial transcript nor a moving meter is a submitted instruction. Use the widget Stop or registered hotkey for an immediate stop; spoken Stop must be recognized first. If local recognition is not working, choose **English** or **Persian** in Preferences and check the Windows recording device. **Win+H** is the separate Microsoft online fallback, not an app-integrated service.
+
+## Compare an authorized retained image across messages
+
+In a test chat attach a harmless picture, send it with an image-capable model, and ask a text follow-up about the same image. This sends the previously authorized PNG again without another capture. Any other chat starts without it. Select **Clear current chat** to remove its protected image copies, leaving originals intact. You can also condense context by reaching the configured threshold; any older preview may then be unavailable.
+
+## Search for a public source
+
+Select a model offering **Search the web** and enable the composer button for the next message. Try a public question and open one of the cited sources deliberately. Provider or account policies can reject the request; Glidebridge shows the limitation without automatically switching providers.
+
+## Switch between named chats
+
+Start **New Chat**, send the first message to give it a local title, and pick a harmless image and Markdown file. Preview both locally. Links, raw HTML and Mermaid cannot open webpages, load external resources or run code. Checklists are formatted for reading. Clicking a suggestion changes the draft but doesn’t send it.
+
+Open another chat: no prior messages, active jobs, files or usage should follow. Reopen the first chat from the picker. Compare its latest submitted message, chat total and rolling-hour usage; missing provider counters remain unknown and none of the counters is a bill. Try **Clear current chat** on disposable content. Cancel first, then confirm and verify it preserves that chat’s workspace, original files, the other chat and sign-in.
+
+## Apply a local skill to one message
+
+Add a trusted `SKILL.md` under `.agents/skills/example/` in the active chat’s workspace or the folder configured in Skills. Open **Skills** with the slash control before the attachment button, select it and confirm a chip appears. Send a message that uses the guidance. Send a follow-up without selecting the skill again. Selection applies to one turn. It does not install the skill, execute scripts, load related files, fetch resources or archive the skill body.
+
+Before opening a new chat or switching chats, send or remove any staged file attachments. The original files are never removed.
+
+## Recover a stale cursor in a local 2048 test
+
+Ask Glidebridge to make one move at a time in a disposable 2048 board, then move the mouse before the next input. Verify a stale action did not dispatch and doesn't look like a disconnect. It can make one read-only capture of the same physical display and exact crop or overview. If the foreground window or display layout differs from the last verified state, it discards the pixels instead of uploading them. Reframe or refocus before continuing. It should continue from the visible board, not replay moves that may have completed. No handling should bypass user preemption.
+
+## Check the speech meter and diagnostics
+
+With local speech enabled, speak briefly while watching the input meter. A signal indicates input, not successful recognition. Select English or Persian instead of Automatic if detection struggles, and confirm the correct Windows default recording device. Win+H can work even if the local Whisper path fails. Rejected speech is never sent. There is no automatic fallback to Microsoft’s online service. In Settings, open **Show log file**. Inspect the rotated diagnostic JSONL locally. Share only an excerpt you reviewed and redacted; Glidebridge does not upload it.
+
+## Compare cache behavior across requests
+
+1. Open **Preferences → Request trace**, keep **Metadata only** selected and choose **Start recording**. It is off by default and does not alter what goes to OpenAI.
+2. Start in a disposable chat and keep the same model. Ask two text-only follow-ups, then ask only to list the names in a disposable, empty workspace, with no desktop capture. Try a separate intentionally image-based step only if the screen has no sensitive material.
+3. Stop capture. Open the JSONL file. Find paired `request` and `completed` rows with the same `call`. Check `prefix.change`, `prefix.sharedItems` and `prefix.firstDifferentIndex` on follow-ups. Compare ordered input-item fingerprints and tool namespace fingerprints across consecutive requests, then compare reported `cached_tokens` and `cache_write_tokens`. Prefer request rows within the same kind and model; summaries and workers have separate contexts. A retained screenshot now keeps its exact input position and data until compaction. A changing model, offered tools, selected skill, or compaction can shorten the shared prefix. Zero cache use is a provider result, not evidence of why a server cached or missed.
+4. The trace file will expire. Select **Clear trace** and confirm when finished. Only select **Detailed text** when metadata cannot answer the question, and inspect/redact any locally copied excerpt before sharing.

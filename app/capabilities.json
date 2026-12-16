@@ -1,0 +1,88 @@
+{
+  "chatgpt-plan": {
+    "route": {
+      "stream": true,
+      "images": true,
+      "videoFile": false,
+      "audioIn": false,
+      "audioOut": false,
+      "liveAudio": false,
+      "liveVideo": false,
+      "tools": true
+    },
+    "fallback": {
+      "context": 32768,
+      "images": false,
+      "stream": true,
+      "tools": true
+    },
+    "models": {
+      "gpt-6.3-astra": {
+        "images": true,
+        "context": 1050000,
+        "webSearchPotential": true
+      },
+      "gpt-6.2-sol": {
+        "images": true,
+        "context": 1050000,
+        "webSearchPotential": true
+      },
+      "gpt-6.1-terra": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-5.5": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-5.4": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-5.4-mini": {
+        "images": true,
+        "context": 400000
+      },
+      "gpt-5.2": {
+        "images": true,
+        "context": 400000
+      },
+      "gpt-5": {
+        "images": true,
+        "context": 400000
+      },
+      "gpt-4.1": {
+        "images": true,
+        "context": 1047576
+      },
+      "gpt-4o": {
+        "images": true,
+        "context": 128000
+      },
+      "gpt-6.2-astra": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-6-astra": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-6-sol": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-6.1-sol": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-6-luna": {
+        "images": true,
+        "context": 1050000
+      },
+      "gpt-5.6-luna": {
+        "images": true,
+        "context": 1050000
+      }
+    }
+  }
+}

@@ -1,0 +1,474 @@
+import {app,BrowserWindow,globalShortcut,dialog,ipcMain,safeStorage,screen,shell,nativeImage} from 'electron';
+import {dirname,join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
+import {tmpdir,homedir} from 'node:os';
+import {discoverSkills,loadSkills} from './skills.mjs';
+import {Assistant} from './engine.mjs';
+import {safeText,atomic} from './history.mjs';
+import {Attachments} from './attachments.mjs';
+import {Diagnostics} from './diag.mjs';
+import {SessionStore} from './sessions.mjs';
+import {UsageLedger} from './usage.mjs';
+import {RequestTrace} from './trace.mjs';
+import {Voice} from './voice.mjs';
+import {Windows} from './windows.mjs';
+import {MediaStore} from './media.mjs';
+import {createProvider} from './provider.mjs';
+import {demoAdapter} from './demo.mjs';
+
+const root=dirname(dirname(fileURLToPath(import.meta.url)));
+const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html');
+const demo=process.argv.includes('--demo');
+const smoke=demo&&!app.isPackaged&&process.argv.includes('--smoke');
+const migratedSmoke=smoke&&process.argv.includes('--migrated');
+const base=smoke?mkdtempSync(join(tmpdir(),'gb-smoke-')):join(app.getPath('appData'),demo?'Glidebridge Demo':'Glidebridge');
+mkdirSync(base,{recursive:true});
+if(migratedSmoke)writeFileSync(join(base,'preferences.json'),JSON.stringify({enabled:false,desktopPermission:false,powershellEnabled:false}));
+app.setPath('userData',base);
+app.setAppUserModelId('app.glidebridge.desktop');
+let diagnostics,trace;
+let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
+const defaultHotkey='Ctrl+Alt+Backspace';
+const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
+const shortcutPath=join(base,'shortcut.json');
+let hotkey={requested:defaultHotkey,effective:null,registered:false};
+let lastWidgetReply='',lastWidgetEvent='';
+let skillsRoot=null,skillList=[],selectedSkills=new Map();
+const skillConfig=()=>({cwd:assistant.state.workspace,home:demo?base:homedir(),configured:skillsRoot});
+function publishSkills(){
+  assistant.state.skillsFolder=skillsRoot;
+  assistant.state.skills=skillList.map(({id,name,description,scope})=>({id,name,description,scope}));
+  assistant.state.skillChips=[...selectedSkills.values()].map(({id,name})=>({id,name}));
+  assistant.push();
+}
+async function scanSkills(){
+  const owner=assistant;
+  const found=await discoverSkills(skillConfig());
+  if(assistant!==owner||sessionChange===true)return;
+  skillList=found;
+  const ids=new Set(skillList.map(f=>f.id));
+  for(const id of selectedSkills.keys())if(!ids.has(id))selectedSkills.delete(id);
+  publishSkills();
+}
+function layout(on){
+  if(assistant.state.compact===on)return;
+  const w=windowRef;
+  if(on) {
+    normalBounds=w.getNormalBounds();
+    if(w.isMaximized())w.unmaximize();
+    const area=smoke ? {x:0,y:0,width:1500,height:920} : screen.getDisplayMatching(normalBounds).workArea;
+    const width=Math.min(430,area.width),height=Math.min(600,area.height-24);
+    w.setBounds({width,height,x:area.x+area.width-width-12,y:area.y+12});
+  } else if(normalBounds)w.setBounds(normalBounds);
+  w.setAlwaysOnTop(on);
+  assistant.state.compact=on;
+  assistant.push();
+}
+function hideWidget({restore=true}={}){
+  ++widgetGeneration;
+  const widget=widgetRef;
+  widgetRef=null;
+  if(widget&&!widget.isDestroyed())widget.destroy();
+  if(restore&&!quitting&&windowRef&&!windowRef.isDestroyed()){
+    if(windowRef.isMinimized())windowRef.restore();
+    windowRef.show();windowRef.focus();
+  }
+}
+function stop({restore=true}={}){
+  const hadWidget=widgetRef||widgetStarting;
+  // Abort native input and mic first. Restoring focus before the kill could
+  // send earlier queued keyboard input into Glidebridge.
+  assistant?.stop();
+  assistant?.provider.cancelSignIn();
+  if(hadWidget){
+    hideWidget({restore:false});
+    if(restore&&!quitting){
+      const generation=widgetGeneration, old=assistant;
+      const settled=Promise.resolve(old?.pending).catch(()=>{});
+      const bounded=new Promise(resolve=>setTimeout(resolve,450));
+      void Promise.race([settled,bounded]).then(()=>{
+        if(generation!==widgetGeneration||quitting||widgetRef||!windowRef||windowRef.isDestroyed())return;
+        if(windowRef.isMinimized())windowRef.restore();
+        windowRef.show();windowRef.focus();
+      });
+    }
+  }
+}
+function registerStop(requested,{persist=false}={}){
+  if(!hotkeyChoices.has(requested))throw Error('Choose a listed Stop shortcut.');
+  const previous=hotkey.effective;
+  let effective=previous;
+  if(requested!==previous){
+    const tryKey=key=>{try{return smoke||globalShortcut.register(key,()=>stop());}catch{return false;}};
+    effective=tryKey(requested)?requested:previous??(requested!==defaultHotkey&&tryKey(defaultHotkey)?defaultHotkey:null);
+    if(previous&&effective!==previous&&!smoke)globalShortcut.unregister(previous);
+  }
+  hotkey={requested,effective,registered:effective===requested};
+  if(assistant){assistant.state.stopHotkey={...hotkey};assistant.push();}
+  if(persist)atomic(shortcutPath,{requested});
+  return hotkey;
+}
+function widgetState(a){
+  const detail=a?.state.voiceDetail??{}, phase=detail.status;
+  const level=detail.levelObserved&&Number.isFinite(detail.level)?Math.max(0,Math.min(100,detail.level)):null;
+  const status=phase==='error'?'error':detail.code==='queue-full'?'queue-full':detail.code==='expired'?'expired':
+    ['speech','queued','transcribing','rejected'].includes(phase)?phase:
+    phase==='no-signal'||a?.state.voice==='off'?'paused':
+    a?.main?'acting':a?.state.voice==='starting'?'starting':'listening';
+  const detailText={
+    error:'The local microphone stopped. Restore Glidebridge for details.',
+    'queue-full':'Voice stopped. Pending phrases cleared. Restore and restart.',
+    expired:'Five-minute limit reached. Restore to start again.',
+    speech:'Listening. Pause to finish your instruction.',
+    queued:'Processing '+detail.depth+' phrases in order.',
+    transcribing:'Converting speech to text on this device.',
+    acting:'Working on the current instruction. You can steer or stop.',
+    rejected:detail.code==='too-long'?'Too long. Try a phrase under 20 seconds.':detail.code==='soft-tail'?'Unclear ending. Repeat the whole phrase.':'No text was sent. Try a shorter phrase.',
+    paused:phase==='no-signal'?'No microphone signal. Check the default input.':'Microphone stopped.',
+    starting:'Preparing your local speech model.',
+    listening:'Speak, then pause. Only finalized text is sent.'
+  }[status];
+  return {active:!!widgetRef,status,detail:detailText,level,depth:detail.depth??0,expiresAt:detail.expiresAt,code:detail.code,
+    update:['acting','listening'].includes(status)?lastWidgetReply:'',shortcut:hotkey.effective};
+}
+function publishWidget(a,event){
+  if(!widgetRef||widgetRef.isDestroyed()||widgetRef.webContents.isDestroyed()||quitting)return;
+  if(event?.type==='delta'){
+    if(lastWidgetEvent!==event.id){lastWidgetEvent=event.id;lastWidgetReply='';}
+    lastWidgetReply=safeText(lastWidgetReply+event.text).replace(/\s+/g,' ').slice(0,125);
+  }
+  widgetRef.webContents.send('gb:event',{type:'state',state:widgetState(a)});
+}
+function secureWindow(w){
+  if(process.platform==='win32')w.setContentProtection(true);
+  w.setMenu(null);
+  w.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  w.webContents.on('will-navigate',ev=>ev.preventDefault());
+  w.webContents.on('will-attach-webview',ev=>ev.preventDefault());
+  w.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+  w.webContents.session.setPermissionCheckHandler(()=>false);
+}
+async function startWidget(p){
+  if(quitting)throw Error('Glidebridge is closing.');
+  if(p.screenshotAcknowledged!==true)throw Error('Confirm that the first spoken instruction includes a screenshot.');
+  if(widgetRef||widgetStarting)throw Error('The hands-free widget is already active.');
+  if(!assistant.state.connected||!assistant.model?.images||!assistant.model.tools)
+    throw Error('Choose a connected image- and tool-capable model first.');
+  if(assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy)
+    throw Error('Finish work and turn off dictation before starting hands-free.');
+  const owner=assistant, generation=++widgetGeneration;
+  widgetStarting=true;lastWidgetReply='';lastWidgetEvent='';
+  const area=smoke?{x:0,y:0,width:1050,height:760}:screen.getDisplayMatching(windowRef.getBounds()).workArea;
+  try{
+    const widget=new BrowserWindow({
+      width:390,height:82,x:Math.round(area.x+(area.width-390)/2),y:area.y+10,
+      show:false,frame:false,resizable:false,minimizable:false,maximizable:false,skipTaskbar:true,
+      alwaysOnTop:true,backgroundColor:'#111b2c',title:'Glidebridge Hands-free',
+      webPreferences:{preload:join(root,'app','preload.cjs'),offscreen:smoke,sandbox:true,contextIsolation:true,nodeIntegration:false,
+        webviewTag:false,webSecurity:true,devTools:false}
+    });
+    widgetRef=widget;
+    secureWindow(widget);
+    widget.on('closed',()=>{if(widget===widgetRef)stop();});
+    widget.webContents.on('render-process-gone',()=>{if(widget===widgetRef)stop();});
+    await widget.loadFile(widgetPage);
+    if(quitting||widget.isDestroyed()||widgetRef!==widget||owner!==assistant||generation!==widgetGeneration)
+      throw Error('Hands-free setup was stopped.');
+    if(owner.main||owner.activeWorkers()||owner.state.voice!=='off'||owner.state.authBusy)
+      throw Error('Another task started while opening hands-free. Finish it and try again.');
+    widget.showInactive();
+    if(!widget.isVisible()&&!smoke)throw Error('The Stop widget is not visible. Hands-free was not started.');
+    // Do not turn on the microphone until the reachable Stop/Restore surface is visible.
+    windowRef.hide();
+    owner.microphone('handsfree',{firstScreenshot:true});
+    owner.push();publishWidget(owner);
+    return widgetState(owner);
+  }catch(err){
+    if(generation===widgetGeneration){hideWidget();owner.micOff();owner.push();}
+    throw err;
+  }finally{widgetStarting=false;}
+}
+
+function toggle(on) {
+  if(typeof on!=='boolean')throw Error('Invalid toggle.');
+  return on;
+}
+function canChangeChat(){
+  if(sessionFatal||sessionChange||widgetRef||widgetStarting||assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy||assistant.attachments.adding)
+    throw Error('Stop current tasks and microphone before changing chats.');
+}
+function sessionMetadata(a) {
+  a.state.sessionId=store.activeId;a.state.sessions=store.entries;a.state.stopHotkey={...hotkey};
+}
+function newAssistant(){
+  const rootDir=store.activeRoot,nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
+  const w=windowRef;
+  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir}),voice:new Voice({nativeDir})};
+  let next=null;
+  const id=store.activeId;
+  const mediaBase=join(rootDir,'media');
+  mkdirSync(mediaBase,{recursive:true,mode:0o700});
+  // Synthetic headless smoke contains only known app fixtures. Real profiles
+  // exclusively use the OS's safeStorage, with no plaintext workaround.
+  const mediaStore=new MediaStore({directory:mediaBase,chatId:id,safeStorage:smoke?{
+    isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString('utf8')
+  }:safeStorage});
+  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
+    onVoiceStop:()=>{if(next===assistant)stop();},
+    onFirstMessage:line=>{
+      if(assistant===next&&store.activeId===id&&store.nameFromFirstMessage(id,line)){
+        sessionMetadata(next);next.push();
+      }
+    },
+    usageLedger:new UsageLedger({file:join(rootDir,'usage.json')}),
+    emit:event=>{if(next&&assistant===next&&!w.isDestroyed()&&!w.webContents.isDestroyed()&&!quitting){
+      w.webContents.send('gb:event',event);publishWidget(next,event);
+    }},
+    attachments:new Attachments({root:join(rootDir,'attachments'),memoryImages:true,protectedDir:join(base,'account'),normalizer:async contents=>{
+      let image=nativeImage.createFromBuffer(contents);
+      if(image.isEmpty())throw Error('Cannot decode the selected image on this version of Windows.');
+      const {width,height}=image.getSize();
+      if(width>1440||height>1440)image=image.resize(width>=height?{width:1440,quality:'best'}:{height:1440,quality:'best'});
+      return image.toPNG();
+    }})
+  });
+  store.recoverTitle(id);
+  sessionMetadata(next);
+  return next;
+}
+async function transition(name,id){
+  canChangeChat();
+  if(name==='switchSession'){
+    if(!store.entries.some(chat=>chat.id===id))throw Error('That chat is unavailable.');
+    if(id===store.activeId)return;
+  }
+  if(name!=='clearSession'&&assistant.attachments.chips.length)throw Error('Send or remove draft attachments before changing chats.');
+  sessionChange=true;
+  let committing=false;
+  try{
+    if(name==='clearSession'){
+      const response=smoke?1:(await dialog.showMessageBox(windowRef,{
+        type:'warning',title:'Clear this chat?',message:'Clear this chat permanently?',
+        detail:'This deletes messages, retained images, workers, usage records and attachment copies in this chat. Other chats, original files, workspace files, and your account are kept.',
+        buttons:['Cancel','Clear this chat'],cancelId:0,defaultId:0,noLink:true
+      })).response;
+      if(response!==1)return {cleared:false};
+    }
+    const current=assistant;
+    if(current.state.compact)layout(false);
+    current.micOff();
+    committing=true;
+    if(name==='newSession'){store.create();diagnostics.record({stage:'session-create'});}
+    else if(name==='clearSession'){store.reset();diagnostics.record({stage:'session-reset'});}
+    else {store.switch(id);diagnostics.record({stage:'session-switch'});}
+    trace.clear('session-switch'); // A capture never follows the user into another chat.
+    const next=newAssistant();
+    Object.assign(next.state,{connected:current.state.connected,models:current.state.models,
+      usage:null,displays:current.state.displays,
+      sendScreen:false});
+    next.profileId=current.profileId;
+    assistant=next;
+    skillList=[];selectedSkills.clear();skillsRoot=next.state.skillsFolder;publishSkills();
+    return name==='clearSession'?{cleared:true}:{sessionId:store.activeId};
+  }catch(err){
+    if(committing){
+      // The index may have a pending crash-recovery journal. Never write the
+      // previous in-memory chat after inconsistent storage operations.
+      sessionFatal=true;assistant.micOff();
+      Object.assign(assistant.state,{sendScreen:false,desktop:false,connected:false});
+      assistant.note('Chat storage needs a restart before you can continue.');
+      throw Error('Could not finish changing chat. Restart Glidebridge to recover the local chat index.');
+    }
+    throw err;
+  }finally{sessionChange=false;}
+}
+async function request(name,p={}) {
+  if(sessionFatal&&name!=='state'&&name!=='stop')throw Error('Restart Glidebridge to recover the local chat index.');
+  if(sessionChange&&name!=='state'&&name!=='stop')throw Error('A chat change is in progress.');
+  const canPick=()=>{if(!windowRef||windowRef.isDestroyed())throw Error('Window unavailable.');};
+  switch(name){
+    case 'state':return assistant.snapshot();
+    case 'newSession':case 'switchSession':case 'clearSession':return transition(name,p.id);
+    case 'renameSession':{
+      if(typeof p.label!=='string'||[...p.label.trim()].length>100||!p.label.trim())throw Error('Enter a title of up to 100 characters.');
+      store.rename(p.id,p.label);sessionMetadata(assistant);assistant.push();return assistant.state.sessions;
+    }
+    case 'setStopHotkey':return registerStop(p.accelerator,{persist:true});
+    case 'restoreMain':case 'stopHandsfree':return stop();
+    case 'openCitation':{
+      const url=assistant.citationURL(p.messageId,p.index);
+      if(!demo)await shell.openExternal(url);
+      return {opened:!demo};
+    }
+    case 'previewAttachment': {
+      const owner=assistant;
+      const preview=await owner.previewAttachment(p.id);
+      if(assistant!==owner||sessionChange)throw Error('The chat changed before the preview was ready.');
+      return preview;
+    }
+    case 'signIn':case 'disconnect':case 'refresh':return assistant.connect(name);
+    case 'cancelSignIn':return assistant.provider.cancelSignIn();
+    case 'send': {
+      if(typeof p.text!=='string'||!p.text.trim()||p.text.length>32000)throw Error('Enter a message of up to 32,000 characters.');
+      // Once a message is submitted, no old unstarted action should proceed while
+      // its selected skill files are being checked. Load already-selected guidance
+      // (which was explicitly loaded and frozen at selection), not new disk content.
+      const picked=[...selectedSkills.values()];
+      const result=assistant.send(p.text,{skills:picked,dictated:p.dictated===true,webSearch:p.webSearch===true});
+      for(const {id} of picked) selectedSkills.delete(id);
+      publishSkills();
+      return result;
+    }
+    case 'listSkills':return scanSkills();
+    case 'selectSkill':
+      if(typeof p.id!=='string'||typeof p.on!=='boolean')throw Error('Invalid skill selection.');
+      if(!p.on){selectedSkills.delete(p.id);publishSkills();return;}
+      if(!skillList.some(i=>i.id===p.id)||(!selectedSkills.has(p.id)&&selectedSkills.size>=5))throw Error('Choose up to five listed skills per message.');
+      {
+        const owner=assistant;
+        const [skill]=await loadSkills(skillConfig(),[p.id]);
+        if(assistant!==owner||sessionChange)throw Error('The chat changed while opening the skill.');
+        if(!skillList.some(i=>i.id===skill.id))throw Error('Skill source changed; reopen Skills.');
+        selectedSkills.set(skill.id,skill);
+        publishSkills();
+      }
+      return;
+    case 'chooseSkillsFolder':
+    case 'resetSkillsFolder':
+      if(name==='chooseSkillsFolder'){
+        canPick();
+        const owner=assistant;
+        const picked=await dialog.showOpenDialog(windowRef,{title:'Choose a local skills collection',properties:['openDirectory','dontAddToRecent']});
+        if(picked.canceled)return;
+        if(assistant!==owner||sessionChange)throw Error('The chat changed while choosing a skills folder.');
+        skillsRoot=picked.filePaths[0];
+      }else skillsRoot=null;
+      selectedSkills.clear();
+      assistant.state.skillsFolder=skillsRoot;assistant.persist();
+      return scanSkills();
+    case 'microphone':
+      if(p.mode==='handsfree')return startWidget(p);
+      if(widgetRef||widgetStarting)throw Error('Stop hands-free before changing microphone mode.');
+      return assistant.microphone(p.mode);
+    case 'listVoiceLanguages':return assistant.listVoiceLanguages();
+    case 'setVoiceLanguage':return assistant.setVoiceLanguage(p.culture);
+    case 'attachFiles': {
+      canPick();
+      if(smoke){await assistant.attachments.add([join(base,'sample-note.md')]);assistant.push();return;}
+      const owner=assistant;
+      const picked=await dialog.showOpenDialog(windowRef,{title:'Attach files to the next message',properties:['openFile','multiSelections','dontAddToRecent']});
+      if(!picked.canceled){
+        if(assistant!==owner||sessionChange)throw Error('The chat changed while selecting files. Attach the files again.');
+        await owner.attachments.add(picked.filePaths);
+        if(assistant===owner)owner.push();
+      }
+      return;
+    }
+    case 'removeFile':await assistant.attachments.remove(p.id);assistant.push();return;
+    case 'model':return assistant.setModel(p.id);
+    case 'settings':return assistant.settings(p);
+    case 'traceStatus':return trace.status();
+    case 'traceStart':{
+      if(!['metadata','detailed'].includes(p.mode))throw Error('Choose a trace mode.');
+      if(p.mode==='detailed'&&p.acknowledged!==true)throw Error('Confirm the privacy notice before recording detailed text.');
+      if(trace.status().hasFile)throw Error('Clear the previous trace before starting a new one.');
+      const status=trace.start({mode:p.mode,sessionId:store.activeId});
+      assistant.push();return status;
+    }
+    case 'traceStop':{
+      const status=trace.stop();assistant.push();return status;
+    }
+    case 'traceClear':{
+      if(trace.status().active)throw Error('Stop capture before clearing its file.');
+      if(p.confirmed!==true)throw Error('Confirm deletion of the local trace.');
+      const status=trace.clear();assistant.push();return status;
+    }
+    case 'traceOpen':
+      if(!trace.status().hasFile)throw Error('There is no local trace file yet.');
+      if(!smoke)shell.showItemInFolder(trace.path);
+      return trace.status();
+    case 'openLog': {
+      if(smoke)return {opened:false,fixture:true};
+      shell.showItemInFolder(diagnostics.path);
+      return {opened:true};
+    }
+    case 'compact':return layout(toggle(p.on));
+    case 'stop':return stop();
+    default:throw Error('Unknown request.');
+  }
+}
+async function boot(){
+  if(!demo&&process.platform!=='win32'){
+    dialog.showErrorBox('Glidebridge','Live mode requires Windows. Run with --demo for the offline experience.');
+    app.quit();return;
+  }
+  if(smoke)console.log('Loading the renderer');
+  const w=windowRef=new BrowserWindow({
+    width:1060,height:790,minWidth:360,minHeight:420,show:false,
+    title:demo?'Glidebridge • Offline Demo':'Glidebridge',backgroundColor:'#f7f9fd',
+    ...(process.platform==='win32'?{icon:join(root,'ui','glidebridge.ico')}:{}),autoHideMenuBar:true,
+    frame:!smoke,enableLargerThanScreen:smoke,
+    webPreferences:{preload:join(root,'app','preload.cjs'),offscreen:smoke,sandbox:true,contextIsolation:true,nodeIntegration:false,
+      webviewTag:false,webSecurity:true,devTools:!app.isPackaged}
+  });
+  if(smoke)console.log('Created the main window');
+  secureWindow(w);
+  w.webContents.on('render-process-gone',()=>{trace?.stop('app-error');stop({restore:false});app.quit();});
+  w.on('close',()=>{stop({restore:false});});
+  w.on('minimize',()=>{if(assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images&&assistant?.model?.tools)stop();});
+  w.on('closed',()=>{windowRef=null;app.quit();});
+  diagnostics=new Diagnostics({dir:base});diagnostics.record({stage:'app-start'});
+  store=new SessionStore({root:base});
+  trace=new RequestTrace({dir:join(base,'temporary-trace')});
+  adapters=demo?demoAdapter():{provider:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace})};
+  assistant=newAssistant();
+  const clock=setInterval(()=>{ if(!quitting&&!windowRef?.isDestroyed())assistant?.push(); },30000);
+  clock.unref();
+  ipcMain.handle('gb:request',async(ev,name,payload)=>{
+    const fromWidget=widgetRef&&!widgetRef.isDestroyed()&&ev.sender===widgetRef.webContents
+      &&ev.senderFrame===widgetRef.webContents.mainFrame&&ev.senderFrame.url===pathToFileURL(widgetPage).href;
+    if(fromWidget){
+      if(name==='state')return {ok:true,value:widgetState(assistant)};
+      if(['restoreMain','stopHandsfree'].includes(name)){
+        // Return before the renderer receiving the response is destroyed.
+        setImmediate(()=>stop());return {ok:true,value:{stopped:true}};
+      }
+      return {ok:false,message:'The widget only controls Stop and Restore.'};
+    }
+    if(ev.sender!==w.webContents||ev.senderFrame!==w.webContents.mainFrame||ev.senderFrame.url!==pathToFileURL(page).href)
+      return {ok:false,message:'Unexpected caller.'};
+    try{return {ok:true,value:await request(name,payload)};}
+    catch(err){return {ok:false,message:safeText(err?.message||'Request failed.').slice(0,400)};}
+  });
+  let requested=defaultHotkey;
+  if(existsSync(shortcutPath))try{const saved=JSON.parse(readFileSync(shortcutPath,'utf8'));if(hotkeyChoices.has(saved.requested))requested=saved.requested;}catch{/* retain working default */}
+  registerStop(requested);
+  await Promise.all([w.loadFile(page),assistant.connect()]);
+  if(smoke){
+    writeFileSync(join(base,'sample-note.md'),'# Local preview\n- [x] Offline fixture. Never arrives at a model.\n');
+    const fixture=join(assistant.state.workspace,'.agents','skills','demo-style');
+    mkdirSync(fixture,{recursive:true});
+    writeFileSync(join(fixture,'SKILL.md'),'---\nname: demo-style\ndescription: Format a sample note.\n---\nKeep test replies short.\n');
+  }
+  skillsRoot=assistant.state.skillsFolder;
+  publishSkills();
+  if(!hotkey.effective)assistant.note('Global Stop shortcut unavailable. Use the Stop button in Glidebridge.');
+  if(!smoke)w.show();else w.setBounds({x:0,y:0,width:1050,height:760});
+  if(smoke){
+    const {verify}=await import('../tools/smoke.mjs');
+    await verify(w,assistant,base,()=>assistant,()=>widgetRef);
+    app.quit();
+  }
+}
+app.on('before-quit',()=>{quitting=true;stop({restore:false});trace?.clear('app-quit');});
+app.on('will-quit',()=>globalShortcut.unregisterAll());
+if(!smoke&&!app.requestSingleInstanceLock())app.quit();
+else{
+  app.on('second-instance',()=>{if(widgetRef)stop();else if(windowRef){windowRef.restore();windowRef.show();windowRef.focus();}});
+  app.whenReady().then(boot).catch(err=>{
+    if(smoke)console.error(err);
+    else dialog.showErrorBox('Glidebridge could not start','Existing files have been preserved. '+safeText(err.message).slice(0,320));
+    app.exit(1);
+  });
+}

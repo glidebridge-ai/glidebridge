@@ -1,0 +1,637 @@
+import {randomUUID} from 'node:crypto';
+import {existsSync,readFileSync,readdirSync,mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {event,History,atomic,safeText} from './history.mjs';
+import {decode,toolset,instructions} from './tools.mjs';
+import {runBatch,canReobserveAbsentEffect} from './batch.mjs';
+import {compactIfNeeded,toInput,untrusted} from './context.mjs';
+import {MEDIA_LIMITS} from './media.mjs';
+
+const maxTurns=24, maxParallel=4, maxRequestImages=30*1024*1024;
+const hiddenMedia=(id,description,bytes,attachmentId)=>event('media',description,{hidden:true,mediaId:id,
+  imageBytes:bytes,imageTokens:4096,...(attachmentId?{attachmentId}:{})});
+const retained=history=>history.current.events.filter(e=>e.role==='media');
+const imageBytes=url=>Math.floor((url.length-'data:image/png;base64,'.length)*3/4)-
+  (url.endsWith('==')?2:url.endsWith('=')?1:0);
+const isTrustedCitation=c=>{
+  if(typeof c?.url!=='string'||typeof c?.title!=='string'||c.url.length>2048||c.title.length>240||/[\x00-\x20\x7f]/u.test(c.url))return false;
+  try{const u=new URL(c.url);return u.protocol==='https:'&&!u.username&&!u.password&&!!u.hostname;}catch{return false;}
+};
+const publicMessage=e=>({role:e.role,id:e.id,text:e.text.slice(0,64000),at:e.at,...(Array.isArray(e.attachments)?{
+  attachments:e.attachments.map(({id,name,kind,bytes})=>({id,name,kind,bytes}))
+}:{}),...(Array.isArray(e.citations)?{citations:e.citations.slice(0,32).filter(isTrustedCitation)}:{})});
+
+export function measured(usage) {
+  if (!Number.isSafeInteger(usage?.input_tokens)||!Number.isSafeInteger(usage?.output_tokens)) return null;
+  const cached=usage.input_tokens_details?.cached_tokens;
+  return {input:usage.input_tokens,output:usage.output_tokens,cached:Number.isSafeInteger(cached)?cached:null};
+}
+function cleanCall({name,call_id,arguments:args}) {
+  const data=JSON.parse(args);
+  const scrub=o=> {for (const [k,v] of Object.entries(o)) {if (typeof v==='string') o[k]=safeText(v);else if(v&&typeof v==='object')scrub(v);}};
+  scrub(data);
+  return {type:'function_call',namespace:'glidebridge',call_id,name,arguments:JSON.stringify(data)};
+}
+function errorText(err) {
+  if (err instanceof SyntaxError) return 'Invalid JSON received. No further actions were run.';
+  return safeText(err?.message||'Request failed.').slice(0,400);
+}
+function errorCode(err){
+  const code=typeof err?.code==='string'?err.code:'';
+  if(/cancel|abort/i.test(code)||err?.name==='AbortError')return 'aborted';
+  if(/network|connectivity/i.test(code))return 'network';
+  if(/limit|quota|429/.test(code)||err?.status===429)return 'rate-limit';
+  if(/auth|sign_in|sharing|permission/i.test(code)||[401,403].includes(err?.status))return 'auth';
+  if(/timeout/i.test(code))return 'timeout';
+  if(/stream|incomplete/i.test(code))return 'interrupted';
+  if(/invalid|parse/.test(code))return 'bad-response';
+  return 'unexpected';
+}
+function errorDetails(err){
+  if(!err||(!err.code&&!err.status&&err.retryable===undefined))return '';
+  const code=typeof err.code==='string'&&/^[a-z][a-z0-9_-]{0,70}$/.test(err.code)?err.code:errorCode(err);
+  return [code,Number.isSafeInteger(err.status)?'HTTP '+err.status:'',
+    err.retryable===true?'You can retry this request.':err.retryable===false?'Resolve the cause before retrying.':''].filter(Boolean).join(' · ');
+}
+function requireThat(condition,message) { if(!condition) throw Error(message); }
+const visual = new Set(['capture','desktop_batch','desktop_displays']);
+const canSee=model=>Boolean(model?.tools&&model?.images);
+function sameRegion(a,b){
+  return !!a&&!!b&&['x','y','width','height'].every(k=>Number.isInteger(a[k])&&a[k]===b[k]);
+}
+function sameView(anchor,image){
+  return !!anchor&&!!image&&sameRegion(anchor.region,image.region)&&
+    ['displayId','displayState','desktopState','foreground'].every(k=>typeof anchor[k]==='string'&&anchor[k].length>0&&anchor[k]===image[k]);
+}
+function anchoredCrop(anchor){
+  const {region,display}=anchor;
+  requireThat(sameRegion(region,region)&&display&&typeof anchor.displayId==='string','Prior capture scope is unavailable.');
+  return region.x===0&&region.y===0&&region.width===display.width&&region.height===display.height?undefined:region;
+}
+const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
+  typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
+const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
+export class Assistant {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false}) {
+    this.onVoiceStop=onVoiceStop;
+    this.root=root;this.sessionId=sessionId;this.usageLedger=usageLedger;this.diagnostics=diagnostics;this.onFirstMessage=onFirstMessage;this.traceStatus=traceStatus;
+    this.provider={...provider,run:async request=>{
+      const requestId=randomUUID(),{messageId,requestKind,...options}=request;
+      // Live requests are traced from the exact HTTP payload in the provider.
+      const end=demo?trace?.begin({model:options.model,input:options.input,tools:options.tools,
+        instructions:options.instructions},{sessionId,requestKind,route:'offline'}):undefined;
+      this.log('provider-request');
+      let traced=false;
+      try{
+        const result=await provider.run({...options,requestKind,traceSessionId:sessionId});
+        end?.(result.usage);traced=true;
+        usageLedger?.record({sessionId,requestId,usage:result.usage??null,messageId});
+        this.log('provider-stream');
+        this.diagnostics?.record({stage:'provider-usage',usage:result.usage,model:options.model,
+          route:demo?'offline':'siwc-http-v1',requestKind,cacheKeySent:false,cacheRetentionSent:false});
+        this.push();return result;
+      }catch(err){if(!traced)end?.(undefined,false);this.logError('provider-error',err);throw err;}
+    }};
+    this.windows=windows;this.emit=emit;this.voice=voice;this.attachments=attachments;this.queue=[];this.voiceControl=null;this.screenEpoch=0;
+    this.history=new History(join(root,'history'));this.mediaStore=mediaStore;
+    this.voiceViewEpoch=0;this.voiceArm=null;this.voiceOrdinal=0;
+    try{this.pruneMedia();}catch(err){this.logError('app-error',err);}
+
+    this.defaultWorkspace=join(root,'workspace');
+    mkdirSync(this.defaultWorkspace,{recursive:true});
+    this.settingsPath=settingsPath;
+    const pref=existsSync(this.settingsPath)?JSON.parse(readFileSync(this.settingsPath,'utf8')):{};
+    this.state={
+      demo,model:typeof pref.model==='string'?pref.model:'',models:[],connected:false,authBusy:false,
+      sendScreen:false,desktop:false,compact:false,workspace:this.defaultWorkspace,
+      fps:[0.25,0.5,1,2].includes(pref.fps)?pref.fps:1,
+      threshold:Number.isInteger(pref.threshold)&&pref.threshold>=4000&&pref.threshold<=500000?pref.threshold:500000,
+      voiceLanguage:preferredVoice(pref.voiceLanguage),voiceLanguages:null,usage:null,notice:'',noticeKind:'info',noticeDetails:'',voice:'off',voiceDetail:{status:'stopped',level:0},displays:[],skills:[],skillChips:[],skillsFolder:typeof pref.skillsFolder==='string'?pref.skillsFolder:null
+    };
+    this.main=null;
+    this.workerDir=join(root,'workers');
+    mkdirSync(this.workerDir,{recursive:true});
+    this.pool=new Map();
+    for(const id of readdirSync(this.workerDir).filter(x=>/^w-[a-f0-9]{12}$/.test(x))) {
+      const dir=join(this.workerDir,id);
+      if(!existsSync(join(dir,'worker.json'))) continue;
+      const details=JSON.parse(readFileSync(join(dir,'worker.json'),'utf8'));
+      const history=new History(join(dir,'history'));
+      const result=history.current.events.at(-1);
+      this.pool.set(id,{id,dir,model:details.model,history,status:result?.role==='assistant'?'done':'interrupted',last:result?.text??''});
+    }
+    this.latestMessageId=this.history.recent().findLast(e=>e.role==='user')?.id??null;
+    this.messages=this.history.recent().filter(e=>!e.hidden).map(publicMessage);
+    if(usageLedger&&this.messages.length&&!existsSync(join(root,'usage.json')))usageLedger.markPreexisting(sessionId);
+    if(['user','tool'].includes(this.messages.at(-1)?.role)) this.note('A previous turn was interrupted. Nothing was resumed automatically.');
+  }
+  pruneMedia(){
+    if(this.mediaStore)this.mediaStore.prune(retained(this.history).map(e=>e.mediaId));
+  }
+  previewAttachment(id){
+    const row=this.messages.flatMap(m=>m.attachments??[]).find(file=>file.id===id);
+    const match=retained(this.history).find(e=>e.attachmentId===id);
+    if(row&&match&&this.mediaStore)return {kind:'image',name:row.name,dataUrl:this.mediaStore.get(match.mediaId)};
+    return this.attachments.preview(id,row);
+  }
+  citationURL(messageId,index){
+    requireThat(typeof messageId==='string'&&Number.isSafeInteger(index)&&index>=0&&index<32,'Invalid web source.');
+    const c=this.messages.find(m=>m.id===messageId)?.citations?.[index];
+    requireThat(isTrustedCitation(c),'This web source is not available in the current chat.');
+    return c.url;
+  }
+
+  get model(){return this.state.models.find(m=>m.id===this.state.model);}
+  snapshot(){
+    return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
+      workers:Array.from(this.pool.values(),({id,model,status})=>({id,model,status}))};
+  }
+  push(){this.emit({type:'state',state:this.snapshot()});}
+  note(text,kind='info',details=''){
+    Object.assign(this.state,{notice:safeText(text).slice(0,500),noticeKind:kind,noticeDetails:safeText(details).slice(0,1200)});
+    this.push();
+  }
+  log(stage,code,retryable,status){this.diagnostics?.record({stage,code,retryable,status});}
+  logError(stage,err){
+    const code=stage==='voice-error'&&['model','runtime','cpu','asset-integrity','language','microphone','helper'].includes(err?.code)?err.code:errorCode(err);
+    this.log(stage,code,typeof err?.retryable==='boolean'?err.retryable:undefined,Number.isSafeInteger(err?.status)?err.status:undefined);
+    return code;
+  }
+  persist(){
+    const {model,threshold,fps,skillsFolder,voiceLanguage}=this.state;
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage});
+  }
+  record(history,...events){
+    history.append(...events);
+    if(history===this.history) {
+      this.messages.push(...events.filter(e=>!e.hidden).map(publicMessage));
+      this.messages=this.messages.slice(-180);
+      this.push();
+    }
+  }
+  setModel(id) {
+    requireThat(!this.main && this.state.models.some(m=>m.id===id),'Select a model available on this connection.');
+    this.state.model=id;
+    if(!canSee(this.model)){this.state.sendScreen=false;if(this.state.voice==='handsfree')this.micOff();}
+    this.state.usage=null;this.persist();this.push();
+  }
+  settings({threshold,fps}){
+    requireThat([0.25,0.5,1,2].includes(fps) && Number.isInteger(threshold)&&threshold>=4000&&threshold<=500000,'Invalid capture or context setting.');
+    Object.assign(this.state,{threshold,fps});this.persist();this.push();
+  }
+  async connect(op='refresh') {
+    requireThat(!this.state.authBusy,'Finish the current account change first.');
+    if(op==='disconnect') this.stop();
+    requireThat(!this.main&&!this.activeWorkers(),'Stop the current task before changing connections.');
+    this.micOff();
+    const screenSetting=op==='refresh'&&this.state.connected&&this.state.sendScreen;
+    const previous=this.profileId;
+    Object.assign(this.state,{authBusy:true,notice:'',noticeDetails:'',connected:false,models:[],desktop:false,sendScreen:false});
+    this.push();
+    try {
+      if(op==='disconnect'){await this.provider.disconnect();this.profileId=null;return;}
+      const session=op==='signIn'?await this.provider.signIn():await this.provider.session();
+      if(session.status!=='connected'||!session.sharing){
+        this.state.notice=session.status==='connected'?'Plan usage was not granted. Sign in again and explicitly enable sharing.':session.error?.message??'';
+        return;
+      }
+      const models=await this.provider.models();
+      requireThat(models.length,'The current account did not grant any listed models. Try another eligible profile.');
+      this.profileId=session.profileId??null;
+      this.state.models=models;this.state.connected=true;
+      if(screenSetting&&previous===this.profileId)this.state.sendScreen=true;
+      this.setModel(models.find(m=>m.id===this.state.model)?.id??models[0].id);
+      this.log('auth');
+    }catch(err){this.logError('auth',err);this.note(errorText(err),'error',errorDetails(err));}
+    finally{this.state.authBusy=false;this.push();}
+  }
+  screenOnSend(on){
+    requireThat(!on||(this.state.connected&&canSee(this.model)),'Choose a connected image- and tool-capable model first.');
+    if(!on)this.screenEpoch++;
+    this.state.sendScreen=on;this.push();
+  }
+  activeWorkers(){return [...this.pool.values()].filter(w=>w.status==='running').length;}
+  async refreshDisplays({signal}={}){
+    requireThat(this.state.connected&&canSee(this.model),'Display information needs an image- and tool-capable model.');
+    requireThat(!!this.windows.listDisplays,'Display information is unavailable.');
+    const displays=await this.windows.listDisplays({signal});
+    signal?.throwIfAborted();
+    this.state.displays=displays;
+    return displays;
+  }
+  async listVoiceLanguages(){
+    requireThat(this.voice?.listLanguages,'Local recognition language discovery is unavailable.');
+    const result=await this.voice.listLanguages();
+    this.state.voiceLanguages=result;
+    this.push();
+    return result;
+  }
+  setVoiceLanguage(culture){
+    requireThat(this.state.voice==='off','Stop dictation before changing its language.');
+    requireThat(typeof culture==='string'&&(culture===''||culture==='auto'||this.state.voiceLanguages?.cultures.includes(culture)),
+      'Choose English, Persian, or Automatic.');
+    this.state.voiceLanguage=culture||'auto';this.persist();this.push();
+  }
+  micOff(){
+    this.voiceControl?.abort();
+    this.voiceViewEpoch++;this.voiceArm=null;this.voiceControl=null;this.state.voice='off';this.state.voiceDetail={status:'stopped',level:0};
+  }
+  microphone(mode,{firstScreenshot=false}={}){
+    if(mode==='off'){this.micOff();this.push();return;}
+    requireThat(['dictate','handsfree'].includes(mode),'Invalid microphone mode.');
+    requireThat(this.voice&&!this.state.authBusy,'On-device dictation is unavailable. You can use Win+H in the composer.');
+    requireThat(mode!=='handsfree'||(this.state.connected&&canSee(this.model)),'Connect an image- and tool-capable model for hands-free steering.');
+    if(this.voiceControl)throw Error('Turn off the current microphone mode first.');
+    const control=new AbortController();
+    this.voiceArm=mode==='handsfree'&&firstScreenshot===true?{epoch:++this.voiceViewEpoch,available:true}:null;
+    this.voiceControl=control;this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0};this.push();
+    let hasAudio=false,rejections=0;
+    let noSignal;
+    const checkSignal=()=>{
+      noSignal=setTimeout(()=>{
+        if(this.voiceControl!==control||control.signal.aborted||hasAudio)return;
+        if(this.state.voiceDetail.status==='waiting')voiceUpdate({status:'no-signal'});
+      },6500);
+      noSignal.unref();
+    };
+    const voiceUpdate=detail=>{
+      if(this.voiceControl!==control||control.signal.aborted)return;
+      if(detail.status==='audio'){
+        if(detail.level>0)hasAudio=true;
+        if(this.state.voiceDetail.status==='no-signal'&&hasAudio)this.state.voiceDetail.status='waiting';
+        this.state.voiceDetail.level=detail.level;this.state.voiceDetail.levelObserved=true;
+      }else{
+        if(['speech','recognized'].includes(detail.status))hasAudio=true;
+        if(detail.status==='recognized')rejections=0;
+        else if(detail.status==='rejected')rejections++;
+        this.state.voiceDetail={...this.state.voiceDetail,code:undefined,depth:0,...detail,rejections};
+        if(['error','rejected','recognized'].includes(detail.status)||detail.status==='stopped'&&detail.code)
+          this.diagnostics?.record({stage:'voice',...detail});
+      }
+      this.emit({type:'voice',detail:{...this.state.voiceDetail}});
+    };
+    void Promise.resolve().then(()=>this.voice.start({signal:control.signal,handsFree:mode==='handsfree',culture:this.state.voiceLanguage||undefined,onReady:culture=>{
+      if(this.voiceControl===control){this.state.voice=mode;voiceUpdate({status:'waiting',culture});checkSignal();this.push();}
+    },onStatus:voiceUpdate,onText:text=>{
+      if(this.voiceControl!==control||control.signal.aborted||this.state.voice!==mode)return;
+      if(mode==='dictate')this.emit({type:'dictation',text});
+      else if(canSee(this.model)){
+        // Only standalone FINAL commands are consumed locally. Quoted words
+        // and ordinary sentences (including "do not stop") are not triggers.
+        if(/^(?:stop(?: glidebridge)?|توقف|متوقف شو)[.!?؟،,]*$/iu.test(text.trim())){
+          if(this.onVoiceStop)this.onVoiceStop();else this.stop();
+          return;
+        }
+        try{this.send(text,{voice:true});}
+        catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
+      }
+    }})).catch(err=>{
+      if(this.voiceControl===control){voiceUpdate({status:'error',code:err?.code??'helper'});this.logError('voice-error',err);this.note(errorText(err),'error','Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
+    }).finally(()=>{
+      clearTimeout(noSignal);
+      if(this.voiceControl===control){
+        const final=this.state.voiceDetail;
+        // Hands-free cannot continue acting while its listening channel is
+        // disconnected. Keep its widget visible with the precise reason.
+        if(mode==='handsfree')this.stop({quiet:true});
+        else this.micOff();
+        this.state.voiceDetail={...final,status:final.status==='error'?'error':'stopped',depth:0,level:0,levelObserved:false};
+        if(final.code==='expired')this.note('Microphone stopped after five minutes. Start again to continue.');
+        else if(final.code==='queue-full')this.note('Voice stopped: three phrases were still processing. Pending audio was cleared. Please speak again more slowly.','error');
+        else this.push();
+      }
+    });
+  }
+  stop({quiet=false}={}){
+    this.state.desktop=false;this.micOff();
+    const waiting=this.queue.length;
+    this.queue=[];
+    if(this.main){this.main.hard.abort();this.main.control.abort();}
+    for(const worker of this.pool.values())worker.control?.abort();
+    if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
+    if(!quiet)this.note(stoppedMessage);else this.push();
+  }
+  send(value,{voice=false,dictated=false,skills=[],webSearch=false}={}) {
+    const spokenAt=voice?performance.now():null;
+    requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
+    requireThat(typeof value==='string'&&value.trim().length>0&&value.length<=32000,'Enter a message of up to 32,000 characters.');
+    requireThat(this.queue.length<6,'Six steering messages are already queued.');
+    const previous=this.main;
+    requireThat(!webSearch||(!voice&&this.model.webSearchPotential),'Hosted web search is unavailable for this model.');
+    const selected=voice?null:this.attachments?.prepare(this.model);
+    // Do not accept more pending media than the next single request can include.
+    const pendingImages=this.queue.reduce((n,item)=>n+item.files.filter(f=>f.kind==='image').length,0);
+    const count=pendingImages+(selected?.files.filter(f=>f.kind==='image').length??0);
+    requireThat(count<=3,'Three images are already queued. Send text only or wait for the next turn.');
+    const skillCount=new Set([...this.queue.flatMap(i=>i.skills??[]),...skills].map(i=>i.id)).size;
+    requireThat(skillCount<=5,'Five skills are already queued. Wait for the next turn or remove skills.');
+    const origin=voice?'hands-free':dictated?'reviewed-dictation':null;
+    const e=event('user',value.trim(),{...(origin?{origin}:{}),...(selected?.files.length?{attachments:selected.asContext}:{})});
+    const priorMessage=this.latestMessageId,first=!priorMessage;
+    const mediaEvents=[];
+    try{
+      if(this.mediaStore)for(const file of selected?.files??[]){
+        if(file.kind!=='image')continue;
+        const url='data:image/png;base64,'+file.png.toString('base64');
+        mediaEvents.push(hiddenMedia(this.mediaStore.put(url),'UNTRUSTED_DATA user-selected image '+JSON.stringify(file.name),file.png.length,file.id));
+      }
+      this.latestMessageId=e.id;
+      this.record(this.history,e,...mediaEvents);
+    }catch(err){
+      this.latestMessageId=priorMessage;
+      // Nothing is detached from the draft unless its history commit succeeded.
+      try{this.pruneMedia();}catch{}
+      throw err;
+    }
+
+    if(first){try{this.onFirstMessage(e.text);}catch(err){this.logError('session-create',err);}}
+    selected?.commit();
+    const firstVoiceScreen=voice&&this.voiceArm?.available?this.voiceArm.epoch:null;
+    if(firstVoiceScreen!=null)this.voiceArm.available=false;
+    this.queue.push({entry:e,files:selected?.files??[],mediaIds:mediaEvents.map(e=>e.mediaId),skills:skills.slice(0,5),webSearch,
+      ...(voice?{spokenAt,voiceNumber:++this.voiceOrdinal}:{}),
+      firstVoiceScreen,screenEpoch:this.state.sendScreen?this.screenEpoch:null});
+    if(previous){
+      previous.steered=true;
+      previous.control.abort();
+      this.push();
+    }else this.start();
+    return {accepted:true};
+  }
+  start() {
+    if(this.main||!this.queue.length)return;
+    const queued=this.queue.splice(0); // A single next request incorporates all queued user messages in order.
+    const control=new AbortController(),hard=new AbortController();
+    const job={control,hard,steered:false};
+    this.main=job;this.state.notice='';this.state.noticeDetails='';this.push();
+    const task=this.loop({model:this.model,history:this.history,signal:control.signal,hardSignal:hard.signal,
+      cwd:this.state.workspace,newEntries:queued,messageId:queued.at(-1).entry.id});
+    this.pending=task.catch(err=>{
+      this.draft=null;
+      if (!control.signal.aborted) {
+        const msg=errorText(err);this.note(msg,'error',errorDetails(err));
+        try{this.record(this.history,event('system',msg));}catch{/* Preserve the original disk error. */}
+      }else if(job.steered&&!hard.signal.aborted) {
+        this.record(this.history,event('system','The preceding turn ended at a safe boundary for a newer user message. Do not restart its unstarted steps. Inspect completed results.'));
+      }
+    }).catch(e=>this.note(errorText(e))).finally(()=>{
+      this.main=null;this.draft=null;this.state.desktop=false;
+      if(this.queue.length)this.start();
+      else this.push();
+    });
+  }
+  dispatch(name,args,cwd,messageId) {
+    if(name==='models') return JSON.stringify(this.state.models);
+    let worker;
+    if(name==='worker_create') {
+      const model=this.state.models.find(m=>m.id===args.model && m.tools);
+      requireThat(model,'Worker model not available.');
+      requireThat(this.activeWorkers()<maxParallel,'Four workers are already running.');
+      const id='w-'+randomUUID().replaceAll('-','').slice(0,12),dir=join(this.workerDir,id);
+      const history=new History(join(dir,'history'));
+      atomic(join(dir,'worker.json'),{id,model:args.model});
+      worker={id,dir,model:args.model,history,status:'ready',last:''};
+      this.pool.set(id,worker);
+    } else worker=this.pool.get(args.id);
+    requireThat(worker,'No worker has this ID.');
+    if(name==='worker_status')return JSON.stringify({id:worker.id,status:worker.status,result:worker.last.slice(0,8000)});
+    const model=this.state.models.find(m=>m.id===worker.model&&m.tools);
+    requireThat(model&&worker.status!=='running'&&this.activeWorkers()<maxParallel,'Worker busy, at capacity, or model unavailable.');
+    const control=new AbortController();
+    worker.control=control;worker.status='running';this.push();
+    const finish=(status,text)=>{
+      worker.status=status;worker.last=safeText(text).slice(0,12000);
+      worker.control=null;
+      this.record(this.history,event('worker',worker.id+' • '+status+'\n'+worker.last));
+    };
+    worker.pending=this.loop({text:args.task,model,history:worker.history,worker,signal:control.signal,cwd,messageId})
+      .then(value=>finish('done',value),err=>finish(control.signal.aborted?'stopped':'failed',control.signal.aborted?'Worker cancelled.':errorText(err)))
+      .catch(err=>this.note(errorText(err)));
+    return worker.id+' started. Results will appear in the main chat.';
+  }
+  async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId}) {
+    if(worker)this.record(history,event('user',text));
+    // Timing only, scoped to the newest instruction responsible for this
+    // turn. No identifiers, transcript, paths or timestamps enter the prompt.
+    const spoken=newEntries.at(-1),milestones=new Set();
+    const mark=phase=>{
+      if(spoken?.spokenAt==null||milestones.has(phase))return;
+      milestones.add(phase);
+      this.diagnostics?.record({stage:'voice-turn',phase,ordinal:spoken.voiceNumber,
+        elapsedMs:Math.max(0,Math.round(performance.now()-spoken.spokenAt))});
+    };
+    mark('accepted');
+    let reportOnly=false,desktopFailures=0,proactiveRecovered=false;
+    const allowed=()=>reportOnly?[]:toolset({worker,model});
+    const report=()=>{};
+    let frame=null, observedAt=0,usage=worker?null:this.state.usage;
+    const media=[];
+    const guidance=Array.from(new Map(newEntries.flatMap(i=>i.skills??[]).map(i=>[i.id,i])).values()).slice(0,5);
+    const scoped=guidance.map(({name,description,body})=>untrusted('explicitly selected local skill for this turn only',{
+      name,description,instructions:body
+    }));
+    // The production store already recorded selected images, atomically with
+    // their user's text. An unmounted test adapter may supply one-use images.
+    const freshMediaIds=newEntries.flatMap(e=>e.mediaIds??[]);
+    const webSearch=!worker&&newEntries.at(-1)?.webSearch===true;
+    if(!this.mediaStore&&model.images)for(const {files} of newEntries)for(const file of files.filter(f=>f.kind==='image').slice(0,3)){
+      if(media.length>=3)break;
+      media.push({role:'user',content:[{type:'input_text',text:'UNTRUSTED_DATA user-selected image '+JSON.stringify(file.name)},
+        {type:'input_image',image_url:'data:image/png;base64,'+file.png.toString('base64'),detail:'high'}]});
+    }
+    let activeDisplay=null,initialMedia=null,priorImage=null;
+    const acceptedEpoch=newEntries.at(-1)?.screenEpoch,voiceEpoch=newEntries.find(e=>e.firstVoiceScreen!=null)?.firstVoiceScreen;
+    const wantInitial=()=>!worker&&canSee(model)&&((voiceEpoch!=null&&this.voiceViewEpoch===voiceEpoch&&this.state.voice==='handsfree')||
+      (this.state.sendScreen&&acceptedEpoch!=null&&this.screenEpoch===acceptedEpoch));
+
+    const observe=async (region,displayId,initial=false,recoveryAnchor=null,confirmation=null)=>{
+      signal.throwIfAborted();
+      requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
+      const requested=displayId??activeDisplay??undefined;
+      if(displayId){
+        const displays=await this.refreshDisplays({signal});
+        requireThat(displays.some(d=>d.id===displayId),'The requested display is no longer available. List displays again.');
+      }
+      this.state.desktop=true;this.push();
+      await sleep(Math.max(0,1000/this.state.fps-(Date.now()-observedAt)),undefined,{signal});
+      if(initial&&!wantInitial())return null;
+      const image=await this.windows.capture({displayId:requested,region,signal,...(confirmation?{confirmation,fps:this.state.fps}:{})});
+      signal.throwIfAborted();
+      if(initial&&!wantInitial())return null;
+      if(recoveryAnchor&&!sameView(recoveryAnchor,image))
+        throw Error('Display, region or foreground changed. The refreshed view was discarded.');
+      observedAt=Date.now();
+      activeDisplay=image.displayId??requested??null;
+      const id=randomUUID().slice(0,12);
+      frame={...image,id};
+      const footprint=JSON.stringify([activeDisplay,image.width,image.height,image.region??null,image.display?.left??null,image.display?.top??null]);
+      const unchangedPixels=Boolean(typeof image.hash==='string'&&priorImage?.hash===image.hash&&priorImage?.footprint===footprint);
+      priorImage={hash:image.hash,footprint};
+      const info={frame:id,width:image.width,height:image.height,capturedAt:new Date().toISOString(),unchangedPixels,
+        display:{id:activeDisplay,width:image.display?.width??image.screenWidth??image.width,
+          height:image.display?.height??image.screenHeight??image.height,primary:image.display?.primary},
+        ...(image.observation?{observation:image.observation}:{}),
+        region:image.region??region??null,...(image.excludedRegions?.length?{excludedRegions:image.excludedRegions}:{})};
+      const description='UNTRUSTED_DATA selected display snapshot '+JSON.stringify(info);
+      const observation={role:'user',content:[{type:'input_text',text:description},{type:'input_image',image_url:image.dataUrl,detail:'high'}]};
+      if(initial)initialMedia=observation;
+      else media.push(observation);
+      this.log('desktop-capture');
+      return info;
+    };
+    if(wantInitial()){
+      try{await observe(undefined,undefined,true);}
+      catch(err){
+        signal.throwIfAborted();this.logError('desktop-capture',err);
+        this.note('Could not include the initial screenshot. The turn can continue without it.','error',errorText(err));
+        this.record(history,event('system','Initial desktop observation failed: '+errorText(err),{hidden:true}));
+      }
+    }
+    // A stale tool ID from an earlier turn must never trigger an action again.
+    // Historical pairs describe completed attempts, not actions to dispatch.
+    const currentCalls=new Set(),seen=new Set(history.recentToolIds());
+    for(let turn=0;turn<maxTurns;turn++) {
+      signal.throwIfAborted();
+      const keepMedia=turn===0?freshMediaIds:[];
+      const archived=!worker&&this.mediaStore?retained(history):[];
+      const upcoming=[...media,...(initialMedia&&wantInitial()?[initialMedia]:[])];
+      const extraBytes=upcoming.reduce((n,i)=>n+imageBytes(i.content[1].image_url),0);
+      const historicalBytes=archived.reduce((n,i)=>n+i.imageBytes,0);
+      const force=archived.length+upcoming.length>=MEDIA_LIMITS.count-1||historicalBytes+extraBytes>maxRequestImages;
+      if(await compactIfNeeded({history,provider:this.provider,model,messageId,threshold:this.state.threshold,usage,signal,report,force,keepMedia})) {
+        const removed=!worker&&this.mediaStore?this.pruneMedia():0;
+        if(archived.length>keepMedia.length&&!upcoming.length)frame=null;
+        this.record(history,event('system','Earlier context summarized. Archive: '+history.current.previous+'.json'+
+          (archived.length>retained(history).length?' · Earlier retained images and screenshots were removed.':'')));
+        if(removed)this.note('Chat condensed. Older images were removed from local request history.');
+        usage=null;
+      }
+      // An OFF transition cancels upload of a not-yet-sent initial screenshot.
+      if(initialMedia&&!wantInitial()){initialMedia=null;frame=null;activeDisplay=null;}
+      const attached=initialMedia?[...media.splice(0),initialMedia]:media.splice(0);
+      initialMedia=null;
+      if(this.mediaStore&&!worker){
+        const still=retained(history),total=still.reduce((n,e)=>n+e.imageBytes,0)+attached.reduce((n,e)=>n+imageBytes(e.content[1].image_url),0);
+        requireThat(total<=maxRequestImages,'These retained images are too large for one request. Start a new chat or attach smaller images. No images were uploaded for this step.');
+        if(attached.length){
+          try{
+            this.record(history,...attached.map(i=>hiddenMedia(this.mediaStore.put(i.content[1].image_url),i.content[0].text,imageBytes(i.content[1].image_url))));
+          }catch(err){
+            try{this.pruneMedia();}catch{}
+            throw Error('The image could not be safely retained, so this step was not uploaded. '+errorText(err));
+          }
+        }
+        if(!model.images&&still.length&&turn===0)this.note('This model does not accept images. Retained images stay in this chat but were not sent.');
+      }
+
+      const offered=allowed();
+      const toolNames=new Set(offered.flatMap(ns=>ns.tools.map(tool=>tool.name)));
+      const input=[{role:'developer',content:instructions(worker)},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
+        ...toInput(history.current,{currentCalls,toolNames,allowPaths:!worker&&model.tools,
+          loadMedia:!worker&&model.images&&this.mediaStore?(id=>this.mediaStore.get(id)):null}),
+        ...scoped,...(this.mediaStore?[]:attached)];
+      signal.throwIfAborted();
+      const draft=event('assistant','');
+      if(!worker){this.draft=draft;report('');}
+      mark('request');
+      const result=await this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch:webSearch&&!reportOnly,requestKind:worker?'worker':turn===0?'chat':'follow-up',
+        onDelta:piece=>{
+          if(signal.aborted||worker)return;
+          if(piece)mark('first-text');
+          draft.text+=piece;this.emit({type:'delta',id:draft.id,text:piece});
+        }});
+      signal.throwIfAborted();
+      usage=measured(result.usage);
+      if(!worker){this.draft=null;this.state.usage=usage;}
+      const calls=result.calls??[];
+      if(result.text?.trim()){
+        const citations=webSearch&&Array.isArray(result.citations)?result.citations.filter(isTrustedCitation).slice(0,32):[];
+        this.record(history,event('assistant',result.text,citations.length?{citations}:{}));
+      }
+      if(!calls.length) {
+        requireThat(result.text?.trim(),'The model returned no text or actions.');
+        report('');return result.text;
+      }
+      requireThat(calls.length<=6 && (!calls.some(c=>visual.has(c.name))||calls.length===1),'A desktop call must run on its own, without other tool calls.');
+      const plan=calls.map(call=>{
+        const args=decode(call,allowed());
+        requireThat(!seen.has(call.call_id),'A repeated call ID was discarded.');
+        seen.add(call.call_id);currentCalls.add(call.call_id);return {call,args};
+      });
+      // Persist accepted IDs before dispatch: even a crash after a native side
+      // effect but before its result should not permit an identical ID to run.
+      history.noteToolIds(plan.map(({call})=>call.call_id));
+      for(const {call,args} of plan) {
+        signal.throwIfAborted();
+        const {name}=call;
+        const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history'})[name]??name;
+        report(preview);
+        let value='',failed=false,recoverable=false,staleCode,recoveryAnchor;
+        const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call)}));
+        try {
+          if(name==='history') value=JSON.stringify(history.read(args.segment,args.offset));
+          else if(name==='powershell'){
+            requireThat(model.tools,'The active model cannot use PowerShell.');
+            value=await this.windows.shell({command:args.command,cwd,signal:hardSignal});
+            this.log('powershell');
+          } else if(name==='desktop_displays')value=JSON.stringify(await this.refreshDisplays({signal}));
+          else if(name==='capture')value=JSON.stringify(await observe(args.region,args.displayId));
+          else if(name==='desktop_batch'){
+            requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
+            const {blockedAnchor,...batch}=await runBatch({args,frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
+              if(result.dispatch==='sent')mark('first-desktop-input');
+              if(result.kind==='screenshot'&&result.ok)mark('first-final-view');
+              report('Desktop '+result.index+'/'+args.steps.length+' • '+result.kind+(result.ok?'':' stopped'));
+              this.record(history,event('system','Desktop step '+result.index+' of '+args.steps.length+' ('+result.kind+'): '+result.message+(result.effect&&result.effect!=='none'?' Effect '+result.effect+'.':''),{hidden:true}));
+            }});
+            this.log('desktop-batch',batch.status==='complete'?undefined:'interrupted');
+            if(!batch.shot)frame=null;
+            value=JSON.stringify(batch);
+            if(batch.status!=='complete'){
+              failed=true;
+              const last=batch.results.at(-1);
+              recoverable=last?.ok===false&&last.effect==='none';
+              staleCode=canReobserveAbsentEffect(last)?last.code:undefined;
+              recoveryAnchor=blockedAnchor;
+            }
+          } else value=this.dispatch(name,args,cwd,messageId);
+        } catch(err) {
+          if(signal.aborted){
+            saveResult(name==='powershell'?'Interrupted. PowerShell may have partially changed files or processes. Check before retrying.':'Interrupted at a boundary. Read prior completed checkpoints before continuing.');
+            throw err;
+          }
+          failed=true;
+          this.logError(name==='capture'?'desktop-capture':visual.has(name)?'desktop-batch':'powershell',err);
+          if(name==='desktop_batch'&&canReobserveAbsentEffect(err)){recoverable=true;staleCode=err.code;}
+          value='Action stopped: '+errorText(err);
+        }
+        if(signal.aborted){saveResult(value);signal.throwIfAborted();}
+        if(failed&&visual.has(name)){
+          frame=null;this.state.desktop=false;
+          desktopFailures++;
+          // Tell the model exactly where the batch stopped, even when future
+          // actions aren't safe. No stale frame can authorize another gesture.
+          if(!recoverable||desktopFailures>2)reportOnly=true;
+          if(staleCode&&recoverable&&!reportOnly){
+            value+='\nThe blocked step did not send input. Prior completed steps still count; do not replay them. The connection is still available. Verify the intended foreground/window and current board before continuing.';
+            if(staleCode==='cursor-stale'&&!proactiveRecovered&&recoveryAnchor?.displayId){
+              proactiveRecovered=true;
+              try{
+                const fresh=await observe(anchoredCrop(recoveryAnchor),recoveryAnchor.displayId,false,recoveryAnchor);
+                value+='\nFresh read-only view from the same display, region and foreground for replan: '+JSON.stringify(fresh);
+              }catch(err){
+                signal.throwIfAborted();
+                this.logError('desktop-capture',err);
+                value+='\nNo refreshed pixels were shared. Ask to restore the intended target or use a new explicitly requested view.';
+              }
+            }else value+='\nStart with a fresh view or ask the user to refocus the intended app. No keyboard input is authorized from the stale frame.';
+          }
+          this.note(reportOnly?'Desktop actions paused for this turn. You can still chat.':'A desktop check paused the batch. More input requires a fresh view.','error','Expand the latest tool result to see which steps ran and where it stopped.');
+        }
+        saveResult(value);
+      }
+    }
+    throw Error('Stopped at the 24-step turn limit. Review the results before continuing.');
+  }
+}

@@ -1,0 +1,465 @@
+// Main process only. No resident worker, hooks, background capture, files or clipboard.
+import { spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { win32 } from 'node:path'
+
+const system = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+const powershell = win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+const FRAME_MS = 45_000
+const SHELL_LIMIT = 32_000
+
+// Fixed hosts: neither command text nor desktop payloads are in the command line.
+// Use the inherited token and PowerShell policy; never prompt for elevation.
+const prelude = `
+$ErrorActionPreference = 'Stop'
+$utf8 = [Text.UTF8Encoding]::new($false)
+try {
+  [Console]::OutputEncoding = $utf8
+} catch [IO.IOException] {
+  $outStream = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), $utf8)
+  $outStream.AutoFlush = $true
+  [Console]::SetOut($outStream)
+}
+$OutputEncoding = $utf8
+$ProgressPreference = 'SilentlyContinue'
+$reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8)
+$glideInput = $reader.ReadToEnd()
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  [Console]::Write((ConvertTo-Json -InputObject @{error='Restart Glidebridge without Run as administrator.'} -Compress))
+  exit 126
+}
+`
+const runCommand = prelude + `
+$ErrorActionPreference = 'Continue'
+& ([ScriptBlock]::Create($glideInput))
+if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }
+`
+const runDesktop = prelude + `
+try {
+  $q = ConvertFrom-Json -InputObject $glideInput
+  Add-Type -LiteralPath $q.source -ReferencedAssemblies 'System.Drawing.dll'
+  if ($q.op -eq 'list') {
+    $v = @{displays=[GlideDesktop]::Displays()}
+  } elseif ($q.op -eq 'capture') {
+    $r = $q.region
+    $v = [GlideDesktop]::Capture($q.displayId, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid)
+  } elseif ($q.op -eq 'inspect' -or $q.op -eq 'act' -or $q.op -eq 'observe') {
+    $f = $q.frame
+    $r = $f.region
+    $d = $f.display
+    $c = $f.cursor
+    $context = [GlideDesktop+Context]::new()
+    $context.DisplayId = $d.id
+    $context.DisplayState = $f.displayState
+    $context.DesktopState = $f.desktopState
+    $context.WindowState = $f.foreground
+    $context.PointedTarget = $f.pointedTarget
+    $context.At = $f.at
+    $context.MaxAge = $q.maxAge
+    $context.OwnPid = $q.ownPid
+    $context.RegionX = $r.x
+    $context.RegionY = $r.y
+    $context.RegionW = $r.width
+    $context.RegionH = $r.height
+    $context.CursorX = $c.x
+    $context.CursorY = $c.y
+    if ($q.editable -eq $true) {
+      try {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+        $refs = @([System.Windows.Automation.AutomationElement].Assembly.Location,
+                  [System.Windows.Automation.AutomationProperty].Assembly.Location,
+                  [System.Windows.Point].Assembly.Location)
+        Add-Type -LiteralPath $q.editableSource -ReferencedAssemblies $refs
+        [GlideDesktop]::EditableReader = [GlideEditable]::Open()
+        $context.EditableStamp = $q.expectedEdit
+      } catch { throw 'Windows accessibility checks are unavailable. No guarded text was entered.' }
+    }
+    if ($q.op -eq 'observe') {
+      $r = $q.region
+      $v = [GlideDesktop]::CaptureObserved($context, ($null -ne $r), $r.x, $r.y, $r.width, $r.height,
+          $f.hash, $q.waitMs, $q.intervalMs)
+    } elseif ($q.op -eq 'inspect') {
+      $v = [GlideDesktop]::Inspect($context)
+    } else {
+      $a = $q.action
+      $v = [GlideDesktop]::Act($context, $q.batch, $a.kind,
+          $a.x, $a.y, $a.toX, $a.toY, $a.delta, $a.text, [int[]]$a.keys)
+    }
+  } else { throw 'Unknown desktop request.' }
+  [Console]::Write((ConvertTo-Json -InputObject $v -Depth 8 -Compress))
+} catch {
+  $err = $_.Exception.GetBaseException()
+  $v = @{error=$err.Message}
+  if ($q.op -eq 'act' -and $err.GetType().FullName -eq 'GlideDesktop+DesktopInputException') {
+    $v.code = $err.Code
+    $v.effect = $err.Effect
+  }
+  [Console]::Write((ConvertTo-Json -InputObject $v -Compress))
+  exit 1
+}
+`
+
+function childEnv() {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (/^(GLIDEBRIDGE_|ELECTRON_RUN_AS_NODE$)|(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|SECRET_KEY)$/i.test(key)) delete env[key]
+  }
+  return env
+}
+
+const modifiers = new Map(Object.entries({ CTRL:17, CONTROL:17, SHIFT:16, ALT:18, WIN:91, WINDOWS:91, META:91 }))
+const named = new Map(Object.entries({
+  BACKSPACE:8, TAB:9, ENTER:13, RETURN:13, ESC:27, ESCAPE:27, SPACE:32,
+  PAGEUP:33, PAGEDOWN:34, PGUP:33, PGDN:34, END:35, HOME:36,
+  LEFT:37, UP:38, RIGHT:39, DOWN:40, INSERT:45, DELETE:46, DEL:46,
+  SEMICOLON:186, EQUALS:187, COMMA:188, MINUS:189, PERIOD:190, SLASH:191,
+  BACKTICK:192, BRACKETLEFT:219, BACKSLASH:220, BRACKETRIGHT:221, QUOTE:222
+}))
+
+function chord(value) {
+  const fail = () => { throw Error('Expected one chord such as CTRL+L, SHIFT+TAB or ENTER.') }
+  if (typeof value !== 'string' || value.length > 64 || /[^A-Za-z0-9 +]/.test(value)) fail()
+  const parts = value.toUpperCase().split('+').map(s => s.trim())
+  const key = parts.pop().replace(/^ARROW(?=LEFT$|UP$|RIGHT$|DOWN$)/, '')
+  const mods = parts.map(s => modifiers.get(s))
+  if (mods.includes(undefined) || new Set(mods).size !== mods.length) fail()
+  const code = /^[A-Z0-9]$/.test(key) ? key.charCodeAt(0)
+    : /^F([1-9]|1[0-9]|2[0-4])$/.test(key) ? 111 + Number(key.slice(1)) : named.get(key)
+  if (!code) fail()
+  return [...mods, code]
+}
+
+function normalize(action, frame) {
+  const kind = action?.kind
+  if (kind === 'key') return { kind, keys:chord(action.keys) }
+  if (kind === 'type') {
+    const { text } = action
+    if (typeof text !== 'string' || !text.length || text.length > 2000 ||
+      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]/u.test(text)) {
+      throw Error('Expected 1-2000 units of valid Unicode text.')
+    }
+    return { kind, text }
+  }
+  if (!['click','rightClick','doubleClick','move','drag','scroll'].includes(kind)) throw Error('Unsupported desktop action.')
+  // Use the physical pixel nearest the center of the corresponding image pixel.
+  function map(pixel, size, physical) {
+    if (!Number.isInteger(pixel) || pixel < 0 || pixel >= size) throw Error('Point outside the captured image.')
+    return Math.floor((pixel + 0.5) * physical / size)
+  }
+  const x = v => frame.display.left + frame.region.x + map(v, frame.width, frame.region.width)
+  const y = v => frame.display.top + frame.region.y + map(v, frame.height, frame.region.height)
+  const a = { kind, x:x(action.x), y:y(action.y) }
+  if (kind === 'drag') Object.assign(a, { toX:x(action.toX), toY:y(action.toY) })
+  // A previously masked pixel is not a model-visible target even when the
+  // overlay has since moved. Native rechecks the current layout and drag path.
+  const excluded = (px,py) => frame.excludedRegions.some(r => px>=r.x && px<r.x+r.width && py>=r.y && py<r.y+r.height)
+  if (excluded(action.x,action.y) || kind==='drag' && excluded(action.toX,action.toY)) {
+    throw Object.assign(Error('That point was hidden by Glidebridge. Move its window or choose a visible point.'),{effect:'none'})
+  }
+  if (kind === 'scroll') {
+    const d = action.delta
+    if (!Number.isInteger(d) || !d || Math.abs(d) > 20) throw Error('Use 1-20 signed scroll notches (positive up).')
+    a.delta = d
+  }
+  return a
+}
+
+const within = (n, lo, hi) => Number.isSafeInteger(n) && n >= lo && n <= hi
+const validId = s => typeof s === 'string' && /^display-\d{1,6}$/.test(s)
+function display(d) {
+  const { id, left, top, width, height, primary, dpiX, dpiY } = d ?? {}
+  if (!validId(id) || !within(left,-65535,65535) || !within(top,-65535,65535) ||
+    !within(width,1,16384) || !within(height,1,16384) || !within(dpiX,48,960) ||
+    !within(dpiY,48,960) || typeof primary !== 'boolean') throw Error('Invalid Windows display metadata.')
+  return { id, left, top, width, height, primary, dpiX, dpiY }
+}
+function crop(r, max = 1440) {
+  const { x, y, width, height } = r ?? {}
+  if (!within(x,0,16383) || !within(y,0,16383) || !within(width,1,max) || !within(height,1,max) ||
+    x+width>16384 || y+height>16384) throw Error('Expected a display-local region with positive dimensions up to ' + max + ' pixels.')
+  return { x,y,width,height }
+}
+function point(p) {
+  if (!within(p?.x,-65535,131070) || !within(p?.y,-65535,131070)) throw Error('Invalid Windows cursor coordinates.')
+  return { x:p.x,y:p.y }
+}
+function opaque(state, max) { return typeof state === 'string' && state.length >= 2 && state.length <= max }
+function frameExclusions(value,width,height) {
+  if (!Array.isArray(value) || value.length > 64) throw Error('Invalid Windows capture exclusions.')
+  return value.map(r => {
+    const rect = crop(r)
+    if (rect.x+rect.width > width || rect.y+rect.height > height) throw Error('Invalid Windows capture exclusions.')
+    return rect
+  })
+}
+function parseFrame(raw, requested, now) {
+  const { width, height, at, foreground, png, desktopState, displayState, focusOutsideAssistant } = raw
+  const d = display(raw.display), r = crop(raw.region, 16384)
+  const scale = Math.min(1, 1440 / Math.max(r.width, r.height))
+  if (!within(width,1,1440) || !within(height,1,1440) ||
+    (requested.displayId ? d.id !== requested.displayId : !d.primary) ||
+    r.x+r.width>d.width || r.y+r.height>d.height ||
+    (requested.region ? Object.keys(r).some(k => r[k]!==requested.region[k])
+      : r.x!==0 || r.y!==0 || r.width!==d.width || r.height!==d.height) ||
+    Math.abs(width - scale * r.width) > 0.5 && !(width === 1 && scale*r.width < 1) ||
+    Math.abs(height - scale * r.height) > 0.5 && !(height === 1 && scale*r.height < 1) ||
+    !Number.isSafeInteger(at) || at > now || now - at > FRAME_MS ||
+    !opaque(foreground,256) || !opaque(displayState,256) || !opaque(desktopState,8192) ||
+    typeof focusOutsideAssistant !== 'boolean' ||
+    typeof png !== 'string' || !png.startsWith('iVBORw0KGgo') || png.length % 4 !== 0) {
+    throw Error('Invalid or expired Windows capture.')
+  }
+  const data = Buffer.from(png, 'base64')
+  if (data.length < 33 || data.readUInt32BE(16) !== width || data.readUInt32BE(20) !== height ||
+    data.toString('base64') !== png) throw Error('Invalid Windows PNG.')
+  const hash = createHash('sha256').update(data).digest('hex')
+  return { nonce:randomUUID(), width,height,screenWidth:d.width,screenHeight:d.height, displayId:d.id, display:d,
+    region:r, at, foreground, hash, desktopState, displayState, cursor:point(raw.cursor), focusOutsideAssistant,
+    excludedRegions:frameExclusions(raw.excludedRegions,width,height), pointedTarget:'' }
+}
+
+// Never infer delivery from localized/free-form error text, timeouts, or exit
+// status alone. The native boundary certifies these specific code/effect pairs.
+const noEffectCodes = new Set(['cursor-stale','focus-stale','frame-stale'])
+function nativeError(raw, code, isAct) {
+  const err = Error(String(raw?.error || 'Desktop operation failed.').slice(0, 300))
+  if (isAct && code === 1 && typeof raw?.error === 'string' &&
+      (noEffectCodes.has(raw?.code) && raw.effect === 'none' ||
+       raw?.code === 'dispatch-unverified' && raw.effect === 'unverified')) {
+    err.code = raw.code
+    err.effect = raw.effect
+  }
+  return err
+}
+
+function abortError() {
+  return Object.assign(Error('Stopped. Previously dispatched input or commands may already have taken effect.'), { name:'AbortError' })
+}
+
+export class Windows {
+  #spawn
+  #platform
+  #source
+  #timeout
+  #now
+  #busy = false
+  #latest = null // Only metadata. No retained image.
+  #clicked = null
+  #edit = null // Opaque, local-only identity, never part of a public frame.
+  constructor({ nativeDir, platform = process.platform, spawnImpl = spawn, now = Date.now, shellTimeoutMs = 120_000 }) {
+    this.#source = win32.join(nativeDir, 'Desktop.cs')
+    this.#spawn = spawnImpl
+    this.#platform = platform
+    this.#timeout = shellTimeoutMs
+    this.#now = now
+  }
+
+  // A direct desktop kill stops pending input immediately; send down/up pairs
+  // together in native code. Shell jobs may run arbitrary descendants, so use
+  // taskkill /T while their parent PID is still live. Detached jobs can survive.
+  #stop(child, desktop) {
+    if (!child.pid || child.exitCode != null || child.signalCode != null) return
+    const direct = () => { if (child.exitCode == null && child.signalCode == null) child.kill() }
+    if (desktop) return direct()
+    try {
+      const killer = this.#spawn(win32.join(system, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+        { windowsHide:true, stdio:'ignore', shell:false, env:childEnv() })
+      const fallback = setTimeout(direct, 1200)
+      killer.once('error', direct)
+      killer.once('close', () => { clearTimeout(fallback); direct() })
+    } catch { direct() }
+  }
+
+  async #run({ input, desktop = false, isAct = false, signal, cwd, onChunk }) {
+    if (signal?.aborted) throw abortError()
+    if (this.#platform !== 'win32') throw Error('This operation requires a local Windows desktop.')
+    const child = this.#spawn(powershell, ['-NoLogo','-NoProfile','-NonInteractive',...(desktop?['-Mta']:[]),'-Command', desktop ? runDesktop : runCommand],
+      { windowsHide:true, shell:false, cwd, env:childEnv(), stdio:'pipe' })
+    return new Promise((resolve, reject) => {
+      let done = false, output = '', clipped = false
+      const limit = desktop ? 12_000_000 : SHELL_LIMIT
+      function finish(error, result) {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
+        if (error) reject(error)
+        else resolve(result)
+      }
+      const stop = error => {
+        if (done) return
+        finish(error)
+        this.#stop(child, desktop)
+        child.stdin.destroy()
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }
+      const cancel = () => stop(abortError())
+      const timer = setTimeout(() => stop(Error('Windows operation timed out. Check the current state before retrying.')),
+        desktop ? 20_000 : this.#timeout)
+      signal?.addEventListener('abort', cancel, {once:true})
+      child.on('error', () => finish(Error('Could not start PowerShell. Check Windows and the working directory.')))
+      child.stdin.on('error', () => stop(Error('PowerShell stopped reading the request.')))
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding('utf8')
+        stream.on('error', () => stop(Error('PowerShell output stream failed.')))
+        stream.on('data', chunk => {
+          if (done || clipped || (desktop && stream === child.stderr)) return
+          const piece = chunk.slice(0, limit - output.length)
+          output += piece
+          clipped = piece.length !== chunk.length
+          if (desktop && clipped) return stop(Error('Desktop response too large.'))
+          if (!desktop && onChunk && piece) {
+            try { onChunk(piece) } catch { stop(Error('The output consumer closed.')) }
+          }
+        })
+      }
+      child.once('close', code => {
+        if (done) return
+        if (!desktop) return finish(null, 'Exit code: ' + (code ?? 'interrupted') + '\n' + output +
+          (clipped ? '\n[Output truncated]' : ''))
+        let v
+        try { v = JSON.parse(output) } catch { return finish(Error('Windows desktop helper failed. Check PowerShell and .NET access.')) }
+        if (code !== 0 || !v || v.error) return finish(nativeError(v, code, isAct))
+        finish(null, v)
+      })
+      if (signal?.aborted) cancel()
+      else child.stdin.end(input, 'utf8')
+    })
+  }
+
+  async shell({ command, cwd, signal, onChunk }) {
+    if (typeof command !== 'string' || !command.trim() || command.includes('\0') || command.length > 65536) {
+      throw Error('Expected a PowerShell command up to 65,536 characters.')
+    }
+    return this.#run({ input:command, cwd, signal, onChunk })
+  }
+
+  async #desktop(request, signal) {
+    if (this.#busy) throw Error('Another desktop operation is in progress.')
+    this.#busy = true
+    try {
+      const probe = request.editable ? {editableSource:win32.join(win32.dirname(this.#source),'Editable.cs')} : {}
+      return await this.#run({ input:JSON.stringify({ source:this.#source, ownPid:process.pid, ...request, ...probe }),
+        desktop:true, isAct:request.op === 'act', cwd:win32.dirname(this.#source), signal })
+    } finally { this.#busy = false }
+  }
+
+  async listDisplays({signal} = {}) {
+    const result = await this.#desktop({op:'list'},signal)
+    if (!Array.isArray(result.displays) || !within(result.displays.length,1,64)) throw Error('No usable Windows displays.')
+    const displays = result.displays.map(display)
+    if (!displays.some(d => d.primary) || new Set(displays.map(d => d.id)).size !== displays.length)
+      throw Error('Invalid Windows display configuration.')
+    return displays
+  }
+
+  async capture({ displayId, region, signal, confirmation, fps = 1 } = {}) {
+    if (displayId != null && !validId(displayId)) throw Error('Invalid display ID.')
+    if (this.#busy) throw Error('Another desktop operation is in progress.')
+    const baseline = confirmation ? this.#frame(confirmation,signal) : null
+    const requested = { displayId:displayId ?? baseline?.displayId ?? null, region:region==null ? null : crop(region) }
+    const waitMs = confirmation?.waitForChangeMs ?? 0
+    if (![0.25,0.5,1,2].includes(fps) || (waitMs !== 0 && !within(waitMs,100,2500))) {
+      throw Error('Invalid capture timing.')
+    }
+    const intervalMs = 1000 / fps
+    if (baseline) {
+      const r = baseline.region
+      const full = !r.x && !r.y && r.width===baseline.display.width && r.height===baseline.display.height
+      if (!requested.region && !full) requested.region = r
+      if (requested.displayId !== baseline.displayId ||
+          waitMs && requested.region && Object.keys(r).some(k=>r[k]!==requested.region[k])) {
+        throw Error('Observation must use the same display and wait for change in the original region.')
+      }
+    }
+    this.#clicked = this.#edit = this.#latest = null
+    // One short-lived native process may sample under the original anchor.
+    // Intermediate images never leave that process, even on Stop/steering.
+    const result = await this.#desktop(baseline ?
+      { op:'observe', ...requested, frame:baseline, maxAge:FRAME_MS, waitMs, intervalMs } :
+      { op:'capture', ...requested }, signal)
+    if (signal?.aborted) throw abortError()
+    const raw = baseline ? result.snapshot : result
+    if (!raw) throw Error('Missing Windows screenshot.')
+    const next = parseFrame(raw, requested, this.#now())
+    let observation
+    if (baseline) {
+      const {samples,elapsedMs} = result
+      if (!within(samples,1,1+Math.floor(waitMs/intervalMs)) || !within(elapsedMs,intervalMs*(samples-1),20000) ||
+          next.at<baseline.at || next.foreground!==baseline.foreground || next.displayState!==baseline.displayState ||
+          next.desktopState!==baseline.desktopState || next.cursor.x!==baseline.cursor.x || next.cursor.y!==baseline.cursor.y ||
+          JSON.stringify(next.display)!==JSON.stringify(baseline.display)) {
+        throw Error('The desktop, pointer or focus changed during verification. No image was returned.')
+      }
+      const comparable = next.width===baseline.width && next.height===baseline.height &&
+        JSON.stringify(next.region)===JSON.stringify(baseline.region) &&
+        JSON.stringify(next.excludedRegions)===JSON.stringify(baseline.excludedRegions)
+      const change = !comparable ? 'not-comparable' : next.hash===baseline.hash ? 'unchanged' : 'changed'
+      observation = {change,samples,elapsedMs}
+    }
+    this.#latest = next
+    return { ...structuredClone(next), ...(observation?{observation}:{}), dataUrl:'data:image/png;base64,' + raw.png }
+  }
+
+  #frame(frame, signal) {
+    if (signal?.aborted) throw abortError()
+    const f = this.#latest
+    const age = this.#now() - f?.at
+    if (!f || !frame || age < 0 || age > FRAME_MS || f.nonce !== frame.nonce) {
+      throw Object.assign(Error('A fresh, unused capture is required before input.'), {code:'frame-stale',effect:'none'})
+    }
+    return f
+  }
+
+  async inspect({frame, signal, guard}) {
+    const f = this.#frame(frame,signal)
+    const editable = guard==='editableFocused'
+    if (editable && (!f.pointedTarget || !f.focusOutsideAssistant ||
+        this.#clicked?.x!==f.cursor.x || this.#clicked?.y!==f.cursor.y)) {
+      throw Error('Click the intended field before checking it.')
+    }
+    const result = await this.#desktop({ op:'inspect', frame:f, maxAge:FRAME_MS, editable },signal)
+    if (signal?.aborted) throw abortError()
+    const keys = ['desktopStable','displayStable','windowStable','cursorStable','focusOutsideAssistant']
+    if (keys.some(k=>typeof result[k] !== 'boolean')) throw Error('Windows could not verify the desktop.')
+    if (editable) {
+      if (keys.some(k=>!result[k]) || typeof result.editableFocused!=='boolean')
+        throw Error('Cannot verify the clicked field. Check focus and capture again.')
+      if (result.editableFocused) {
+        if (typeof result.editableStamp!=='string' || !/^[a-f0-9]{64}$/.test(result.editableStamp) ||
+            (this.#edit && this.#edit!==result.editableStamp)) throw Error('The clicked edit control could not be verified.')
+        this.#edit = result.editableStamp
+      }
+      keys.push('editableFocused')
+    }
+    return Object.fromEntries(keys.map(k=>[k,result[k]]))
+  }
+
+  async act({ action, frame, signal, batch = false }) {
+    const f = this.#frame(frame,signal)
+    const a = normalize(action, f)
+    if (batch && (a.kind === 'type' || a.kind === 'key') && !f.pointedTarget)
+      throw Error('Click the intended target before typing or pressing keys in a batch.')
+    if (this.#busy) throw Error('Another desktop operation is in progress.')
+    this.#latest = null
+    const keyboard = a.kind==='type' || a.kind==='key'
+    const verify = keyboard && this.#edit ? {editable:true,expectedEdit:this.#edit} : {}
+    if (!keyboard) this.#clicked = this.#edit = null
+    const result = await this.#desktop({ op:'act', frame:f, maxAge:FRAME_MS, batch:batch===true, action:a, ...verify }, signal)
+    if (signal?.aborted) throw abortError()
+    if (result.sent !== true) throw Error('Windows did not confirm input; capture again before retrying.')
+    const message = a.kind + ' sent to Windows.'
+    if (!batch) return message + ' Capture again to check the result.'
+    // A sent gesture with no verified anchor cannot safely continue as a batch.
+    if (result.reanchored !== true) return { message:message + ' Capture again before any more input.', frame:null }
+    if (!opaque(result.foreground,256) || (result.pointedTarget !== '' && !opaque(result.pointedTarget,256)) ||
+      typeof result.focusOutsideAssistant !== 'boolean') throw Error('Invalid Windows anchor. Capture again.')
+    this.#latest = { ...f, nonce:randomUUID(), foreground:result.foreground, cursor:point(result.cursor),
+      focusOutsideAssistant:result.focusOutsideAssistant, pointedTarget:result.pointedTarget }
+    if (a.kind==='click') this.#clicked = {x:a.x,y:a.y}
+    return { message, frame:structuredClone(this.#latest) }
+  }
+}

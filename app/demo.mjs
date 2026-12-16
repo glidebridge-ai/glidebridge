@@ -1,0 +1,77 @@
+// Local scripted adapter: the demo never creates a live provider or Windows bridge.
+import {randomUUID} from 'node:crypto';
+import {setTimeout as sleep} from 'node:timers/promises';
+
+export function demoAdapter(){
+  let connected=true;
+  const model={id:'demo-vision',label:'Demo Vision',context:32768,images:true,stream:true,tools:true,webSearchPotential:true,
+    audioIn:false,audioOut:false,liveAudio:false,liveVideo:false,videoFile:false};
+  const session=async()=>({status:connected?'connected':'disconnected',sharing:connected});
+  const call=(name,args)=>({type:'function_call',name,namespace:'glidebridge',call_id:randomUUID(),arguments:JSON.stringify(args)});
+  const provider={
+    session, async models(){return [model,{...model,id:'demo-text',label:'Demo Text',images:false,webSearchPotential:false}];},
+    async signIn(){connected=true;return session();}, async disconnect(){connected=false;},cancelSignIn(){},
+    async run({input,signal,onDelta,instructions,tools,webSearch}){
+      const guidance=instructions??input[0]?.content??'';
+      if(guidance.startsWith('Summarize')) return {text:'Demo continuity: preserve the original goals and refer to the linked archive for older tasks.'};
+      const allowed=name=>tools?.[0]?.tools.some(t=>t.name===name);
+      const promptIndex=input.findLastIndex(i=>i.role==='user'&&typeof i.content==='string'&&!i.content.startsWith('UNTRUSTED_DATA'));
+      const prompt=input[promptIndex]?.content??'';
+      const tail=input.slice(promptIndex+1);
+      const last=tail.findLast(i=>i.type==='function_call');
+      const worker=guidance.includes('You are a delegated worker.');
+      const image=tail.findLast(i=>Array.isArray(i.content));
+      const calls=[];
+      let text;
+      if(webSearch)text='This is a simulated web-search reply with a sample cited source. No network request was made.';
+      else if(last?.name==='worker_create') text='The worker is running independently. You can keep chatting while it completes.';
+      else if(last?.name==='desktop_batch') text='The simulated click changed the sample screen. No real mouse input was sent.';
+      else if(last?.name==='powershell') text='The simulated workspace contains two items: plan.md for the outline and src for the implementation. No real files were read.';
+      else if(image&&allowed('desktop_batch')&&image.content[0].text.startsWith('UNTRUSTED_DATA selected')){
+        const info=JSON.parse(image.content[0].text.slice(image.content[0].text.indexOf('{')));
+        calls.push(call('desktop_batch',{frame:info.frame,steps:[{kind:'click',x:120,y:60},{kind:'check',guard:'focusOutsideAssistant'},{kind:'screenshot',delayMs:150}]}));
+        text='I’ll click the sample tab and check the next frame.';
+      } else if(allowed('desktop_displays')&&/sample tab|desktop demo/i.test(prompt)&&!last){
+        calls.push(call('desktop_displays',{}));text='I’ll check which sample displays are available.';
+      } else if(allowed('capture')&&last?.name==='desktop_displays'){
+        calls.push(call('capture',{displayId:'sample-2'}));text='I’ll take one view of the second sample display.';
+      } else if(worker && allowed('powershell')||allowed('powershell')&&/shell|files|folder|directory/i.test(prompt)){
+        calls.push(call('powershell',{command:'Get-ChildItem -Name'}));text='I’ll inspect the sample workspace.';
+      } else if(allowed('worker_create')&&/worker|delegate/i.test(prompt)) {
+        calls.push(call('worker_create',{model:'demo-text',task:'Review the simulated workspace.'}));text='I’ll delegate a file review.';
+      } else text='You’re in the offline demo. This is a scripted, streamed reply.\n\nTry asking me to list files, inspect a folder or delegate a task. All demo actions are simulated.';
+      for(const piece of text.match(/.{1,7}/gs)){await sleep(32,undefined,{signal});onDelta?.(piece);}
+      return {text,calls,...(webSearch?{citations:[{url:'https://example.com/',title:'Sample source (offline demo)',start:0,end:text.length}]}:{})};
+    }
+  };
+  let counter=0;
+  const displays=[
+    {id:'sample-1',label:'Sample display 1',left:0,top:0,width:800,height:600,primary:true,dpiX:96,dpiY:96},
+    {id:'sample-2',label:'Sample display 2',left:-1000,top:0,width:1000,height:700,primary:false,dpiX:144,dpiY:144}
+  ];
+  const windows={
+    async shell({signal,onChunk}){await sleep(680,undefined,{signal});onChunk?.('plan.md\nsrc');return 'Exit code: 0\nplan.md\nsrc';},
+    async listDisplays(){return displays;},
+    async capture({displayId,region}={}){
+      const display=displays.find(i=>i.id===displayId)??displays[0];
+      return {displayId:display.id,display,region,hash:'sample-'+counter,width:region?.width??display.width,
+        height:region?.height??display.height,dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='};
+    },
+    async inspect(){return {desktopStable:true,displayStable:true,windowStable:true,cursorStable:true,focusOutsideAssistant:true};},
+    async act({frame}){counter++;return {message:'Simulated click.',frame};}
+  };
+  const voice={
+    async listLanguages(){return {cultures:['en','fa'],defaultCulture:'auto'};},
+    async start({signal,onReady,onText,onStatus,culture}){
+      await sleep(130,undefined,{signal});onReady(culture||'auto');
+      onStatus?.({status:'waiting',expiresAt:Date.now()+300000});
+      await sleep(120,undefined,{signal});onStatus?.({status:'audio',level:47});onStatus?.({status:'speech'});
+      await sleep(480,undefined,{signal});onStatus?.({status:'audio',level:0});onStatus?.({status:'transcribing'});
+      await sleep(260,undefined,{signal});onStatus?.({status:'recognized'});
+      onText('Select the sample tab by voice.',1);
+      await sleep(299000,undefined,{signal});
+      onStatus?.({status:'stopped',code:'expired'});
+    }
+  };
+  return {provider,windows,voice};
+}

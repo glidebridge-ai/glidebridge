@@ -1,0 +1,67 @@
+:root {
+  color-scheme:light dark;
+  font:13px/1.3 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;
+  --surface:#fcfcff; --ink:#172039; --muted:#515f7b; --outline:#d7e0f4; --button:#edf1fc;
+  --signal:#8a94aa; --ok:#08795c; --active:#3c53dc; --danger:#a32c3d; --stopbg:#fbe9ec;
+}
+@media(prefers-color-scheme:dark) {
+  :root {--surface:#181e31; --ink:#f0f4ff; --muted:#bbc4de; --outline:#3b475e; --button:#2b3452; --signal:#a0aac0;
+    --ok:#58dfb3; --active:#a1b2ff; --danger:#ffc1c9; --stopbg:#452a3a}
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+html,body {margin:0; width:100%; height:100%; overflow:hidden; background:var(--surface); color:var(--ink)}
+#widget {
+  height:100%; width:100%; display:flex; align-items:center; gap:10px; padding:8px 10px;
+  border:1px solid var(--outline); background:linear-gradient(105deg,var(--button),var(--surface) 36%);
+  -webkit-app-region:drag; app-region:drag; user-select:none;
+}
+.mark {display:grid; place-items:center; position:relative; background:var(--surface); border-radius:50%; width:42px; height:42px;
+  border:1px solid var(--outline); flex:none}
+.mark img {display:block}
+.mark:has(#wave:not([hidden])) img {display:none}
+#widget:is([data-status=starting],[data-status=transcribing],[data-status=acting],[data-status=queued]) .mark::after {
+  content:''; position:absolute; inset:-1px; border:2px solid transparent; border-top-color:var(--active); border-right-color:var(--active);
+  border-radius:50%; animation:processing 1.3s linear infinite;
+}
+@keyframes processing {to {transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce) {.mark::after {animation:none!important}}
+.widgetReadout {flex:1; min-width:0; align-self:center}
+.readoutLine {display:flex; align-items:center; gap:6px}
+strong {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; letter-spacing:-.015em}
+p {margin:3px 0 0; color:var(--muted); font-size:12px; line-height:15px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; text-overflow:ellipsis; overflow-wrap:anywhere; text-align:start}
+#widgetSignal {width:7px; height:7px; flex:none; border-radius:50%; background:var(--signal)}
+:is([data-status=transcribing],[data-status=acting],[data-status=queued]) #widgetSignal {background:var(--active)}
+.signal #widgetSignal {background:var(--ok)}
+.finished #widgetSignal,[data-status=rejected] #widgetSignal {background:var(--danger)}
+#widgetTimer {margin-left:auto; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums}
+#widgetTimer.lowTime {color:var(--danger); font-weight:650}
+.widgetActions {display:grid; grid-template-columns:auto auto; gap:4px; flex:none; align-items:center}
+button {
+  display:inline-flex; align-items:center; justify-content:center; gap:3px; min-height:34px; padding:4px 7px;
+  border:1px solid transparent; border-radius:10px; background:var(--button); color:var(--ink);
+  font-family:inherit; font-size:12px; font-weight:600; cursor:pointer;
+  -webkit-app-region:no-drag; app-region:no-drag;
+}
+button:not(:disabled):hover {border-color:var(--active)}
+button:focus-visible {outline:2px solid var(--active); outline-offset:2px}
+button:disabled {opacity:.55; cursor:default}
+#widgetStop {background:var(--stopbg); color:var(--danger)}
+#widgetRestore {width:34px}
+#widgetRestore span {display:none}
+#widgetShortcut {grid-column:1/-1; font:10px/1.3 'Segoe UI',system-ui,sans-serif; text-align:center; color:var(--muted)}
+svg {width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+#wave {width:32px; height:24px; color:var(--ok); stroke-width:2.7}
+#widgetLevel {appearance:none; width:100%; height:3px; margin:5px 0 0; display:block; border:none}
+#widgetLevel::-webkit-progress-bar {border-radius:4px; background:var(--outline)}
+#widgetLevel::-webkit-progress-value {border-radius:4px; background:var(--ok)}
+@media(max-width:370px) {
+  #widget {gap:7px; padding-inline:8px}
+  .mark {width:36px; height:36px}
+  p {font-size:11px; line-height:14px}
+}
+@media(forced-colors:active) {
+  button {border-color:ButtonText}
+  #widgetLevel {appearance:auto}
+}

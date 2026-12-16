@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.env*
+*.log
+*.zip
+*.exe
+*.asar
+*.pfx
+*.pem
+*.key
+*.tmp
+.DS_Store
