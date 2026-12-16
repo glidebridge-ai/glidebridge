@@ -313,7 +313,7 @@ export class Assistant {
         if(mode==='handsfree')this.stop({quiet:true});
         else this.micOff();
         this.state.voiceDetail={...final,status:final.status==='error'?'error':'stopped',depth:0,level:0,levelObserved:false};
-        if(final.code==='expired')this.note('Microphone stopped after five minutes. Start again to continue.');
+        if(final.code==='expired')this.note('Microphone stopped after 20 minutes. Start again to continue.');
         else if(final.code==='queue-full')this.note('Voice stopped: three phrases were still processing. Pending audio was cleared. Please speak again more slowly.','error');
         else this.push();
       }

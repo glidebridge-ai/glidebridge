@@ -62,7 +62,8 @@ public static class GlideMic
             output.Flush();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             int next = 0;
-            while (clock.ElapsedMilliseconds < 300000)
+            // 20 minutes; keep in sync with VOICE_LIMIT_MS in app/voice.mjs.
+            while (clock.ElapsedMilliseconds < 1200000)
             {
                 IntPtr p = pointers[next];
                 Header state = (Header)Marshal.PtrToStructure(p, typeof(Header));

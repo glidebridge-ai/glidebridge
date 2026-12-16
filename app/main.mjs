@@ -44,7 +44,10 @@ const defaultHotkey='Ctrl+Alt+Backspace';
 const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
 const shortcutPath=join(base,'shortcut.json');
 let hotkey={requested:defaultHotkey,effective:null,registered:false};
-let lastWidgetReply='',lastWidgetEvent='';
+// Hands-free widget: only messages from this hands-free run are shown, so an
+// earlier reply never appears as the answer to a new phrase.
+let widgetSince='';
+const widgetWidth=560,widgetHeight=82,widgetTalkHeight=214;
 let skillsRoot=null,skillList=[],selectedSkills=new Map();
 const skillConfig=()=>({cwd:assistant.state.workspace,home:demo?base:homedir(),configured:skillsRoot});
 function publishSkills(){
@@ -122,6 +125,22 @@ function registerStop(requested,{persist=false}={}){
   if(persist)atomic(shortcutPath,{requested});
   return hotkey;
 }
+const widgetText=(value,max)=>{
+  const t=safeText(String(value??'')).replace(/[*_`#>|]+/g,'').replace(/\s+/g,' ').trim();
+  return t.length>max?'…'+t.slice(-max):t;
+};
+// The latest spoken phrase and the reply to it (newest first, stops at the phrase).
+function widgetTalk(a){
+  const list=[...(a?.messages??[]),...(a?.draft?[a.draft]:[])];
+  let reply='',replying=false;
+  for(let i=list.length-1;i>=0;i--){
+    const m=list[i];
+    if(!m||typeof m.at!=='string'||m.at<widgetSince)break;
+    if(m.role==='user')return {heard:widgetText(m.text,220),reply:widgetText(reply,700),replying};
+    if(m.role==='assistant'&&!reply&&m.text?.trim()){reply=m.text;replying=m===a.draft&&!!a.main;}
+  }
+  return {heard:'',reply:'',replying:false};
+}
 function widgetState(a){
   const detail=a?.state.voiceDetail??{}, phase=detail.status;
   const level=detail.levelObserved&&Number.isFinite(detail.level)?Math.max(0,Math.min(100,detail.level)):null;
@@ -132,7 +151,7 @@ function widgetState(a){
   const detailText={
     error:'The local microphone stopped. Restore Glidebridge for details.',
     'queue-full':'Voice stopped. Pending phrases cleared. Restore and restart.',
-    expired:'Five-minute limit reached. Restore to start again.',
+    expired:'20-minute limit reached. Restore to start again.',
     speech:'Listening. Pause to finish your instruction.',
     queued:'Processing '+detail.depth+' phrases in order.',
     transcribing:'Converting speech to text on this device.',
@@ -143,15 +162,15 @@ function widgetState(a){
     listening:'Speak, then pause. Only finalized text is sent.'
   }[status];
   return {active:!!widgetRef,status,detail:detailText,level,depth:detail.depth??0,expiresAt:detail.expiresAt,code:detail.code,
-    update:['acting','listening'].includes(status)?lastWidgetReply:'',shortcut:hotkey.effective};
+    ...widgetTalk(a),shortcut:hotkey.effective};
 }
-function publishWidget(a,event){
+function publishWidget(a){
   if(!widgetRef||widgetRef.isDestroyed()||widgetRef.webContents.isDestroyed()||quitting)return;
-  if(event?.type==='delta'){
-    if(lastWidgetEvent!==event.id){lastWidgetEvent=event.id;lastWidgetReply='';}
-    lastWidgetReply=safeText(lastWidgetReply+event.text).replace(/\s+/g,' ').slice(0,125);
-  }
-  widgetRef.webContents.send('gb:event',{type:'state',state:widgetState(a)});
+  const state=widgetState(a);
+  // Grow downward only while there is a phrase/reply to show.
+  const height=state.heard?widgetTalkHeight:widgetHeight;
+  if(widgetRef.getSize()[1]!==height)widgetRef.setSize(widgetWidth,height);
+  widgetRef.webContents.send('gb:event',{type:'state',state});
 }
 function secureWindow(w){
   if(process.platform==='win32')w.setContentProtection(true);
@@ -171,11 +190,11 @@ async function startWidget(p){
   if(assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy)
     throw Error('Finish work and turn off dictation before starting hands-free.');
   const owner=assistant, generation=++widgetGeneration;
-  widgetStarting=true;lastWidgetReply='';lastWidgetEvent='';
+  widgetStarting=true;widgetSince=new Date().toISOString();
   const area=smoke?{x:0,y:0,width:1050,height:760}:screen.getDisplayMatching(windowRef.getBounds()).workArea;
   try{
     const widget=new BrowserWindow({
-      width:390,height:82,x:Math.round(area.x+(area.width-390)/2),y:area.y+10,
+      width:widgetWidth,height:widgetHeight,x:Math.round(area.x+(area.width-widgetWidth)/2),y:area.y+10,
       show:false,frame:false,resizable:false,minimizable:false,maximizable:false,skipTaskbar:true,
       alwaysOnTop:true,backgroundColor:'#111b2c',title:'Glidebridge Hands-free',
       webPreferences:{preload:join(root,'app','preload.cjs'),offscreen:smoke,sandbox:true,contextIsolation:true,nodeIntegration:false,

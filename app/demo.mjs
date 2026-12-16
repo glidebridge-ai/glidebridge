@@ -64,7 +64,7 @@ export function demoAdapter(){
     async listLanguages(){return {cultures:['en','fa'],defaultCulture:'auto'};},
     async start({signal,onReady,onText,onStatus,culture}){
       await sleep(130,undefined,{signal});onReady(culture||'auto');
-      onStatus?.({status:'waiting',expiresAt:Date.now()+300000});
+      onStatus?.({status:'waiting',expiresAt:Date.now()+1200000});
       await sleep(120,undefined,{signal});onStatus?.({status:'audio',level:47});onStatus?.({status:'speech'});
       await sleep(480,undefined,{signal});onStatus?.({status:'audio',level:0});onStatus?.({status:'transcribing'});
       await sleep(260,undefined,{signal});onStatus?.({status:'recognized'});

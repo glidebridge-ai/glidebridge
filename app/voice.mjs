@@ -206,15 +206,18 @@ export function transcribe({ launch = spawn, executable, model, vad, pcm, cwd, c
   })
 }
 
+// One microphone activation (dictation or hands-free). Keep in sync with native/Mic.cs.
+export const VOICE_LIMIT_MS = 20 * 60 * 1000
+
 export class Voice {
   constructor({ nativeDir, launch = spawn, recognize = transcribe, check = access, verify = verifyRuntime,
-    resident = recognize === transcribe ? openDecoder : null, duration = 300000 }) {
+    resident = recognize === transcribe ? openDecoder : null, duration = VOICE_LIMIT_MS }) {
     this.launch = launch
     this.recognize = recognize
     this.check = check
     this.verify = verify
     this.resident = resident
-    this.duration = Math.max(1,Math.min(300000,duration))
+    this.duration = Math.max(1,Math.min(VOICE_LIMIT_MS,duration))
     this.source = join(nativeDir, 'Mic.cs')
     this.decoder = join(nativeDir, 'Decoder.cs')
     this.executable = join(nativeDir, 'whisper', 'whisper-cli.exe')
