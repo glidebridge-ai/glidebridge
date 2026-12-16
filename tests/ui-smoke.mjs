@@ -116,7 +116,8 @@ try {
   const wait = fn => page.waitForFunction(fn);
   const shot = async (name) => { if (process.env.SCREENSHOTS) await page.screenshot({path:process.env.SCREENSHOTS+'/'+name+'.png'}); };
   await page.goto(path);
-  await wait(()=>!document.querySelector('#searchWeb').disabled);
+  await wait(()=>!document.querySelector('#skills').disabled);
+  assert.equal(await q('searchWeb').count(),0);
   assert.equal(await q('sendScreen').count(),0);
   assert.equal(await q('display').count(),0);
   assert.equal(await q('workspace').count(),0);
@@ -224,12 +225,9 @@ try {
   assert.equal(await q('attachments').locator('li').count(),1);
   assert(await q('send').isDisabled(),'attachments alone are not sent');
   assert.match(await text('attachmentNote'),/may be reused in this chat/);
-  await click('searchWeb');
-  assert.equal(await q('searchWeb').getAttribute('aria-pressed'),'true');
   await q('composer').fill('Describe the attached image');
   await q('composer').press('Enter');
   await wait(()=>document.querySelector('#composer').value==='');
-  assert.equal(await q('searchWeb').getAttribute('aria-pressed'),'false');
   assert.equal(await q('send').getAttribute('aria-label'),'Steer current task');
   assert(!(await q('send').isVisible()),'empty busy composer replaces Send with Stop');
   assert(await q('stop').isVisible());
@@ -243,7 +241,7 @@ try {
   assert.equal(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='send').length),2);
   await update({busy:false,steering:false});
   assert(!(await q('stop').isVisible()));
-  assert.deepEqual(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='send').map(c=>c.payload.webSearch)),[true,false]);
+  assert.deepEqual(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='send').map(c=>c.payload.webSearch)),[undefined,undefined]);
   await click('preferences');
   await wait(()=>document.querySelector('#voiceLanguage').options.length===3);
   assert.equal(await q('voiceLanguage').locator('option[value="auto"]').textContent(), 'Automatic');
@@ -341,8 +339,7 @@ try {
   await page.setViewportSize({width:360,height:390});
   await click('compact');
   await shot('compact');
-  assert(await q('searchWeb').isVisible());
-  const boxes = await Promise.all(['model','searchWeb','skills','attachFiles','microphone','handsfreeEntry','stop','send'].map(id=>q(id).boundingBox()));
+  const boxes = await Promise.all(['model','skills','attachFiles','microphone','handsfreeEntry','stop','send'].map(id=>q(id).boundingBox()));
   for (let i=1;i<boxes.length;i++) assert(boxes[i-1].x + boxes[i-1].width <= boxes[i].x + 1,'action controls do not overlap');
   assert.equal(await page.evaluate(()=>document.body.scrollWidth),360);
   assert((await q('send').boundingBox()).x+35 <=360);

@@ -7,14 +7,12 @@
       "audioIn": false,
       "audioOut": false,
       "liveAudio": false,
-      "liveVideo": false,
-      "tools": true
+      "liveVideo": false
     },
     "fallback": {
       "context": 32768,
       "images": false,
-      "stream": true,
-      "tools": true
+      "stream": true
     },
     "models": {
       "gpt-6.3-astra": {

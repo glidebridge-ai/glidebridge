@@ -29,7 +29,6 @@ const draftVoiceSources = new Map();
 let dictatedFragments = [];
 const sessionOps = ['newSession','switchSession','clearSession','renameSession'];
 const defaultHotkey = 'Ctrl+Alt+Backspace';
-let searchNext = false;
 let voiceModeRequested;
 let handsfreeDisclosed = false;
 const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on'};
@@ -104,7 +103,6 @@ async function call(name, payload, onSuccess) {
 function currentModel() {
   return state.models.find(model => model.id === state.model);
 }
-function canSearch() { const model = currentModel(); return model?.webSearch === true || model?.webSearchPotential === true; }
 function handsfreeActive() { return state?.voice === 'handsfree' || state?.widget?.active === true ||
   (state?.voice === 'starting' && voiceModeRequested === 'handsfree'); }
 function hotkeyMatch(event) {
@@ -405,12 +403,6 @@ function controls() {
   show('steering', busy && (steering || draftReady));
   setText('steering', steering ? 'Steering queued' : 'Enter to steer this task');
   $('model').disabled = locked || !connected || pending.has('model');
-  $('searchWeb').disabled = !ready || !canSearch() || editingChat || pending.has('send');
-  $('searchWeb').setAttribute('aria-pressed',String(searchNext));
-  $('searchWeb').title = !canSearch() ? 'Web search is not available with this model' :
-    searchNext ? 'Web search on for next message · Click to turn off' : 'Search the web on your next message';
-  if ($('searchModeLabel').textContent !== (searchNext ? 'Search web' : '')) setText('searchModeLabel',searchNext ? 'Search web' : '');
-  show('searchModeLabel',searchNext);
   $('attachFiles').disabled = !ready || editingChat || pending.has('send') || pending.has('attachFiles') || attachments.length >= 6;
   $('attachFiles').title = attachments.length >= 6 ? 'Attachment limit: 6 files' :
     'Attach up to 6 files, 16 MiB each (up to 3 images)';
@@ -423,7 +415,7 @@ function controls() {
   const voiceBusy = pending.has('microphone') || pending.has('micOff') || pending.has('stopHandsfree') ||
     pending.has('setVoiceLanguage') || authBusy || editingChat;
   const inHandsfree = handsfreeActive();
-  const canHandsfree = ready && canSee && currentModel()?.tools !== false;
+  const canHandsfree = ready && canSee;
   const blockedByTask = !inHandsfree && (active() || locked);
   $('microphone').disabled = voiceBusy || inHandsfree;
   $('handsfreeEntry').disabled = voiceBusy || blockedByTask || (!inHandsfree && (voice !== 'off' || !canHandsfree));
@@ -472,10 +464,8 @@ const shortNumbers = new Intl.NumberFormat('en-US', {notation:'compact', maximum
 function compactNumber(value) { return shortNumbers.format(value); }
 function render(next) {
   const previousId = state?.sessionId;
-  const previousModel = state?.model;
   state = {attachments:[], skills:[], skillChips:[], skillsFolder:null, voice:'off', voiceDetail:null, steering:false,
     voiceLanguage:'auto', voiceLanguages:null, trace:null, stopHotkey:null, sessions:[], sessionId:null, usageStats:null, ...next};
-  if (previousModel !== state.model || !canSearch() || previousId !== state.sessionId) searchNext = false;
   if (state.voice === 'off') voiceModeRequested = undefined;
   if (previousId && previousId !== state.sessionId) {
     drafts.set(previousId, composer.value);
@@ -1031,7 +1021,7 @@ function renderModels() {
     button.title = model.id;
     const title = node('span', model.label || model.id);
     const capabilities = [model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
-      model.tools === false ? 'No tools' : model.tools && 'Tools', model.webSearch === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
+      'Tools', model.webSearchPotential === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
       model.liveAudio && 'Live audio', model.liveVideo && 'Live video',
       model.context && formatNumber(model.context) + ' tokens'];
     title.append(node('small', capabilities.filter(Boolean).join(' · ')));
@@ -1337,7 +1327,6 @@ $('handsfreeEntry').onclick = () => {
 };
 $('confirmHandsfree').onclick = startHandsfree;
 $('cancelHandsfree').onclick = () => panel.close();
-$('searchWeb').onclick = () => { if (canSearch()) { searchNext = !searchNext; controls(); } };
 $('stopHotkey').onchange = async () => {
   await call('setStopHotkey',{accelerator:$('stopHotkey').value},result => {
     if (typeof result?.registered === 'boolean') state.stopHotkey = result;
@@ -1446,8 +1435,7 @@ async function send() {
   follow = true;
   composer.focus();
   const dictated = dictatedFragments.some(fragment => draft.includes(fragment));
-  if (await call('send',{text:draft.trim(),webSearch:searchNext && canSearch(),...(dictated ? {dictated:true} : {})})) {
-    searchNext = false;
+  if (await call('send',{text:draft.trim(),...(dictated ? {dictated:true} : {})})) {
     if (composer.value === draft) {
       composer.value = '';
       dictatedFragments = [];

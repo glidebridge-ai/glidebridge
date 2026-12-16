@@ -131,7 +131,6 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await screen('compact');
 
   assert.equal(agent.snapshot().retainedImages,2);
-  await click('searchWeb');
   await ask('Find a sample public source.');
   await until(()=>!agent.main,'simulated web-search result');
   await until(()=>run('document.querySelector(".messageSources button")?.textContent.includes("Sample source")'),'clickable search citation');

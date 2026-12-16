@@ -4,7 +4,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 
 export function demoAdapter(){
   let connected=true;
-  const model={id:'demo-vision',label:'Demo Vision',context:32768,images:true,stream:true,tools:true,webSearchPotential:true,
+  const model={id:'demo-vision',label:'Demo Vision',context:32768,images:true,stream:true,webSearchPotential:true,
     audioIn:false,audioOut:false,liveAudio:false,liveVideo:false,videoFile:false};
   const session=async()=>({status:connected?'connected':'disconnected',sharing:connected});
   const call=(name,args)=>({type:'function_call',name,namespace:'glidebridge',call_id:randomUUID(),arguments:JSON.stringify(args)});
@@ -23,7 +23,7 @@ export function demoAdapter(){
       const image=tail.findLast(i=>Array.isArray(i.content));
       const calls=[];
       let text;
-      if(webSearch)text='This is a simulated web-search reply with a sample cited source. No network request was made.';
+      if(webSearch&&!last&&/public source/i.test(prompt))text='This is a simulated web-search reply with a sample cited source. No network request was made.';
       else if(last?.name==='worker_create') text='The worker is running independently. You can keep chatting while it completes.';
       else if(last?.name==='desktop_batch') text='The simulated click changed the sample screen. No real mouse input was sent.';
       else if(last?.name==='powershell') text='The simulated workspace contains two items: plan.md for the outline and src for the implementation. No real files were read.';
@@ -41,7 +41,7 @@ export function demoAdapter(){
         calls.push(call('worker_create',{model:'demo-text',task:'Review the simulated workspace.'}));text='I’ll delegate a file review.';
       } else text='You’re in the offline demo. This is a scripted, streamed reply.\n\nTry asking me to list files, inspect a folder or delegate a task. All demo actions are simulated.';
       for(const piece of text.match(/.{1,7}/gs)){await sleep(32,undefined,{signal});onDelta?.(piece);}
-      return {text,calls,...(webSearch?{citations:[{url:'https://example.com/',title:'Sample source (offline demo)',start:0,end:text.length}]}:{})};
+      return {text,calls,...(webSearch&&!last&&/public source/i.test(prompt)?{citations:[{url:'https://example.com/',title:'Sample source (offline demo)',start:0,end:text.length}]}:{})};
     }
   };
   let counter=0;
