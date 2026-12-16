@@ -25,4 +25,17 @@ Use a test profile with no sensitive files or windows. PowerShell and desktop ac
 
 No speech? Check the default input and microphone permissions, then try **English** or **Persian** instead of Automatic.
 
+## Run from source
+
+Needs Windows and Node.js 24 LTS.
+
+```powershell
+npm ci          # install packages
+npm test        # unit tests
+npm run demo    # offline demo, no sign-in
+npm start       # live mode; close the demo first
+```
+
+Voice needs the Whisper payload, which is not in Git: install a release, then run `py -3 tools/restore-whisper.py`. Details in [Build](docs/BOOTSTRAP.md).
+
 [User guide](docs/GUIDE.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Test results](docs/TESTING.md)
