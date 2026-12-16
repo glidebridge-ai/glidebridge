@@ -299,7 +299,8 @@ export class Assistant {
           if(this.onVoiceStop)this.onVoiceStop();else this.stop();
           return;
         }
-        try{this.send(text,{voice:true,voiceDecodeMs:this.state.voiceDetail.status==='recognized'?this.state.voiceDetail.decodeMs:undefined});}
+        const detail=this.state.voiceDetail,recognized=detail.status==='recognized';
+        try{this.send(text,{voice:true,voiceDecodeMs:recognized?detail.decodeMs:undefined,voiceAfterSpeechMs:recognized?detail.afterSpeechMs:undefined});}
         catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
       }
     }})).catch(err=>{
@@ -328,7 +329,7 @@ export class Assistant {
     if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
-  send(value,{voice=false,dictated=false,skills=[],voiceDecodeMs}={}) {
+  send(value,{voice=false,dictated=false,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
     requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
@@ -369,7 +370,7 @@ export class Assistant {
     const firstVoiceScreen=voice&&this.voiceArm?.available?this.voiceArm.epoch:null;
     if(firstVoiceScreen!=null)this.voiceArm.available=false;
     this.queue.push({entry:e,files:selected?.files??[],mediaIds:mediaEvents.map(e=>e.mediaId),skills:skills.slice(0,5),submittedAt,
-      ...(voice?{spokenAt,voiceDecodeMs,voiceNumber:++this.voiceOrdinal}:{}),
+      ...(voice?{spokenAt,voiceDecodeMs,voiceAfterSpeechMs,voiceNumber:++this.voiceOrdinal}:{}),
       firstVoiceScreen,screenEpoch:this.state.sendScreen?this.screenEpoch:null});
     if(previous){
       previous.steered=true;
@@ -383,7 +384,7 @@ export class Assistant {
     const queued=this.queue.splice(0); // A single next request incorporates all queued user messages in order.
     const control=new AbortController(),hard=new AbortController();
     const last=queued.at(-1);
-    const timing=new TurnTiming({clock:this.clock,start:last.submittedAt,voiceDecodeMs:last.voiceDecodeMs});
+    const timing=new TurnTiming({clock:this.clock,start:last.submittedAt,voiceDecodeMs:last.voiceDecodeMs,speechLeadMs:last.voiceAfterSpeechMs});
     const job={control,hard,timing,steered:false};
     this.timing=timing;
     this.main=job;this.state.notice='';this.state.noticeDetails='';this.push();
@@ -400,6 +401,7 @@ export class Assistant {
       }
     }).catch(e=>{timing.finish('error');this.note(errorText(e));}).finally(()=>{
       timing.finish(hard.signal.aborted?'stopped':job.steered?'steered':'completed');
+      if(last.spokenAt!=null)this.recordVoiceTurn(last,'turn-end',timing.snapshot().elapsedMs,{outcome:timing.status});
       this.main=null;this.draft=null;this.state.desktop=false;
       if(this.queue.length)this.start();
       else this.push();
@@ -434,6 +436,13 @@ export class Assistant {
       .catch(err=>this.note(errorText(err)));
     return worker.id+' started. Results will appear in the main chat.';
   }
+  // Timing only: no identifiers, transcript, paths or timestamps. elapsedMs
+  // starts at submission; afterSpeechMs starts at the end of speech.
+  recordVoiceTurn(spoken,phase,elapsedMs,extra={}){
+    const lead=spoken.voiceAfterSpeechMs;
+    this.diagnostics?.record({stage:'voice-turn',phase,ordinal:spoken.voiceNumber,elapsedMs,
+      ...(Number.isSafeInteger(lead)&&lead>=0?{afterSpeechMs:lead+elapsedMs}:{}),...extra});
+  }
   async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId,timing=null}) {
     if(worker)this.record(history,event('user',text));
     // Timing only, scoped to the newest instruction responsible for this
@@ -442,8 +451,7 @@ export class Assistant {
     const mark=phase=>{
       if(spoken?.spokenAt!=null&&!milestones.has(phase)){
         milestones.add(phase);
-        this.diagnostics?.record({stage:'voice-turn',phase,ordinal:spoken.voiceNumber,
-          elapsedMs:Math.max(0,Math.round(this.clock()-spoken.spokenAt))});
+        this.recordVoiceTurn(spoken,phase,Math.max(0,Math.round(this.clock()-spoken.spokenAt)));
       }
       return timing?.mark(phase);
     };

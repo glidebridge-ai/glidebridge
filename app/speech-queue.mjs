@@ -2,8 +2,8 @@
 // finalized phrases (one active plus two waiting) can be outstanding. An
 // optional quiet-period decode never occupies a slot ahead of a final phrase.
 export class SpeechQueue {
-  constructor({decode, signal, onStatus, onText, onFailure, onOverflow, clock=Date.now}) {
-    Object.assign(this,{decode,signal,onStatus,onText,onFailure,onOverflow,clock})
+  constructor({decode, signal, onStatus, onText, onFailure, onOverflow, clock=Date.now, endpointMs=0}) {
+    Object.assign(this,{decode,signal,onStatus,onText,onFailure,onOverflow,clock,endpointMs})
     this.pending=[]
     this.running=null
     this.candidate=null
@@ -86,8 +86,11 @@ export class SpeechQueue {
   }
   publish(job){
     if(this.signal.aborted||job.discard)return
+    // afterSpeechMs is approximate: a phrase becomes final a fixed quiet
+    // interval (endpointMs) after its last voiced frame.
+    const afterQuietMs=Math.max(0,this.clock()-job.finalAt)
     const times={decodeMs:job.decodeMs,queueMs:Math.max(0,job.started-job.finalAt),
-      afterQuietMs:Math.max(0,this.clock()-job.finalAt),overlapped:job.overlapped,depth:this.depth}
+      afterQuietMs,afterSpeechMs:this.endpointMs+afterQuietMs,overlapped:job.overlapped,depth:this.depth}
     if(!job.text)this.onStatus({status:'rejected',code:'no-match',...times})
     else{
       this.onStatus({status:'recognized',...times})

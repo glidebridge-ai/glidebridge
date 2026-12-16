@@ -290,7 +290,7 @@ export class Voice {
         }
         const abort = () => stop()
         rejectWorker = error => stop(failure(['runtime','cpu'].includes(error?.code) ? error.code : 'helper'))
-        const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,
+        const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,endpointMs:END*100,
           onOverflow:()=>stop(null,'queue-full'),
           decode:pcm=>worker ? worker.decode(pcm) : this.recognize({launch:this.launch,executable:this.executable,
             model:this.model,vad:this.vad,cwd,pcm,culture,signal:local.signal})})

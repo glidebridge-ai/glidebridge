@@ -1335,11 +1335,14 @@ function renderTiming(timing) {
   $('timingStatus').dataset.tone = timing.status === 'stopped' || timing.status === 'error' ? 'warning' : 'neutral';
   const fields = [
     ['Elapsed','elapsedMs'], ['Request started','requestMs'], ['First reply text','firstTextMs'],
-    ['First desktop input sent','firstDesktopMs'], ['First post-action view','firstViewMs'], ['Speech decode','voiceDecodeMs']
+    ['First desktop input sent','firstDesktopMs'], ['First post-action view','firstViewMs'], ['Speech decode','voiceDecodeMs'],
+    ['Speech end → text submitted','speechToSubmitMs'], ['Speech end → first input sent','speechToDesktopMs'],
+    ['Speech end → post-action view','speechToViewMs'], ['Speech end → turn end','speechToEndMs']
   ];
   for (const [title,key] of fields) {
     const ms = timing[key];
-    const limit = key === 'voiceDecodeMs' ? 86400000 : timing.elapsedMs;
+    // Speech-relative times include the time before submission, so they can exceed elapsedMs.
+    const limit = key === 'voiceDecodeMs' || key.startsWith('speechTo') ? 86400000 : timing.elapsedMs;
     if (!Number.isFinite(ms) || ms < 0 || ms > limit) continue;
     const time = ms < 1000 ? (ms && ms < 1 ? '<1' : Math.round(ms)) + ' ms' : (ms/1000).toFixed(1) + ' s';
     const value = node('div');

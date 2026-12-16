@@ -33,16 +33,19 @@ function voiceStat(input){
   const safe={};
   if(['resident','cli'].includes(input.backend))safe.backend=input.backend;
   if(['recognized','rejected','error','stopped'].includes(input.status))safe.event=input.status;
-  for(const key of ['decodeMs','queueMs','afterQuietMs','warmupMs','depth'])
+  for(const key of ['decodeMs','queueMs','afterQuietMs','afterSpeechMs','warmupMs','depth'])
     if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=(key==='depth'?3:300000))safe[key]=input[key];
   if(typeof input.overlapped==='boolean')safe.overlapped=input.overlapped;
   return safe;
 }
-function voiceTurn({ordinal,phase,elapsedMs}){
+const turnOutcomes=new Set(['completed','stopped','error','steered']);
+function voiceTurn({ordinal,phase,elapsedMs,afterSpeechMs,outcome}){
   if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>1_000_000||
      !Number.isSafeInteger(elapsedMs)||elapsedMs<0||elapsedMs>3_600_000||
-     !['accepted','request','first-text','first-desktop-input','first-final-view'].includes(phase))return {};
-  return {ordinal,phase,elapsedMs};
+     !['accepted','request','first-text','first-desktop-input','first-final-view','turn-end'].includes(phase))return {};
+  return {ordinal,phase,elapsedMs,
+    ...(Number.isSafeInteger(afterSpeechMs)&&afterSpeechMs>=elapsedMs&&afterSpeechMs<=3_600_000?{afterSpeechMs}:{}),
+    ...(phase==='turn-end'&&turnOutcomes.has(outcome)?{outcome}:{})};
 }
 function dirSafe(path){
   const parent=dirname(path);

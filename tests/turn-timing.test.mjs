@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Assistant} from '../app/engine.mjs';
 import {demoAdapter} from '../app/demo.mjs';
+import {TurnTiming} from '../app/turn-timing.mjs';
 
 const deferred=()=>Promise.withResolvers();
 async function sample(t,run){
@@ -57,6 +58,18 @@ test('timing stops at local Stop and ignores late output from a provider',async 
   f.clock.at=700;finish.resolve();await f.assistant.pending;
   assert.deepEqual(f.assistant.snapshot().timing,{status:'stopped',elapsedMs:32,requestMs:0});
   assert.equal(f.events.some(e=>e.type==='delta'),false);
+});
+test('hands-free timing adds the end-of-speech lead without changing turn-relative times',()=>{
+  const clock={at:1000};
+  const timing=new TurnTiming({start:1000,clock:()=>clock.at,speechLeadMs:950});
+  clock.at=1400;timing.mark('first-desktop-input');
+  assert.deepEqual(timing.snapshot(),{status:'working',elapsedMs:400,firstDesktopMs:400,speechToSubmitMs:950,speechToDesktopMs:1350});
+  clock.at=1900;timing.mark('first-final-view');timing.finish('completed');
+  clock.at=5000;
+  assert.deepEqual(timing.snapshot(),{status:'completed',elapsedMs:900,firstDesktopMs:400,firstViewMs:900,
+    speechToSubmitMs:950,speechToDesktopMs:1350,speechToViewMs:1850,speechToEndMs:1850});
+  for(const speechLeadMs of [-1,1.5,300001,'800',undefined])
+    assert.equal(Object.keys(new TurnTiming({start:0,clock:()=>0,speechLeadMs}).snapshot()).some(k=>k.startsWith('speechTo')),false);
 });
 test('turn timing does not enter sent tool payloads or accumulate through a second turn',async t=>{
   const payloads=[];
