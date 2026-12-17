@@ -35,7 +35,7 @@ export function createOpenAiRealtime({config,getKey=()=>undefined,WebSocket=glob
     return keyHeaders(config.headerStyle,key);
   };
   const address=model=>endpoint(config,'/realtime').replace(/^http/,'ws')+'?model='+encodeURIComponent(model);
-  function connect({model,voice,transcribe,instructions,tools,signal,onEvent=()=>{}}){
+  function connect({model,voice,transcribe,instructions,tools,signal,onEvent=()=>{},onWire=()=>{}}){
     return new Promise((resolve,reject)=>{
       let headers,ws;
       try{headers=auth();}catch(err){return reject(err);}
@@ -45,6 +45,8 @@ export function createOpenAiRealtime({config,getKey=()=>undefined,WebSocket=glob
       let ready=false,closedSent=false,responseActive=false,imageCount=0;
       const images=[],up=upsampleState();
       const emit=e=>{if(closedSent)return;try{onEvent(e);}catch{/* the session must not break the socket loop */}};
+      // Debug counts: the type name of every server event (no content).
+      const wire=type=>{try{onWire(type);}catch{/* counts must not break the socket loop */}};
       const sendRaw=obj=>{
         if(ws.readyState!==OPEN)return false;
         try{ws.send(JSON.stringify(obj));return true;}catch{return false;}
@@ -150,7 +152,7 @@ export function createOpenAiRealtime({config,getKey=()=>undefined,WebSocket=glob
       ws.addEventListener('message',ev=>{
         let msg;
         try{msg=typeof ev.data==='string'?JSON.parse(ev.data):null;}catch{return;}
-        if(msg&&typeof msg==='object'&&typeof msg.type==='string')onMessage(msg);
+        if(msg&&typeof msg==='object'&&typeof msg.type==='string'){wire(msg.type);onMessage(msg);}
       });
       ws.addEventListener('error',()=>fail(new ProviderError('network_error','Could not reach '+label+'.',{retryable:true})));
       ws.addEventListener('close',ev=>closed(Number.isSafeInteger(ev?.code)?ev.code:1006));

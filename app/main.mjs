@@ -218,16 +218,18 @@ function secureWindow(w,always=false){
   w.webContents.session.setPermissionCheckHandler(()=>false);
 }
 async function startWidget(p){
-  if(quitting)throw Error('Glidebridge is closing.');
-  const live=p.live===true;
+  const live=p?.live===true;
+  // Live refusals leave a code-only diagnostics row (no content) so a silent start failure can be traced.
+  const refuse=(code,text)=>{if(live)diagnostics?.record({stage:'live',phase:'refused',code});return Error(text);};
+  if(quitting)throw refuse('closing','Glidebridge is closing.');
   if(live?p.acknowledged!==true:p.screenshotAcknowledged!==true)
-    throw Error(live?'Confirm that microphone audio and screenshots go to the Live provider.':'Confirm that the first spoken instruction includes a screenshot.');
-  if(widgetRef||widgetStarting)throw Error('The hands-free widget is already active.');
-  if(live){if(!assistant.liveReady())throw Error('Choose a provider for Live voice with a saved key first.');}
+    throw refuse('not-confirmed',live?'Confirm that microphone audio and screenshots go to the Live provider.':'Confirm that the first spoken instruction includes a screenshot.');
+  if(widgetRef||widgetStarting)throw refuse('widget-active','The hands-free widget is already active.');
+  if(live){if(!assistant.liveReady())throw refuse('no-provider','Choose a provider for Live voice with a saved key first.');}
   else if(!assistant.state.connected||!assistant.model?.images)
     throw Error('Choose a connected image-capable model first.');
   if(assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy)
-    throw Error('Finish work and turn off dictation before starting hands-free.');
+    throw refuse('busy','Finish work and turn off dictation before starting hands-free.');
   const owner=assistant, generation=++widgetGeneration;
   widgetStarting=true;widgetSince=new Date().toISOString();
   const area=smoke?{x:0,y:0,width:1050,height:760}:screen.getDisplayMatching(windowRef.getBounds()).workArea;
@@ -245,11 +247,11 @@ async function startWidget(p){
     widget.webContents.on('render-process-gone',()=>{if(widget===widgetRef)stop();});
     await widget.loadFile(widgetPage);
     if(quitting||widget.isDestroyed()||widgetRef!==widget||owner!==assistant||generation!==widgetGeneration)
-      throw Error('Hands-free setup was stopped.');
+      throw refuse('setup-stopped','Hands-free setup was stopped.');
     if(owner.main||owner.activeWorkers()||owner.state.voice!=='off'||owner.state.authBusy)
-      throw Error('Another task started while opening hands-free. Finish it and try again.');
+      throw refuse('busy','Another task started while opening hands-free. Finish it and try again.');
     widget.showInactive();
-    if(!widget.isVisible()&&!smoke)throw Error('The Stop widget is not visible. Hands-free was not started.');
+    if(!widget.isVisible()&&!smoke)throw refuse('not-visible','The Stop widget is not visible. Hands-free was not started.');
     // Do not turn on the microphone until the reachable Stop/Restore surface is visible.
     // Minimize (not hide) so the main window stays on the taskbar during hands-free.
     windowRef.minimize();

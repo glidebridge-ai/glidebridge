@@ -146,6 +146,7 @@ svg.chevron {width:14px; height:14px}
 .info {padding:6px 3px 0; gap:6px; user-select:none}
 #taskProgress,#composeHint {display:inline-flex; align-items:center; font-size:12px; padding-inline:8px; color:var(--muted)}
 #composeHint kbd {margin-right:4px; font-weight:550}
+#liveHint {font-size:12px; padding-inline:8px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
 #taskProgress {gap:7px; color:var(--bright); font-weight:600}
 #taskProgress i {display:block; width:12px; height:12px; border:2px solid var(--line); border-top-color:currentColor; border-right-color:currentColor;
   border-radius:50%; animation:working 1.05s linear infinite}

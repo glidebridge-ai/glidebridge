@@ -19,7 +19,8 @@ export const LIVE_FORMATS={
   'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,voices:GEMINI_VOICES,create:createGeminiLive}
 };
 export const LIVE_LIMITS=[5,10,15];
-const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000;
+const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000,WIRE_TYPES=30,SOFT_CODES=10;
+const WIRE_TYPE=/^[A-Za-z][\w.-]{0,63}$/;
 const REASONS={closing:'the provider is closing the session',stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
 const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',
   'go-away':'go-away','step-limit':'step-limit',cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
@@ -41,6 +42,8 @@ export class LiveSession{
     this.hard=new AbortController();this.soft=null;this.mic=new AbortController();
     this.conn=null;this.began=false;this.ended=false;this.startedAt=0;this.last=0;
     this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;this.overLimit=false;
+    // Debug counts for the end row only (never audio, text or addresses): frames sent, mic level, echo-guard time, server event types, non-fatal error codes.
+    this.wire={frames:0,bytes:0,levelMax:0,levelFrames:0,mutedMs:0,events:new Map(),soft:new Map()};this.mutedAt=0;
     this.reply='';this.pending=[];this.cut=new Set();this.itemId=null;this.responding=false;this.working=false;this.chain=Promise.resolve();
     this.startEventId=undefined;this.idleTimer=null;this.capTimer=null;this.unsubIdle=null;
   }
@@ -51,7 +54,7 @@ export class LiveSession{
   async start(){
     this.status('starting');
     const [played,linked]=await Promise.allSettled([this.speaker.open(),this.adapter.connect({model:this.model,voice:this.voiceName,transcribe:this.transcribe,backend:this.backend,
-      instructions:this.prompt,tools:this.tools,signal:this.hard.signal,onEvent:e=>this.onEvent(e)})]);
+      instructions:this.prompt,tools:this.tools,signal:this.hard.signal,onEvent:e=>this.onEvent(e),onWire:type=>this.countWire(type)})]);
     if(linked.status==='fulfilled')this.conn=linked.value;
     if(played.status==='rejected'||linked.status==='rejected'){
       const err=linked.status==='rejected'?linked.reason:played.reason;
@@ -61,7 +64,8 @@ export class LiveSession{
     try{
       await new Promise((resolve,reject)=>{
         this.micRun=this.voice.capture({signal:this.mic.signal,duration:this.limitMs+5000,onReady:()=>resolve(),
-          onFrame:frame=>{if(!this.ended)this.conn?.sendAudio(frame);},onStatus:d=>{if(d?.level!==undefined)this.host.level?.(d.level);}})
+          onFrame:frame=>{if(!this.ended&&this.conn){this.conn.sendAudio(frame);this.wire.frames++;this.wire.bytes+=frame.length;}},
+          onStatus:d=>{if(d?.level!==undefined){this.noteLevel(d.level);this.host.level?.(d.level);}}})
           .then(reason=>{resolve();this.onMicEnd(reason);},err=>{reject(err);this.onMicEnd(null,err);});
       });
     }catch(err){this.teardown();this.diagEnd('error',CODES[err?.code]??'microphone');throw err;}
@@ -93,14 +97,14 @@ export class LiveSession{
   }
   onSpeakerIdle(){
     if(this.ended)return;
-    this.voice.mute?.(false);
+    this.muteMic(false);
     if(!this.working)this.status('listening');
   }
   onEvent(e){
     if(this.ended&&e.type!=='closed')return;
     switch(e.type){
       case 'closed':if(!this.ended)this.end('dropped');break;
-      case 'error':if(e.fatal!==false)this.end('error',e.code);break;
+      case 'error':if(e.fatal!==false)this.end('error',e.code);else this.countSoft(e.code);break;
       case 'speech-start':this.touch();if(this.began)this.bargeIn();break;
       // Gemini reports a barge-in as `interrupted`, a cancelled call as `tool-cancel`, and a coming close as `closing`.
       case 'interrupted':this.touch();if(this.began)this.bargeIn();break;
@@ -122,7 +126,7 @@ export class LiveSession{
     this.responding=true;this.touch();
     try{
       if(itemId&&itemId!==this.itemId){this.itemId=itemId;this.speaker.mark(itemId);}
-      if(this.echo==='speakers')this.voice.mute?.(true);
+      if(this.echo==='speakers')this.muteMic(true);
       this.speaker.write(pcm);
     }catch(err){return this.end('error',err?.code==='queue-full'?'queue-full':'helper');}
     if(!this.working)this.status('speaking');
@@ -139,7 +143,7 @@ export class LiveSession{
     this.itemId=null;
     Promise.resolve(this.speaker.clear()).then(r=>{
       if(this.ended)return;
-      this.voice.mute?.(false);
+      this.muteMic(false);
       const id=r?.itemId??item;
       if(id)this.conn?.truncate({itemId:id,playedMs:r?.itemPlayed??0});
     }).catch(()=>{});
@@ -230,12 +234,38 @@ export class LiveSession{
   teardown(){
     this.ended=true;
     this.hard.abort();this.soft?.abort();
-    this.mic.abort();this.voice.mute?.(false);
+    this.mic.abort();this.muteMic(false);
     try{this.speaker.close();}catch{/* already closed */}
     try{this.conn?.close(1000);}catch{/* already closed */}
   }
   diagEnd(reason,code,durationSec=0){
-    this.host.diag?.({stage:'live',provider:this.provider.short,phase:'end',code,durationSec,turns:this.turns,toolCalls:this.toolCalls,bargeIns:this.bargeIns});
+    this.host.diag?.({stage:'live',provider:this.provider.short,phase:'end',code,durationSec,turns:this.turns,toolCalls:this.toolCalls,bargeIns:this.bargeIns,...this.wireStats()});
+  }
+  // The echo guard (`speakers`): the time the microphone was muted is counted for the end row.
+  muteMic(on){
+    this.voice.mute?.(on);
+    if(on&&!this.mutedAt)this.mutedAt=Date.now();
+    else if(!on&&this.mutedAt){this.wire.mutedMs+=Date.now()-this.mutedAt;this.mutedAt=0;}
+  }
+  noteLevel(level){
+    if(!Number.isFinite(level))return;
+    this.wire.levelMax=Math.max(this.wire.levelMax,Math.min(100,Math.round(level)));
+    if(level>0)this.wire.levelFrames++;
+  }
+  // Server event type names only (the adapters' `onWire`), at most WIRE_TYPES distinct names; the rest count as `other`.
+  countWire(type){
+    const m=this.wire.events;
+    let key=typeof type==='string'&&WIRE_TYPE.test(type)?type:'invalid';
+    if(!m.has(key)&&m.size>=WIRE_TYPES-1)key='other';
+    m.set(key,(m.get(key)??0)+1);
+  }
+  countSoft(code){
+    const key=CODES[code]??'unexpected',m=this.wire.soft;
+    if(m.has(key)||m.size<SOFT_CODES)m.set(key,(m.get(key)??0)+1);
+  }
+  wireStats(){
+    const w=this.wire;
+    return {framesSent:w.frames,bytesSent:w.bytes,levelMax:w.levelMax,levelFrames:w.levelFrames,mutedMs:w.mutedMs,events:Object.fromEntries(w.events),softErrors:Object.fromEntries(w.soft)};
   }
 }
 
@@ -256,14 +286,16 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   };
   // The tools backend of an Azure gpt-live server: a Responses model of the same server. A name that is no longer one means talk only.
   const backendsOf=c=>Object.entries(c.models??{}).filter(([,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden).map(([name])=>name);
+  // The default transcription model of a realtime server: an added model whose name contains `transcribe` (an Azure deployment name), else the format default.
+  const transcribeOf=(c,format)=>format==='realtime'?Object.entries(c.models??{}).find(([name,m])=>/transcribe/i.test(name)&&!m.hidden)?.[0]??LIVE_FORMATS.realtime.transcribe:undefined;
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
   const usable=c=>c.enabled&&resolve(c).format&&settings.hasKey(c.id);
   const view=c=>{
     const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live;
     let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
     const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i);
-    const backends=format==='gpt-live'?backendsOf(c):[];
-    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short,host,models,voices:d.voices,
+    const backends=format==='gpt-live'?backendsOf(c):[],transcribeDefault=transcribeOf(c,format);
+    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??transcribeDefault,transcribeDefault,route:d.route,short:d.short,host,models,voices:d.voices,
       backends,...(backends.includes(o.backend)?{backend:o.backend}:{})};
   };
   return {

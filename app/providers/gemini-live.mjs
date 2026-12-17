@@ -43,7 +43,7 @@ export function createGeminiLive({config,getKey=()=>undefined,WebSocket=globalTh
     return keyHeaders('goog',key);
   };
   const address=()=>new URL(endpoint(config,'')).origin.replace(/^http/,'ws')+PATH;
-  function connect({model,voice,instructions,tools,signal,onEvent=()=>{}}){
+  function connect({model,voice,instructions,tools,signal,onEvent=()=>{},onWire=()=>{}}){
     return new Promise((resolve,reject)=>{
       let headers,ws;
       try{headers=auth();}catch(err){return reject(err);}
@@ -52,6 +52,11 @@ export function createGeminiLive({config,getKey=()=>undefined,WebSocket=globalTh
       catch(err){return reject(err instanceof ProviderError?err:new ProviderError('network_error','Could not reach '+label+'.',{retryable:true}));}
       let ready=false,closedSent=false,heard='',responding=false,usage;
       const emit=e=>{if(closedSent)return;try{onEvent(e);}catch{/* the session must not break the socket loop */}};
+      // Debug counts: Gemini messages have no type, so the top-level keys and the serverContent keys are counted (names only, no content).
+      const wire=msg=>{try{
+        for(const k of Object.keys(msg).slice(0,8))onWire(k);
+        if(msg.serverContent&&typeof msg.serverContent==='object')for(const k of Object.keys(msg.serverContent).slice(0,8))onWire('serverContent.'+k);
+      }catch{/* counts must not break the socket loop */}};
       const sendRaw=obj=>{
         if(ws.readyState!==OPEN)return false;
         try{ws.send(JSON.stringify(obj));return true;}catch{return false;}
@@ -171,7 +176,7 @@ export function createGeminiLive({config,getKey=()=>undefined,WebSocket=globalTh
           const raw=typeof ev.data==='string'?ev.data:ev.data instanceof Blob?await ev.data.text():Buffer.from(ev.data).toString('utf8');
           msg=JSON.parse(raw);
         }catch{return;}
-        if(msg&&typeof msg==='object')onMessage(msg);
+        if(msg&&typeof msg==='object'){wire(msg);onMessage(msg);}
       });
       ws.addEventListener('error',()=>fail(new ProviderError('network_error','Could not reach '+label+'.',{retryable:true})));
       ws.addEventListener('close',ev=>closed(Number.isSafeInteger(ev?.code)?ev.code:1006));

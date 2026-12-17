@@ -76,6 +76,8 @@ Some models can think longer before they answer. When the selected model offers 
 
 ## Other model servers and API keys
 
+A short overview of every model type (chat, workers, speech engine, spoken replies, Live) is in [Model types](MODELS.md).
+
 Open **Preferences → Models**. Under the **Active model** row, **Your models** is one list grouped by server: ChatGPT first ("from your ChatGPT plan"), then your servers. Type in **Search your models**, or use the chips **All**, **Works**, **Not checked**, **Needs attention** and **Sees images**. Every form opens in a popup above Preferences; **Esc** closes only the popup. The README has step-by-step recipes ([Add models](../README.md#add-models)). This is the short version.
 
 A **server** is an address plus a key. Choose **＋ Add → New server…**, pick a type tile (a preset) and choose **Next**. The preset fills the address, the key header and the default API format:
@@ -139,8 +141,10 @@ Off by default. Turn it on under **Preferences → Desktop → Start desktop ste
 Live is a spoken conversation with a cloud voice model, next to Hands-free. It is off until you start it.
 
 1. Add an **OpenAI**, **Google Gemini (Live)** or **Azure (Microsoft Foundry)** key under **Preferences → Models** (see above). For Azure, add a realtime or `gpt-live-1` deployment.
-2. In **Preferences → Voice → Live voice** choose the **Provider**, the **Model**, the **Voice** (each list has **Other…** for a name that is not listed), the **Transcription model** (OpenAI Realtime only; default `gpt-4o-mini-transcribe`; for Azure, type the deployment name of your transcription model under **Other…**), the **Backend for tools** (Azure `gpt-live-1` only), the **Echo guard** (Speakers or Headset) and the **Time limit** (5, 10 or 15 minutes; default 10).
+2. In **Preferences → Voice → Live voice** choose the **Provider**, the **Model**, the **Voice** (each list has **Other…** for a name that is not listed), the **Transcription model** (OpenAI Realtime only; the default, marked **(default)**, is a model on the same server whose name contains `transcribe`, else `gpt-4o-mini-transcribe`; on Azure it must be a deployment name, so type yours under **Other…** if it is not listed), the **Backend for tools** (Azure `gpt-live-1` only), the **Echo guard** (Speakers or Headset) and the **Time limit** (5, 10 or 15 minutes; default 10).
 3. Click **Live** next to the microphone buttons and read the notice: your microphone audio, and the screenshots the model takes, go online to that provider while Live is on. It also says the cost is per minute of audio. Start Live.
+
+If the **Live** button is gray, a short line under the message box says why (a running task, the microphone or Hands-free is on, or no Live provider with a key). See [Model types](MODELS.md) for the differences between OpenAI Realtime, Azure gpt-live and Gemini, and for help when Live does nothing.
 
 The small widget replaces the main window, as in Hands-free, and shows Live, listening, speaking and working states. It is the Stop surface: **Stop**, **Restore**, the global Stop shortcut or the time limit end it. Live also ends after 2 minutes with no speech, reply or tool work. It never reconnects: if the connection drops, Live ends and you start it again. The model can use the same tools as the chat (screenshots, desktop batches, PowerShell, questions, workers) with the same local checks, but a tool call runs only after the model has finished that reply. If you speak over a running call, the call is told to stop, and the model is told it may have partly run. A question shows in the widget and the answer comes back as a message.
 
@@ -150,7 +154,7 @@ The small widget replaces the main window, as in Hands-free, and shows Live, lis
 - OpenAI Live also transcribes your speech with an OpenAI transcription model, which is a separate charge. Defaults: `gpt-realtime-2.1` (OpenAI) and `gemini-live-1` (Gemini). Voices for OpenAI and Azure: marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse. Voices for Gemini: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. Live model names change often: if the provider refuses a name, check its model list. A line under the lists shows the model, the voice, the transcription model (OpenAI Realtime), whether tools run through a backend, and the host the audio goes to. There is no voice preview.
 - **Azure `gpt-live-1`:** it talks and listens, but it cannot run our tools by itself. Under **Backend for tools** choose a **Responses** model on the same Azure server. The tools (PowerShell, screenshots, desktop actions) then run through that model, and its tokens are charged as usual. With **None - talk only (no tools)**, Live only talks and cannot run tasks. Azure Live uses the `api-key` header.
 - Words from other people, a video or a mistake in listening can sound like a request. The model is told to act only on clear requests and to ask when unsure, but it cannot ignore speech silently the way Hands-free's **Not for me** does. Close private windows and use a headset in a busy room.
-- The request trace does not record Live. Diagnostics (`live` rows) hold only counts and the end reason, never audio or text.
+- The request trace does not record Live. Diagnostics (`live` rows) hold only counts and the end reason, never audio or text. The end row also counts the audio frames and bytes sent, the highest microphone level, the time the echo guard muted the microphone, the names of the server events (at most 30) and non-fatal error codes. A Live start that is refused writes a row with `phase: refused` and a short code.
 
 ## Hosted web search
 

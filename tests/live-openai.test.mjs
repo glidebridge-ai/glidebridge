@@ -130,3 +130,13 @@ test('abort before ready closes and rejects; test() lists models with the key in
   assert.match(seen.url,/\/models$/);assert.equal(seen.init.headers.authorization,'Bearer sk-test-key-123456');
   await assert.rejects(make({fetch:async()=>new Response('no',{status:401})}).test(),{code:'auth'});
 });
+test('onWire gets each server event type name only; bad messages are not counted; a throwing counter does not break the socket',async()=>{
+  const seen=[],p=make().connect({...params,onEvent:()=>{},onWire:t=>seen.push(t)});
+  const ws=FakeSocket.last;ws.open();ws.say({type:'session.updated'});await p;
+  ws.say({type:'input_audio_buffer.speech_started'});ws.fire('message',{data:'not json'});ws.say({no:'type'});
+  assert.deepEqual(seen,['session.updated','input_audio_buffer.speech_started']);
+  const events=[],q=make().connect({...params,onEvent:e=>events.push(e),onWire:()=>{throw Error('x');}});
+  const ws2=FakeSocket.last;ws2.open();ws2.say({type:'session.updated'});await q;
+  ws2.say({type:'input_audio_buffer.speech_started'});
+  assert.ok(events.length>0,'events still flow');
+});
