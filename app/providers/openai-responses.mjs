@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProviderError,endpoint,interrupted,parseDataUrl,plainInput,responsesUsage,send} from './common.mjs';
+import {ProviderError,endpoint,interrupted,keyHeaders,parseDataUrl,plainInput,responsesUsage,send} from './common.mjs';
 import {sseEvents} from './sse.mjs';
 
 export const ROUTE='openai-responses-v1';
@@ -39,7 +39,7 @@ export function createResponses({config,getKey=()=>undefined,fetch=globalThis.fe
   const auth=()=>{
     const key=getKey();
     if(!key)throw new ProviderError('auth','No key is saved for '+label+'.');
-    return {authorization:'Bearer '+key};
+    return keyHeaders(config.headerStyle,key);
   };
   async function models(signal){
     const {res,guard}=await send({fetch,url:endpoint(config,'/models'),method:'GET',headers:{accept:'application/json',...auth()},signal,timeout:15000,label});
@@ -61,7 +61,8 @@ export function createResponses({config,getKey=()=>undefined,fetch=globalThis.fe
     const body={model,input:toItems(input),stream:true,store:false,
       ...(typeof instructions==='string'&&instructions?{instructions}:{}),
       ...(offered.length?{tools:offered}:{}),
-      ...(effort?{reasoning:{effort}}:{})};
+      ...(effort?{reasoning:{effort}}:{}),
+      ...(Number.isSafeInteger(config.models?.[model]?.maxOutput)?{max_output_tokens:config.models[model].maxOutput}:{})};
     const url=endpoint(config,'/responses'),headers={accept:'text/event-stream',...auth()};
     let traceFinish,guard;
     try{traceFinish=onTraceRequest?.({model,input:plainInput(input),tools,...(instructions!==undefined?{instructions}:{}),stream:true,...(effort?{reasoning:{effort}}:{})});}catch{}

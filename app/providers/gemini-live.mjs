@@ -1,7 +1,7 @@
 // Google Gemini Live (BidiGenerateContent) over a WebSocket (#19 Live mode): wire mapping only. The key goes only in the upgrade header
 // `x-goog-api-key`, never in the address (L7: a real key must confirm that Gemini accepts the header). Everything outside (socket class, key reader, fetch) is injected.
 // Never retries and never reconnects: a lost socket is reported once as `closed`. Our own error texts only; a server message is dropped.
-import {ProviderError,endpoint,send} from './common.mjs';
+import {ProviderError,endpoint,keyHeaders,send} from './common.mjs';
 import {toTools} from './openai-responses.mjs';
 import {toBase64Chunks} from '../live-audio.mjs';
 
@@ -40,7 +40,7 @@ export function createGeminiLive({config,getKey=()=>undefined,WebSocket=globalTh
   const auth=()=>{
     const key=getKey();
     if(!key)throw new ProviderError('auth','No key is saved for '+label+'.');
-    return {'x-goog-api-key':key};
+    return keyHeaders('goog',key);
   };
   const address=()=>new URL(endpoint(config,'')).origin.replace(/^http/,'ws')+PATH;
   function connect({model,voice,instructions,tools,signal,onEvent=()=>{}}){

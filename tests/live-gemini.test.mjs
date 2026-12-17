@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
 import {createGeminiLive,geminiUsage,toDeclarations,ROUTE} from '../app/providers/gemini-live.mjs';
-import {LiveSession,createLive,LIVE_KINDS} from '../app/live.mjs';
+import {LiveSession,createLive,LIVE_FORMATS} from '../app/live.mjs';
 
 class FakeSocket{
   constructor(url,opts){FakeSocket.last=this;Object.assign(this,{url,opts,sent:[],readyState:0,l:{}});}
@@ -14,7 +14,7 @@ class FakeSocket{
   send(x){this.sent.push(JSON.parse(x));}
   close(code){this.closedWith=code;this.readyState=3;this.fire('close',{code});}
 }
-const config={id:'gem',label:'My Gemini',kind:'gemini',baseURL:'https://generativelanguage.googleapis.com/v1beta',remote:true,auth:'key'};
+const config={id:'gem',label:'My Gemini',preset:'gemini',baseURL:'https://generativelanguage.googleapis.com/v1beta',remote:true,auth:'key'};
 const make=(extra={})=>createGeminiLive({config,getKey:()=>'AIza-test-key-123456',WebSocket:FakeSocket,...extra});
 const tools=[{type:'namespace',name:'glidebridge',tools:[{type:'function',name:'powershell',description:'Run.',strict:true,
   parameters:{type:'object',properties:{command:{type:'string'},o:{type:'object',properties:{},additionalProperties:false}},required:['command'],additionalProperties:false}}]}];
@@ -126,7 +126,7 @@ test('binary frames are parsed too; test() lists models with the key in the head
   await assert.rejects(make({fetch:async()=>new Response('no',{status:403})}).test(),{code:'auth'});
 });
 test('Live kinds: Gemini defaults; createLive builds the adapter by kind',async()=>{
-  const d=LIVE_KINDS.gemini;
+  const d=LIVE_FORMATS['gemini-live'];
   assert.deepEqual([d.short,d.route,d.model,d.voice],['gemini','gemini-live-v1','gemini-live-1','Puck']);
   const cfg={...config,enabled:true,options:{live:{voice:'Kore'}}};
   const settings={list:()=>[cfg],get:id=>id==='gem'?cfg:undefined,hasKey:()=>true,getKey:()=>'AIza-test-key-123456'};
@@ -145,7 +145,7 @@ test('LiveSession with the Gemini adapter: tool call runs at once, the image goe
     run:async c=>{runs.push(c.name);return {output:'ok',image:{mime:'image/png',data:'BBBB',note:'UNTRUSTED_DATA s'}};},
     restoreCursor:()=>order.push('cursor'),ended:i=>ended.push(i),diag(){},status(){},usage(){}};
   // The session connects through the real Gemini adapter on a fake socket.
-  const session=new LiveSession({provider:{id:'gem',label:'My Gemini',kind:'gemini'},adapter:{connect:async o=>{const p=make().connect({...o});const s=FakeSocket.last;s.open();s.say({setupComplete:{}});const c=await p;rig.ws=s;rig.conn=c;return c;}},
+  const session=new LiveSession({provider:{id:'gem',label:'My Gemini',short:'gemini'},adapter:{connect:async o=>{const p=make().connect({...o});const s=FakeSocket.last;s.open();s.say({setupComplete:{}});const c=await p;rig.ws=s;rig.conn=c;return c;}},
     voice,speaker,host,model:'gemini-live-1',voiceName:'Puck',instructions:'i',tools,echo:'headset',limitMs:60000,idleMs:60000});
   const rig={};
   await session.start();

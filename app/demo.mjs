@@ -3,12 +3,14 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 // #17: an offline stand-in for a Chat Completions server and its key store. The real settings, router and adapter run on top of them; nothing touches the network or the OS key store.
-export const demoProvider={id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{'demo-chat':{label:'Demo Chat',context:32768}}};
+export const demoProvider={id:'demo-server',preset:'ollama',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{'demo-chat':{label:'Demo Chat',context:32768}}};
+// The same server as an old (Phase 3, version 1) providers.json holds it; the migrated smoke seeds this so the real migration runs.
+export const demoProviderV1={version:1,providers:[{id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{'demo-chat':{label:'Demo Chat',context:32768}}}]};
 export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>Buffer.from(bytes).toString('utf8')};
 // #25: an offline stand-in for a speech-to-text server (OpenAI-compatible); it answers with one fixed transcript.
 export const demoStt={id:'demo-speech',kind:'stt-openai',label:'Demo speech server',baseURL:'http://127.0.0.1:8000/v1',auth:'none',model:'demo-whisper'};
 // #19: an offline stand-in for a Live provider (OpenAI key) and its WebSocket. Used only by the demo's own Live factory, never by the chat router.
-export const demoLive={id:'demo-live',kind:'openai-responses',label:'Demo Live (offline)'};
+export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)'};
 // Speaks like the Realtime server for one scripted exchange: one heard phrase, one PowerShell call, one spoken answer. No network, no sound.
 export class DemoRealtimeSocket{
   constructor(){

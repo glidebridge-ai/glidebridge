@@ -17,6 +17,10 @@ export function statusError(status,label,{sentReasoning=false,body=''}={}){
   if(status>=500)return new ProviderError('server_error',label+' had a server error.',{...opts,retryable:true});
   return new ProviderError('invalid_request',label+' rejected the request (HTTP '+status+').',opts);
 }
+// The key header for a style. Bearer is the default; `goog` is internal to the Gemini preset.
+export function keyHeaders(style,key){
+  return style==='api-key'?{'api-key':key}:style==='x-api-key'?{'x-api-key':key}:style==='goog'?{'x-goog-api-key':key}:{authorization:'Bearer '+key};
+}
 export const loopbackHost=host=>['127.0.0.1','localhost','[::1]'].includes(String(host).toLowerCase());
 // The Chat Completions endpoint of a configured base URL. Revalidated on every request, not only when saved.
 export function endpoint(config,path){

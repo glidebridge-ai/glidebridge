@@ -1,31 +1,63 @@
-import {existsSync,mkdirSync,readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,readFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {atomic} from '../history.mjs';
 import {loopbackHost} from './common.mjs';
 import {EFFORTS} from '../reasoning.mjs';
+import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,tidyAddress} from './formats.mjs';
 
-// Provider settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
-// Kinds: a Chat Completions server (any address) and two key-only cloud APIs with a fixed address (the address in a saved file or request is ignored).
-export const FIXED_BASE={'openai-responses':'https://api.openai.com/v1',anthropic:'https://api.anthropic.com/v1',gemini:'https://generativelanguage.googleapis.com/v1beta'};
-const KINDS=new Set(['openai-chat',...Object.keys(FIXED_BASE)]);
+// Server settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
+// File version 2: a server has a preset (see formats.mjs) and each model entry may have its own API format. A version 1 file (Phase 3 kinds) is migrated in memory by migrateV1 and written as version 2 at the next save, after a one-time copy to providers.v1.json.
 const RESERVED=new Set(['chatgpt','demo']);
-const MAX_PROVIDERS=8,MAX_MODELS=200;
+export const LIMITS={servers:16,perServer:300,total:500};
 const fail=message=>{throw Error(message);};
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const bool=(v,fallback)=>v===undefined?fallback:typeof v==='boolean'?v:fail('A setting must be true or false.');
 const printable=(v,max)=>typeof v==='string'&&v.length>=1&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 
-function validateModel(key,m){
+export const validId=id=>typeof id==='string'&&/^[a-z0-9-]{1,32}$/.test(id)&&!RESERVED.has(id)?id:fail('The provider ID must be 1 to 32 characters: a-z, 0-9 and "-". "chatgpt" and "demo" are taken.');
+export const validLabel=(label,id)=>label===undefined?id:printable(label,60)?label:fail('The label must be 1 to 60 characters.');
+export function checkCount(existing,id,max){
+  existing.some(p=>p.id===id)||existing.length<max||fail('At most '+max+' providers are allowed.');
+}
+// The address rules shared by model servers and speech servers (app/stt.mjs). A fixed address ignores the input and always needs a key.
+export function validateAddress({baseURL,auth,remote,fixed}){
+  const kind=fixed?'key':auth===undefined?'none':['none','key'].includes(auth)?auth:fail('Authentication must be none or key.');
+  let url,far=true;
+  if(fixed)url=new URL(fixed);
+  else{
+    try{url=new URL(baseURL);}catch{fail('Enter a valid server address (for example http://127.0.0.1:11434/v1).');}
+    typeof baseURL==='string'&&baseURL.length<=200&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash||
+      fail('The server address must be http or https, up to 200 characters, with no user name, password, query or fragment.');
+    far=bool(remote,false);
+    if(!loopbackHost(url.hostname)){
+      far||fail('This server is not on this PC. Turn on the remote setting to send text and screenshots to it.');
+      url.protocol==='https:'||fail('A server outside this PC must use https.');
+    }else if(far)fail('The remote setting is only for servers outside this PC.');
+  }
+  return {baseURL:url.origin+url.pathname.replace(/\/+$/,''),auth:kind,remote:far};
+}
+
+function validateModel(key,m,preset,defaultFormat){
   if(!printable(key,200)||key==='__proto__')fail('A model name must be 1 to 200 printable characters.');
   if(!plain(m))fail('A model setting is not valid.');
   const out={};
+  if(m.format!==undefined){
+    typeof m.format==='string'&&FORMATS[m.format]&&preset.formats.includes(m.format)||fail('This server does not offer that API format.');
+    out.format=m.format;
+  }
   if(m.label!==undefined){printable(m.label,80)||fail('A model label must be 1 to 80 characters.');out.label=m.label;}
   if(m.images!==undefined)out.images=bool(m.images);
   if(m.tools!==undefined)out.tools=bool(m.tools);
   if(m.hidden!==undefined)out.hidden=bool(m.hidden);
+  if(m.added!==undefined)out.added=bool(m.added);
   if(m.maxOutput!==undefined){
     Number.isInteger(m.maxOutput)&&m.maxOutput>=256&&m.maxOutput<=1000000||fail('The reply limit must be a whole number from 256 to 1,000,000.');
     out.maxOutput=m.maxOutput;
+  }
+  if(m.maxOutputParam!==undefined){
+    (out.format??defaultFormat)==='chat'||fail('The reply limit name is only for the Chat Completions format.');
+    ['max_tokens','max_completion_tokens'].includes(m.maxOutputParam)||fail('The reply limit name is max_tokens or max_completion_tokens.');
+    out.maxOutputParam=m.maxOutputParam;
   }
   if(m.context!==undefined){
     Number.isInteger(m.context)&&m.context>=4096&&m.context<=2000000||fail('The context size must be a whole number from 4096 to 2,000,000.');
@@ -40,59 +72,72 @@ function validateModel(key,m){
   }
   return out;
 }
-// #19 Live options: only for key providers that offer a live voice model (OpenAI and Google Gemini).
-const LIVE_OPTION_KINDS=new Set(['openai-responses','gemini']);
-function validateLive(kind,v){
-  LIVE_OPTION_KINDS.has(kind)||fail('Live voice is only available for an OpenAI or Google Gemini key.');
+// #19 Live options: only for a preset that has a Live format (OpenAI, Google Gemini, Azure, a gateway or Other).
+function validateLive(preset,v){
+  hasLive(preset)||fail('Live voice is only available for an OpenAI, Google Gemini, Azure or gateway server.');
   plain(v)||fail('The Live options are not valid.');
   const name=(x,what)=>typeof x==='string'&&/^[\x21-\x7e]{1,100}$/.test(x)?x:fail('The Live '+what+' is 1 to 100 characters, with no spaces.');
   return {...(v.model!==undefined?{model:name(v.model,'model')}:{}),
     ...(v.transcribe!==undefined?{transcribe:name(v.transcribe,'transcription model')}:{}),
     ...(v.voice!==undefined?{voice:typeof v.voice==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(v.voice)?v.voice:fail('The Live voice is a short name such as marin.')}:{})};
 }
-export function validateProvider(input,existing=[]){
+export function validateServer(input,existing=[]){
   plain(input)||fail('The provider settings are not valid.');
-  const id=input.id;
-  typeof id==='string'&&/^[a-z0-9-]{1,32}$/.test(id)&&!RESERVED.has(id)||fail('The provider ID must be 1 to 32 characters: a-z, 0-9 and "-". "chatgpt" and "demo" are taken.');
-  KINDS.has(input.kind)||fail('This provider type is not supported.');
-  const label=input.label===undefined?id:printable(input.label,60)?input.label:fail('The label must be 1 to 60 characters.');
-  const fixed=FIXED_BASE[input.kind];
-  const auth=fixed?'key':input.auth===undefined?'none':['none','key'].includes(input.auth)?input.auth:fail('Authentication must be none or key.');
-  let url,remote=true;
-  if(fixed)url=new URL(fixed);
-  else{
-    try{url=new URL(input.baseURL);}catch{fail('Enter a valid server address (for example http://127.0.0.1:11434/v1).');}
-    typeof input.baseURL==='string'&&input.baseURL.length<=200&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash||
-      fail('The server address must be http or https, up to 200 characters, with no user name, password, query or fragment.');
-    remote=bool(input.remote,false);
-    if(!loopbackHost(url.hostname)){
-      remote||fail('This server is not on this PC. Turn on the remote setting to send text and screenshots to it.');
-      url.protocol==='https:'||fail('A server outside this PC must use https.');
-    }else if(remote)fail('The remote setting is only for servers outside this PC.');
-  }
+  const id=validId(input.id);
+  const preset=PRESETS[input.preset]??fail('This server type is not supported.');
+  const label=validLabel(input.label,id);
+  let resource,address;
+  if(preset.azure){
+    resource=azureResource(input.resource)??fail(AZURE_HELP);
+    address=validateAddress({fixed:azureBase(resource,'chat')});
+  }else if(isFixed(preset))address=validateAddress({fixed:preset.base});
+  else address=validateAddress({baseURL:tidyAddress(input.baseURL??preset.base),auth:input.auth,remote:input.remote});
+  // The key header can be chosen only for an address the user types; vendor and Azure servers always use their own.
+  const style=input.headerStyle;
+  const headerStyle=!preset.editable||style===undefined||style==='auto'?'auto':HEADER_STYLES.includes(style)?style:fail('The key header must be auto, bearer, api-key or x-api-key.');
+  const defaultFormat=input.defaultFormat===undefined?preset.formats[0]:preset.formats.includes(input.defaultFormat)?input.defaultFormat:fail('This server does not offer that API format.');
+  const loopback=loopbackHost(new URL(address.baseURL).hostname);
+  const modelMode=preset.azure||!hasChat(preset)?'chosen':input.modelMode===undefined?(loopback?'all':'chosen'):['all','chosen'].includes(input.modelMode)?input.modelMode:fail('The model list is all or chosen.');
+  modelMode==='chosen'||CHAT_FORMATS.has(defaultFormat)||fail('A server that lists its models needs a chat API format as its default.');
   const o=input.options??{};
   plain(o)||fail('The options are not valid.');
   const options={streamUsage:bool(o.streamUsage,true),midSystem:o.midSystem===undefined?'user':['user','system'].includes(o.midSystem)?o.midSystem:fail('midSystem must be user or system.'),
     ...(o.maxTokensParam!==undefined&&o.maxTokensParam!==null?{maxTokensParam:['max_tokens','max_completion_tokens'].includes(o.maxTokensParam)?o.maxTokensParam:fail('The token limit name is not valid.')}:{}),
     ...(o.maxTokens!==undefined&&o.maxTokens!==null?{maxTokens:Number.isInteger(o.maxTokens)&&o.maxTokens>=1&&o.maxTokens<=1000000?o.maxTokens:fail('The token limit is not valid.')}:{}),
-    ...(o.live!==undefined&&o.live!==null?{live:validateLive(input.kind,o.live)}:{})};
+    ...(o.live!==undefined&&o.live!==null?{live:validateLive(preset,o.live)}:{})};
   const entries=Object.entries(input.models??{});
-  entries.length<=MAX_MODELS||fail('Too many model settings.');
-  const models=Object.fromEntries(entries.map(([k,m])=>[k,validateModel(k,m)]));
+  entries.length<=LIMITS.perServer||fail('Too many model settings.');
+  const models=Object.fromEntries(entries.map(([k,m])=>[k,validateModel(k,m,preset,defaultFormat)]));
   const total=existing.filter(p=>p.id!==id).reduce((n,p)=>n+Object.keys(p.models).length,0)+entries.length;
-  total<=MAX_MODELS||fail('Too many model settings.');
-  existing.some(p=>p.id===id)||existing.length<MAX_PROVIDERS||fail('At most '+MAX_PROVIDERS+' providers are allowed.');
-  return {id,kind:input.kind,label,baseURL:url.origin+url.pathname.replace(/\/+$/,''),auth,remote,enabled:bool(input.enabled,true),options,models};
+  total<=LIMITS.total||fail('Too many model settings.');
+  checkCount(existing,id,LIMITS.servers);
+  return {id,label,preset:input.preset,...(resource?{resource}:{}),baseURL:address.baseURL,auth:address.auth,headerStyle,remote:address.remote,enabled:bool(input.enabled,true),defaultFormat,modelMode,options,models};
+}
+// Phase 3 kinds → presets. The model entries and options are copied as they are, so every migrated server sends the same address and key header as before.
+const MIGRATE={
+  'openai-chat':{preset:'other',defaultFormat:'chat',modelMode:'all'},
+  'openai-responses':{preset:'openai',defaultFormat:'responses',modelMode:'all'},
+  anthropic:{preset:'anthropic',defaultFormat:'anthropic',modelMode:'all'},
+  gemini:{preset:'gemini',defaultFormat:'gemini-live',modelMode:'chosen'}
+};
+export function migrateV1(p){
+  plain(p)||fail('The provider settings are not valid.');
+  const {kind,...rest}=p;
+  return {...rest,...(MIGRATE[kind]??fail('This provider type is not supported.')),headerStyle:'auto'};
 }
 export class ProviderSettings {
-  // `validate` lets another store (speech-to-text servers, app/stt.mjs) reuse the same files-and-keys logic with its own rules.
-  constructor({file,keyFile,safeStorage,validate=validateProvider}){
-    this.validate=validate;this.file=file;this.keyFile=keyFile;this.safeStorage=safeStorage;this.providers=[];this.error='';
+  // The model store passes nothing and gets version 2. Another store (speech-to-text servers, app/stt.mjs) passes its own `validate` and stays on version 1 with no migration, unless `version` and `migrate` are given.
+  constructor({file,keyFile,safeStorage,validate,version,migrate}){
+    const models=validate===undefined;
+    this.validate=validate??validateServer;this.version=version??(models?2:1);this.migrate=migrate===undefined?(models?migrateV1:null):migrate;
+    this.file=file;this.keyFile=keyFile;this.safeStorage=safeStorage;this.providers=[];this.error='';this.legacy=false;
     try{
       if(existsSync(file)){
         const data=JSON.parse(readFileSync(file,'utf8'));
-        data?.version===1&&Array.isArray(data.providers)||fail('Unknown provider file.');
-        for(const p of data.providers)this.providers.push(this.validate(p,this.providers));
+        const old=Boolean(this.migrate)&&data?.version===1;
+        (data?.version===this.version||old)&&Array.isArray(data.providers)||fail('Unknown provider file.');
+        this.legacy=old;
+        for(const p of data.providers)this.providers.push(this.validate(old?this.migrate(p):p,this.providers));
       }
     }catch{this.providers=[];this.error='The saved provider settings could not be read.';}
   }
@@ -104,12 +149,17 @@ export class ProviderSettings {
     catch{return {};}
   }
   writeKeys(keys){mkdirSync(dirname(this.keyFile),{recursive:true});atomic(this.keyFile,{version:1,keys});}
-  writeProviders(providers){mkdirSync(dirname(this.file),{recursive:true});atomic(this.file,{version:1,providers});this.providers=providers;}
+  writeProviders(providers){
+    // A Phase 3 build reads a version 2 file as unknown and could overwrite it, so the old file is copied once before the first version 2 write.
+    if(this.legacy){const backup=this.file.replace(/\.json$/,'.v1.json');if(!existsSync(backup))copyFileSync(this.file,backup);this.legacy=false;}
+    mkdirSync(dirname(this.file),{recursive:true});atomic(this.file,{version:this.version,providers});this.providers=providers;
+  }
   publicView(){return {providers:this.providers.map(p=>({...structuredClone(p),hasKey:this.hasKey(p.id)})),...(this.error?{error:this.error}:{})};}
   save(input){
     const clean=this.validate(input,this.providers),at=this.providers.findIndex(p=>p.id===clean.id),old=this.providers[at];
-    // A key belongs to one address: a new kind, address, auth or place drops the saved key, so it is never sent somewhere else.
-    if(old&&['kind','baseURL','auth','remote'].some(k=>old[k]!==clean[k]))this.clearKey(clean.id);
+    // A key belongs to one address and one header style: a new preset, resource, address, auth, place or header style drops the saved key, so it is never sent somewhere else.
+    const fields=this.version===2?['preset','resource','baseURL','auth','remote','headerStyle']:['kind','baseURL','auth','remote'];
+    if(old&&fields.some(k=>old[k]!==clean[k]))this.clearKey(clean.id);
     this.writeProviders(at<0?[...this.providers,clean]:this.providers.map((p,i)=>i===at?clean:p));
     return this.publicView();
   }

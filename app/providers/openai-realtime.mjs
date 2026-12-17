@@ -1,7 +1,7 @@
 // OpenAI Realtime over a WebSocket (#19 Live mode): wire mapping only. The key goes only in the upgrade header, never in the address.
 // Everything outside (the socket class, the key reader, fetch) is injected, so tests and the demo never touch the network.
 // Never retries and never reconnects: a lost socket is reported once as `closed`. Our own error texts only; a server message is dropped.
-import {ProviderError,endpoint,send} from './common.mjs';
+import {ProviderError,endpoint,keyHeaders,send} from './common.mjs';
 import {toTools} from './openai-responses.mjs';
 import {LIVE_RATE,toBase64Chunks,upsample16to24,upsampleState} from '../live-audio.mjs';
 
@@ -32,7 +32,7 @@ export function createOpenAiRealtime({config,getKey=()=>undefined,WebSocket=glob
   const auth=()=>{
     const key=getKey();
     if(!key)throw new ProviderError('auth','No key is saved for '+label+'.');
-    return {authorization:'Bearer '+key};
+    return keyHeaders(config.headerStyle,key);
   };
   const address=model=>endpoint(config,'/realtime').replace(/^http/,'ws')+'?model='+encodeURIComponent(model);
   function connect({model,voice,transcribe,instructions,tools,signal,onEvent=()=>{}}){

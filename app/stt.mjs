@@ -1,5 +1,5 @@
 import {endpoint} from './providers/common.mjs';
-import {validateProvider} from './providers/settings.mjs';
+import {checkCount,validId,validLabel,validateAddress} from './providers/settings.mjs';
 import {wav} from './voice.mjs';
 
 // #25 optional speech-to-text servers. On-device Whisper stays the default (id 'whisper'); nothing is sent anywhere unless the user adds a server and selects it.
@@ -97,12 +97,14 @@ export function validateStt(input,existing=[]){
   input!==null&&typeof input==='object'&&!Array.isArray(input)||fail('The speech server settings are not valid.');
   const kind=STT_KINDS[input.kind]??fail('This speech server type is not supported.');
   input.id===WHISPER_ID&&fail('The ID "whisper" is used for on-device Whisper.');
-  const base=validateProvider({id:input.id,kind:'openai-chat',label:input.label,baseURL:kind.base??input.baseURL,
-    auth:kind.base?'key':input.auth,remote:kind.base?true:input.remote,enabled:input.enabled},existing);
+  const id=validId(input.id),label=validLabel(input.label,id);
+  const address=validateAddress({baseURL:input.baseURL,auth:input.auth,remote:input.remote,fixed:kind.base});
+  checkCount(existing,id,8);
+  const enabled=input.enabled===undefined?true:typeof input.enabled==='boolean'?input.enabled:fail('A setting must be true or false.');
   const model=input.model===undefined||input.model===''?kind.model:typeof input.model==='string'&&/^[\x21-\x7e]{1,100}$/.test(input.model)?input.model:fail('The model name is 1 to 100 characters, with no spaces.');
   const language=input.language===undefined||input.language===null||input.language===''?undefined:
     typeof input.language==='string'&&/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(input.language)?input.language:fail('The language is a short code such as en or fa.');
-  return {id:base.id,kind:input.kind,label:base.label,baseURL:base.baseURL,auth:base.auth,remote:base.remote,enabled:base.enabled,options:{},models:{},model,...(language?{language}:{})};
+  return {id,kind:input.kind,label,baseURL:address.baseURL,auth:address.auth,remote:address.remote,enabled,options:{},models:{},model,...(language?{language}:{})};
 }
 
 // What the engine and the settings screen use: list, pick a transcriber for one saved server, test one without the microphone.

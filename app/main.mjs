@@ -23,7 +23,7 @@ import {createStt,validateStt} from './stt.mjs';
 import {createLive} from './live.mjs';
 import {Speaker} from './speaker.mjs';
 import {createRouter} from './providers/router.mjs';
-import {demoAdapter,demoFetch,demoProvider,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
+import {demoAdapter,demoFetch,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -41,7 +41,11 @@ const base=smoke?mkdtempSync(join(managedRoot(tmpdir()),'gb-smoke-')):
 mkdirSync(base,{recursive:true});
 // Never resolve the application/profile leaf itself through a link.
 if(!lstatSync(base).isDirectory())throw Error('The Glidebridge profile is not a local directory.');
-if(migratedSmoke)writeFileSync(join(base,'preferences.json'),JSON.stringify({enabled:false,desktopPermission:false,powershellEnabled:false}));
+if(migratedSmoke){
+  writeFileSync(join(base,'preferences.json'),JSON.stringify({enabled:false,desktopPermission:false,powershellEnabled:false}));
+  // An old (version 1) model server file, so the migrated smoke runs the real migration.
+  writeFileSync(join(base,'providers.json'),JSON.stringify(demoProviderV1));
+}
 app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;

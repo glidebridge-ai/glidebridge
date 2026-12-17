@@ -7,7 +7,7 @@ import {Assistant} from '../app/engine.mjs';
 import {demoAdapter,demoFetch,demoProvider,demoSafeStorage} from '../app/demo.mjs';
 import {createChatCompletions,toMessages,toTools} from '../app/providers/chat-completions.mjs';
 import {createRouter} from '../app/providers/router.mjs';
-import {ProviderSettings,validateProvider} from '../app/providers/settings.mjs';
+import {ProviderSettings,validateServer} from '../app/providers/settings.mjs';
 import {sseEvents} from '../app/providers/sse.mjs';
 import {statusError} from '../app/providers/common.mjs';
 import {instructions} from '../app/tools.mjs';
@@ -21,7 +21,7 @@ const sse=(events,{chunk=7,type='text/event-stream',status=200}={})=>{
   return new Response(new ReadableStream({start(c){for(let i=0;i<bytes.length;i+=chunk)c.enqueue(bytes.slice(i,i+chunk));c.close();}}),{status,headers:{'content-type':type}});
 };
 const delta=(d,finish=null,extra={})=>({choices:[{index:0,delta:d,finish_reason:finish}],...extra});
-const config=(over={})=>({id:'local',kind:'openai-chat',label:'Local',baseURL:'http://127.0.0.1:11434/v1',auth:'none',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{},...over});
+const config=(over={})=>({id:'local',preset:'other',label:'Local',baseURL:'http://127.0.0.1:11434/v1',auth:'none',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{},...over});
 const tools=[{type:'namespace',name:'glidebridge',tools:[{type:'function',name:'powershell',description:'Run.',strict:false,parameters:{type:'object',properties:{command:{type:'string'}},required:['command'],additionalProperties:false}}]}];
 const jpeg='data:image/jpeg;base64,AAAA';
 const fakeStore=()=>({isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from('enc:'+s),decryptString:b=>b.toString().slice(4)});
@@ -144,7 +144,7 @@ test('chat completions: models are listed from /models with sanitized ids',async
 test('settings: validation, public view without keys, key round trip and separate files',t=>{
   const dir=temp(t),file=join(dir,'providers.json'),keyFile=join(dir,'account','provider-keys.json');
   const s=new ProviderSettings({file,keyFile,safeStorage:fakeStore()});
-  const ok=s.save({id:'ollama',kind:'openai-chat',label:'Ollama',baseURL:'http://localhost:11434/v1/',auth:'key',models:{'q:8b':{images:true,context:32768,reasoning:{levels:['low','high'],default:'low'}}}});
+  const ok=s.save({id:'ollama',preset:'ollama',label:'Ollama',baseURL:'http://localhost:11434/v1/',auth:'key',models:{'q:8b':{images:true,context:32768,reasoning:{levels:['low','high'],default:'low'}}}});
   assert.equal(ok.providers[0].baseURL,'http://localhost:11434/v1');assert.equal(ok.providers[0].hasKey,false);
   const view=s.setKey('ollama','sk-abcdefgh12345');
   assert.equal(view.providers[0].hasKey,true);
@@ -163,7 +163,7 @@ test('settings: validation, public view without keys, key round trip and separat
 
 test('settings: a new address or auth drops the saved key, and auth none never sends a key',async t=>{
   const dir=temp(t),s=new ProviderSettings({file:join(dir,'providers.json'),keyFile:join(dir,'account','provider-keys.json'),safeStorage:fakeStore()});
-  const base={id:'box',kind:'openai-chat',label:'Box',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{}};
+  const base={id:'box',preset:'ollama',label:'Box',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{}};
   s.save(base);s.setKey('box','sk-abcdefgh12345');
   assert.equal(s.save({...base,label:'Renamed'}).providers[0].hasKey,true,'a new label keeps the key');
   const moved=s.save({...base,baseURL:'http://127.0.0.1:9999/v1'});
@@ -184,17 +184,17 @@ test('statusError: only a thinking or effort message means the level is not supp
 });
 
 test('settings: validation rules',()=>{
-  const base={id:'p1',kind:'openai-chat',baseURL:'http://127.0.0.1:8080/v1'};
-  const bad=(patch,re)=>assert.throws(()=>validateProvider({...base,...patch}),re);
-  assert.equal(validateProvider(base).enabled,true);
-  bad({id:'Bad'},/provider ID/);bad({id:'chatgpt'},/provider ID/);bad({id:'a/b'},/provider ID/);bad({kind:'bogus'},/not supported/);
+  const base={id:'p1',preset:'ollama',baseURL:'http://127.0.0.1:8080/v1'};
+  const bad=(patch,re)=>assert.throws(()=>validateServer({...base,...patch}),re);
+  assert.equal(validateServer(base).enabled,true);
+  bad({id:'Bad'},/provider ID/);bad({id:'chatgpt'},/provider ID/);bad({id:'a/b'},/provider ID/);bad({preset:'bogus'},/not supported/);
   bad({baseURL:'ftp://127.0.0.1/'},/http or https/);bad({baseURL:'http://u:p@127.0.0.1/v1'},/user name/);bad({baseURL:'http://127.0.0.1/v1?x=1'},/query/);bad({baseURL:'nonsense'},/valid server address/);
   bad({baseURL:'https://api.example.com/v1'},/remote setting/);bad({baseURL:'http://api.example.com/v1',remote:true},/https/);bad({remote:true},/only for servers outside/);
-  assert.equal(validateProvider({...base,baseURL:'https://api.example.com/v1',remote:true,auth:'key'}).remote,true);
+  assert.equal(validateServer({...base,baseURL:'https://api.example.com/v1',remote:true,auth:'key'}).remote,true);
   bad({models:{m:{context:100}}},/context size/);bad({models:{m:{reasoning:{levels:['loud']}}}},/thinking levels/);bad({models:{m:{reasoning:{levels:['low'],default:'high'}}}},/default thinking/);
   bad({models:{['__proto__']:{}}},/model name/);bad({auth:'oauth'},/Authentication/);bad({options:{midSystem:'x'}},/midSystem/);
-  const many=Array.from({length:8},(_,i)=>validateProvider({...base,id:'p'+i}));
-  assert.throws(()=>validateProvider({...base,id:'extra'},many),/At most 8/);
+  const many=Array.from({length:16},(_,i)=>validateServer({...base,id:'p'+i}));
+  assert.throws(()=>validateServer({...base,id:'extra'},many),/At most 16/);
 });
 
 const signedOut=()=>({session:async()=>({status:'disconnected',sharing:false}),models:async()=>assert.fail('not listed'),run:async()=>assert.fail('not routed'),warm:async()=>false,
@@ -242,11 +242,11 @@ test('router: a failing provider is reported, a missing key is flagged without a
 });
 
 test('gemini kind: fixed address, key only, Live options; the router skips it in models() and hasOthers(); test() goes through the Live factory',async t=>{
-  const gem={id:'gem',kind:'gemini',label:'Google Gemini',baseURL:'http://evil.example/x',options:{live:{model:'gemini-live-1',voice:'Puck'}}};
-  const saved=validateProvider(gem);
+  const gem={id:'gem',preset:'gemini',label:'Google Gemini',baseURL:'http://evil.example/x',options:{live:{model:'gemini-live-1',voice:'Puck'}}};
+  const saved=validateServer(gem);
   assert.deepEqual([saved.baseURL,saved.auth,saved.remote],['https://generativelanguage.googleapis.com/v1beta','key',true]);
   assert.equal(saved.options.live.voice,'Puck');
-  assert.throws(()=>validateProvider({...gem,options:{live:{voice:'bad voice'}}}),/voice/i);
+  assert.throws(()=>validateServer({...gem,options:{live:{voice:'bad voice'}}}),/voice/i);
   const dir=temp(t),settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:fakeStore()});
   settings.save(gem);settings.setKey('gem','gemini-key-0000');
   const tested=[],live={test:async id=>{tested.push(id);return {ok:true};}};

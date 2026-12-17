@@ -2,16 +2,9 @@ import catalog from '../capabilities.json' with {type:'json'};
 import {describe} from '../provider.mjs';
 import {safeText} from '../history.mjs';
 import {ProviderError,plainInput} from './common.mjs';
-import {createChatCompletions,ROUTE as CHAT_ROUTE} from './chat-completions.mjs';
-import {createResponses,ROUTE as RESPONSES_ROUTE} from './openai-responses.mjs';
-import {createAnthropic,ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
+import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,sectionFor,viewFor} from './formats.mjs';
+import {ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
 
-// Per kind: the adapter, its route id (diag and trace allowlists) and its capabilities.json section.
-const KINDS={
-  'openai-chat':{create:createChatCompletions,route:CHAT_ROUTE,section:'openai-chat'},
-  'openai-responses':{create:createResponses,route:RESPONSES_ROUTE,section:'openai-api'},
-  anthropic:{create:createAnthropic,route:ANTHROPIC_ROUTE,section:'anthropic'}
-};
 // Opaque provider state (`_carry`) is read only by the Anthropic adapter; ChatGPT and the other adapters see plain items.
 const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,input:plainInput(options.input)}:options;
 
@@ -20,15 +13,15 @@ const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,in
 export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null}){
   let table=new Map(),statuses=[];
   const made=new Map();
-  // One adapter per saved configuration, so its warm-up window survives between calls.
-  const adapterFor=config=>{
-    const key=JSON.stringify(config),cached=made.get(config.id);
+  // One adapter per saved configuration and API format, so its warm-up window survives between calls. The adapter sees a view of the server with the base address and key header of that format.
+  const adapterFor=(server,format)=>{
+    const view=viewFor(server,format),key=JSON.stringify(view),slot=server.id+'|'+format,cached=made.get(slot);
     if(cached?.key===key)return cached.adapter;
-    const adapter=KINDS[config.kind].create({config,getKey:()=>settings.getKey(config.id),fetch});
-    made.set(config.id,{key,adapter});return adapter;
+    const adapter=FORMATS[format].create({config:view,getKey:()=>settings.getKey(server.id),fetch});
+    made.set(slot,{key,adapter});return adapter;
   };
-  // Kinds with no chat adapter (Google Gemini, Live only) never appear in the model list and do not count as another chat provider.
-  const enabled=()=>settings.list().filter(p=>p.enabled&&KINDS[p.kind]);
+  // Servers with no chat format (Google Gemini, Live only) never appear in the model list and do not count as another chat provider.
+  const enabled=()=>settings.list().filter(p=>p.enabled&&PRESETS[p.preset]&&hasChat(PRESETS[p.preset]));
   const failure=err=>safeText(err?.message||'The provider is not available.').slice(0,200);
   async function chatgptModels(){
     const status={id:'chatgpt',label:'ChatGPT',kind:'chatgpt'};
@@ -39,19 +32,27 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       return {status:{...status,status:'ok',count:models.length},models};
     }catch(err){return {status:{...status,status:'error',error:failure(err)},models:[]};}
   }
+  // "All" lists the server (the default format's adapter) and applies the saved entries on top; "chosen" uses only the saved entries and makes no request.
   async function providerModels(config){
-    const status={id:config.id,label:config.label,kind:config.kind};
+    const status={id:config.id,label:config.label,preset:config.preset};
     if(config.auth==='key'&&!settings.hasKey(config.id))return {status:{...status,status:'no-key'},models:[]};
     try{
-      const adapter=adapterFor(config),listed=await adapter.models();
-      const kind=KINDS[config.kind];
-      const models=listed.filter(m=>!config.models[m.remoteId]?.hidden).map(m=>{
-        const override=config.models[m.remoteId]??{};
-        const {label,hidden,...caps}=override;
-        return {...describe({slug:m.remoteId,displayName:label??m.label,context:m.context},catalog[kind.section],caps),
-          id:config.id+'/'+m.remoteId,remoteId:m.remoteId,provider:config.id,providerLabel:config.label,route:kind.route};
-      });
-      return {status:{...status,status:'ok',count:models.length},models,adapter};
+      const all=config.modelMode==='all',rows=[],seen=new Set();
+      const take=(remoteId,meta)=>{
+        seen.add(remoteId);
+        const entry=config.models[remoteId]??{},format=entry.format??config.defaultFormat;
+        if(!entry.hidden&&CHAT_FORMATS.has(format))rows.push({remoteId,meta,format,entry});
+      };
+      if(all)for(const m of await adapterFor(config,config.defaultFormat).models())if(!seen.has(m.remoteId))take(m.remoteId,m);
+      for(const [remoteId,entry] of Object.entries(config.models))if(!seen.has(remoteId)&&(!all||entry.added))take(remoteId,undefined);
+      const models=[],entries=[];
+      for(const {remoteId,meta,format,entry} of rows){
+        const {label,hidden,format:_format,added,maxOutputParam,...caps}=entry,spec=FORMATS[format];
+        const model={...describe({slug:remoteId,displayName:label??meta?.label??remoteId,context:meta?.context},catalog[sectionFor(config.preset,format)],caps),
+          id:config.id+'/'+remoteId,remoteId,provider:config.id,providerLabel:config.label,route:spec.route,format};
+        models.push(model);entries.push({id:model.id,adapter:adapterFor(config,format),remoteId,route:spec.route,warm:all});
+      }
+      return {status:{...status,status:'ok',count:models.length,...(all?{}:{chosen:true})},models,entries};
     }catch(err){return {status:{...status,status:'error',error:failure(err)},models:[]};}
   }
   return {
@@ -66,16 +67,18 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const [first,...rest]=await Promise.all([chatgptModels(),...enabled().map(providerModels)]);
       const next=new Map(),all=[];
       for(const m of first.models){next.set(m.id,{chatgpt:true});all.push(m);}
-      for(const r of rest)for(const m of r.models){
-        if(next.has(m.id))continue;
-        next.set(m.id,{adapter:r.adapter,remoteId:m.remoteId,route:m.route});all.push(m);
+      for(const r of rest)for(const [i,m] of r.models.entries()){
+        if(next.has(m.id)||all.length>=2000)continue;
+        const {id:_id,...entry}=r.entries[i];
+        next.set(m.id,entry);all.push(m);
       }
       table=next;statuses=[first.status,...rest.map(r=>r.status)];
       return all;
     },
     // Connection pre-warm only (see provider.mjs warm): ChatGPT and each configured server, errors ignored.
     async warm(now=Date.now()){
-      const list=[...new Set([...table.values()].map(e=>e.adapter).filter(Boolean))];
+      // A server with chosen models makes no request by itself, so only servers that list their models are warmed.
+      const list=[...new Set([...table.values()].filter(e=>e.warm).map(e=>e.adapter))];
       return (await Promise.all([chatgpt.warm?.(now),...list.map(a=>a.warm(now))])).some(Boolean);
     },
     async run(options){
@@ -95,12 +98,14 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const config=settings.get(id);
       if(!config)throw Error('That provider does not exist.');
       // A Live-only key is checked through the Live factory: a model list call, no audio.
-      if(!KINDS[config.kind]){
+      const preset=PRESETS[config.preset];
+      if(!hasChat(preset)){
         if(!live)throw Error('Live voice is not available.');
         await live.test(id);
         return {count:0,liveOnly:true};
       }
-      const listed=await adapterFor(config).models();
+      const format=CHAT_FORMATS.has(config.defaultFormat)?config.defaultFormat:preset.formats.find(f=>CHAT_FORMATS.has(f));
+      const listed=await adapterFor(config,format).models();
       return {count:listed.length};
     }
   };

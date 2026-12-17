@@ -5,13 +5,14 @@ import {createOpenAiRealtime,ROUTE as OPENAI_ROUTE} from './providers/openai-rea
 import {createGeminiLive,ROUTE as GEMINI_ROUTE} from './providers/gemini-live.mjs';
 import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
+import {PRESETS,viewFor} from './providers/formats.mjs';
 
-// Provider kinds that offer a live voice model. W10c adds Google Gemini.
-export const LIVE_KINDS={
-  'openai-responses':{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',
+// Live formats (P2: realtime and Gemini Live; Azure gpt-live comes later). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
+export const LIVE_FORMATS={
+  realtime:{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',
     voices:['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'],create:createOpenAiRealtime},
   // L6: the model id and the voice names need a real key to confirm.
-  gemini:{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,
+  'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,
     voices:['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'],create:createGeminiLive}
 };
 export const LIVE_LIMITS=[5,10,15];
@@ -68,7 +69,7 @@ export class LiveSession{
     this.armIdle();
     const started=this.host.record('system','Live session started: '+this.provider.label+' ('+this.model+'). Microphone audio goes to '+this.provider.label+'.');
     this.startEventId=started?.id;
-    this.host.diag?.({stage:'live',provider:LIVE_KINDS[this.provider.kind]?.short,phase:'start'});
+    this.host.diag?.({stage:'live',provider:this.provider.short,phase:'start'});
     this.status('listening');
   }
   onMicEnd(reason,err){
@@ -225,22 +226,26 @@ export class LiveSession{
     try{this.conn?.close(1000);}catch{/* already closed */}
   }
   diagEnd(reason,code,durationSec=0){
-    this.host.diag?.({stage:'live',provider:LIVE_KINDS[this.provider.kind]?.short,phase:'end',code,durationSec,turns:this.turns,toolCalls:this.toolCalls,bargeIns:this.bargeIns});
+    this.host.diag?.({stage:'live',provider:this.provider.short,phase:'end',code,durationSec,turns:this.turns,toolCalls:this.toolCalls,bargeIns:this.bargeIns});
   }
 }
 
 // What the engine and the settings use: list the providers that can do Live, build an adapter for one, test one without audio.
 export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=globalThis.fetch}){
-  const make=config=>LIVE_KINDS[config.kind].create({config,getKey:()=>settings.getKey(config.id),WebSocket,fetch});
-  const usable=c=>c.enabled&&LIVE_KINDS[c.kind]&&settings.hasKey(c.id);
-  const view=c=>{const d=LIVE_KINDS[c.kind],o=c.options?.live??{};return {id:c.id,label:c.label,kind:c.kind,model:o.model??d.model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short};};
+  const formatOf=c=>{
+    const entry=c.options?.live?.model&&c.models?.[c.options.live.model],formats=PRESETS[c.preset]?.formats??[];
+    return entry?.format&&LIVE_FORMATS[entry.format]&&formats.includes(entry.format)?entry.format:formats.includes(PRESETS[c.preset]?.live)?PRESETS[c.preset].live:undefined;
+  };
+  const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
+  const usable=c=>c.enabled&&formatOf(c)&&settings.hasKey(c.id);
+  const view=c=>{const format=formatOf(c),d=LIVE_FORMATS[format],o=c.options?.live??{};return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model:o.model??d.model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short};};
   return {
     list:()=>settings.list().filter(usable).map(view),
-    adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c).connect(o)}:null;},
+    adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,formatOf(c)).connect(o)}:null;},
     async test(id,{signal}={}){
       const c=settings.get(id);
-      if(!c||!LIVE_KINDS[c.kind])throw Error('That provider does not offer Live voice.');
-      return make(c).test({signal});
+      if(!c||!formatOf(c))throw Error('That provider does not offer Live voice.');
+      return make(c,formatOf(c)).test({signal});
     }
   };
 }
