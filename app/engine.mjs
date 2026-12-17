@@ -565,7 +565,7 @@ export class Assistant {
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,host,models,voices,backend,backends})=>({id,label,kind,format,model,voice,host,models,voices,backend,backends}));}
+    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,transcribe,host,models,voices,backend,backends})=>({id,label,kind,format,model,voice,transcribe,host,models,voices,backend,backends}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -581,10 +581,10 @@ export class Assistant {
       requireThat(p.provider===null||this.refreshLive().some(o=>o.id===p.provider),'Choose a provider that offers Live voice and has a saved key.');
       next.provider=p.provider;
     }
-    // The Live model and voice belong to the chosen server and are saved in its settings. The factory refuses a bad name with its own text.
-    if(p.model!==undefined||p.voice!==undefined||p.backend!==undefined){
+    // The Live model, voice, transcription model and backend belong to the chosen server and are saved in its settings. The factory refuses a bad name with its own text.
+    if(p.model!==undefined||p.voice!==undefined||p.backend!==undefined||p.transcribe!==undefined){
       requireThat(next.provider&&this.refreshLive().some(o=>o.id===next.provider),'Choose a Live provider first.');
-      this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,backend:p.backend});this.refreshLive();
+      this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,backend:p.backend,transcribe:p.transcribe});this.refreshLive();
     }
     if(p.echo!==undefined){requireThat(['speakers','headset'].includes(p.echo),'Echo protection is speakers or headset.');next.echo=p.echo;}
     if(p.limitMin!==undefined){requireThat(LIVE_LIMITS.includes(p.limitMin),'The Live time limit is 5, 10 or 15 minutes.');next.limitMin=p.limitMin;}

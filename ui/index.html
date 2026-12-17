@@ -238,6 +238,12 @@
                 <label for="liveVoice">Voice</label>
                 <select id="liveVoice"></select>
                 <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
+                <div id="liveTranscribeRow" hidden>
+                  <label for="liveTranscribe">Transcription model</label>
+                  <select id="liveTranscribe" aria-describedby="liveTranscribeHelp"></select>
+                  <input id="liveTranscribeOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other transcription model name" aria-describedby="liveTranscribeHelp" autocomplete="off" spellcheck="false" hidden>
+                  <p id="liveTranscribeHelp">Writes what you say as text in the chat. The default is gpt-4o-mini-transcribe. For Azure, type the deployment name of your transcription model.</p>
+                </div>
                 <div id="liveBackendRow" hidden>
                   <label for="liveBackend">Backend for tools</label>
                   <select id="liveBackend" aria-describedby="liveBackendHelp"></select>

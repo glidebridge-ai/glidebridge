@@ -269,12 +269,12 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   return {
     list:()=>settings.list().filter(usable).map(view),
     adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,resolve(c).format).connect(o)}:null;},
-    // Voice settings: the Live model, voice and (gpt-live) tools backend of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model.
+    // Voice settings: the Live model, voice, (realtime) transcription model and (gpt-live) tools backend of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model unless the same change sets them.
     setOptions(id,patch){
       const c=settings.get(id);
       if(!c||!usable(c))throw Error('Choose a provider that offers Live voice and has a saved key.');
       const live={...(c.options?.live??{})},before=resolve(c).format;
-      for(const k of ['model','voice','backend']){
+      for(const k of ['model','voice','backend','transcribe']){
         if(patch[k]===undefined)continue;
         if(patch[k]===null||patch[k]==='')delete live[k];
         else if(typeof patch[k]==='string')live[k]=patch[k];
@@ -284,7 +284,8 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
       const after=resolve(next).format;
       if(!after)throw Error('This model has no Live format on this server. Add it under Models and choose a Live API format first.');
       if(patch.backend&&(after!=='gpt-live'||!backendsOf(c).includes(patch.backend)))throw Error('The tools backend must be a Responses model of this server, and only Azure gpt-live uses one.');
-      if(after!==before){if(patch.voice===undefined)delete live.voice;delete live.transcribe;}
+      if(patch.transcribe&&after!=='realtime')throw Error('Only OpenAI Realtime uses a transcription model.');
+      if(after!==before){if(patch.voice===undefined)delete live.voice;if(patch.transcribe===undefined)delete live.transcribe;}
       settings.save(next);
       return view(settings.get(id));
     },
