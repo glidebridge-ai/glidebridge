@@ -32,6 +32,11 @@ export function measured(usage) {
   const cached=usage.input_tokens_details?.cached_tokens;
   return {input:usage.input_tokens,output:usage.output_tokens,cached:Number.isSafeInteger(cached)?cached:null};
 }
+// Opaque provider state (Anthropic thinking blocks) kept with the tool events of one model turn. Stored unchanged (a signature covers it), never shown, never part of a summary; too large = dropped.
+function cleanCarry(carry){
+  if(!carry||typeof carry!=='object'||Array.isArray(carry)||typeof carry.provider!=='string')return undefined;
+  try{return JSON.stringify(carry).length<=65536?carry:undefined;}catch{return undefined;}
+}
 function cleanCall({name,call_id,arguments:args}) {
   const data=JSON.parse(args);
   const scrub=o=> {for (const [k,v] of Object.entries(o)) {if (typeof v==='string') o[k]=safeText(v);else if(v&&typeof v==='object')scrub(v);}};
@@ -742,7 +747,7 @@ export class Assistant {
       const offered=allowed();
       const toolNames=new Set(offered.flatMap(ns=>ns.tools.map(tool=>tool.name)));
       const input=[{role:'developer',content:instructions(worker,{shellWeb:worker||model.webSearchPotential!==true})},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
-        ...toInput(history.current,{currentCalls,toolNames,allowPaths:!worker,
+        ...toInput(history.current,{carry:true,currentCalls,toolNames,allowPaths:!worker,
           loadMedia:!worker&&model.images&&this.mediaStore?(id=>this.mediaStore.get(id)):null}),
         ...(this.mediaStore?[]:attached)];
       signal.throwIfAborted();
@@ -779,6 +784,9 @@ export class Assistant {
       usage=measured(result.usage);
       if(!worker){this.draft=null;this.state.usage=usage;}
       const calls=result.calls??[];
+      const carry=cleanCarry(result.carry);
+      // The first call of a model turn holds the state; the other calls of the same turn only point to it.
+      const carryOf=call=>carry?{carry:call===calls[0]?carry:{same:true}}:{};
       // Hands-free only: the model decided the phrase was not for it. Keep the marker in history for context, but show no reply.
       const ignored=!worker&&!calls.length&&spoken?.spokenAt!=null&&result.text?.trim()===notForMe;
       if(ignored){
@@ -811,7 +819,7 @@ export class Assistant {
         const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history',ask:'Question',ask_close:'Close question'})[name]??name;
         report(preview);
         let value='',failed=false,recoverable=false,staleCode,recoveryAnchor;
-        const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call)}));
+        const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call),...carryOf(call)}));
         try {
           if(name==='history') value=JSON.stringify(history.read(args.segment,args.offset));
           else if(name==='powershell'){

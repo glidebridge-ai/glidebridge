@@ -195,7 +195,7 @@ export class RequestTrace{
         {call,length:input.length,items:lookup,route,model:payload.model,tools:hashItem(tools),
           instructions:hashItem(payload.instructions)}:null;
       const detail=indices(input.length,ITEMS);
-      const written=this.append(state,{event:'request',call,route:['siwc-http-v1','openai-chat-v1','offline'].includes(route)?route:undefined,requestKind:kinds.has(requestKind)?requestKind:undefined,
+      const written=this.append(state,{event:'request',call,route:['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','offline'].includes(route)?route:undefined,requestKind:kinds.has(requestKind)?requestKind:undefined,
         prefix:baseline?compare(state.previous,baseline):undefined,
         model:slug(payload.model),options:{reasoning:effort(payload.reasoning?.effort),stream:typeof payload.stream==='boolean'?payload.stream:undefined,
           store:typeof payload.store==='boolean'?payload.store:undefined,

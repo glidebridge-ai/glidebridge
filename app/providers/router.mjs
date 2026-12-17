@@ -1,8 +1,19 @@
 import catalog from '../capabilities.json' with {type:'json'};
 import {describe} from '../provider.mjs';
 import {safeText} from '../history.mjs';
-import {ProviderError} from './common.mjs';
+import {ProviderError,plainInput} from './common.mjs';
 import {createChatCompletions,ROUTE as CHAT_ROUTE} from './chat-completions.mjs';
+import {createResponses,ROUTE as RESPONSES_ROUTE} from './openai-responses.mjs';
+import {createAnthropic,ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
+
+// Per kind: the adapter, its route id (diag and trace allowlists) and its capabilities.json section.
+const KINDS={
+  'openai-chat':{create:createChatCompletions,route:CHAT_ROUTE,section:'openai-chat'},
+  'openai-responses':{create:createResponses,route:RESPONSES_ROUTE,section:'openai-api'},
+  anthropic:{create:createAnthropic,route:ANTHROPIC_ROUTE,section:'anthropic'}
+};
+// Opaque provider state (`_carry`) is read only by the Anthropic adapter; ChatGPT and the other adapters see plain items.
+const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,input:plainInput(options.input)}:options;
 
 // The one provider object the engine sees: the ChatGPT provider plus the user's configured providers.
 // ChatGPT model IDs stay bare; every other ID is `providerId/remoteId`. Routing is a table lookup, never string parsing.
@@ -13,7 +24,7 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
   const adapterFor=config=>{
     const key=JSON.stringify(config),cached=made.get(config.id);
     if(cached?.key===key)return cached.adapter;
-    const adapter=createChatCompletions({config,getKey:()=>settings.getKey(config.id),fetch});
+    const adapter=KINDS[config.kind].create({config,getKey:()=>settings.getKey(config.id),fetch});
     made.set(config.id,{key,adapter});return adapter;
   };
   const enabled=()=>settings.list().filter(p=>p.enabled);
@@ -32,11 +43,12 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     if(config.auth==='key'&&!settings.hasKey(config.id))return {status:{...status,status:'no-key'},models:[]};
     try{
       const adapter=adapterFor(config),listed=await adapter.models();
+      const kind=KINDS[config.kind];
       const models=listed.filter(m=>!config.models[m.remoteId]?.hidden).map(m=>{
         const override=config.models[m.remoteId]??{};
         const {label,hidden,...caps}=override;
-        return {...describe({slug:m.remoteId,displayName:label??m.label,context:m.context},catalog['openai-chat'],caps),
-          id:config.id+'/'+m.remoteId,remoteId:m.remoteId,provider:config.id,providerLabel:config.label,route:CHAT_ROUTE};
+        return {...describe({slug:m.remoteId,displayName:label??m.label,context:m.context},catalog[kind.section],caps),
+          id:config.id+'/'+m.remoteId,remoteId:m.remoteId,provider:config.id,providerLabel:config.label,route:kind.route};
       });
       return {status:{...status,status:'ok',count:models.length},models,adapter};
     }catch(err){return {status:{...status,status:'error',error:failure(err)},models:[]};}
@@ -70,11 +82,11 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       if(!entry){
         // A model the last listing did not contain: only a bare ID can still be a ChatGPT model.
         if(String(options.model).includes('/'))throw new ProviderError('model_not_found','That model is not available. Refresh the connection and choose another.');
-        const result=await chatgpt.run(options);return {...result,route:result.route??'siwc-http-v1'};
+        const result=await chatgpt.run(withoutCarry(options));return {...result,route:result.route??'siwc-http-v1'};
       }
-      if(entry.chatgpt){const result=await chatgpt.run(options);return {...result,route:result.route??'siwc-http-v1'};}
+      if(entry.chatgpt){const result=await chatgpt.run(withoutCarry(options));return {...result,route:result.route??'siwc-http-v1'};}
       const {requestKind,traceSessionId}=options;
-      return entry.adapter.run({...options,model:entry.remoteId,webSearch:false,
+      return entry.adapter.run({...(entry.route===ANTHROPIC_ROUTE?options:withoutCarry(options)),model:entry.remoteId,webSearch:false,
         onTraceRequest:payload=>trace?.begin(payload,{sessionId:traceSessionId,requestKind,route:entry.route})});
     },
     // "Test" in the settings: list the models of one saved provider. Throws our own error text.

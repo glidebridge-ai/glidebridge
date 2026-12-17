@@ -10,7 +10,7 @@ function replayableCall(call, names, currentCalls) {
 }
 // A closed call/output pair remains in the same position and form across turns
 // as long as its tool is still offered. Never reconstruct missing calls or media.
-export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=null,loadMedia=null}={}) {
+export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=null,loadMedia=null,carry=false}={}) {
   const input=[], replayed=new Set();
   let spoken=false;
   if (record.previous) input.push(untrusted('prior summary',{segment:record.previous,summary:record.summary}));
@@ -39,7 +39,8 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
     else if(e.role==='skill'&&e.skill)input.push(untrusted('explicitly selected local skill for the preceding user message',e.skill));
     else if(e.role==='tool'&&replayableCall(e.call,toolNames,currentCalls)&&!replayed.has(e.call.call_id)) {
       replayed.add(e.call.call_id);
-      input.push(e.call,{type:'function_call_output',call_id:e.call.call_id,output:JSON.stringify({untrusted_result:e.text})});
+      // `_carry` is opaque provider state for the adapter that wrote it (the router strips it for every other route); it is never counted in estimates.
+      input.push(carry&&e.carry&&typeof e.carry==='object'?{...e.call,_carry:e.carry}:e.call,{type:'function_call_output',call_id:e.call.call_id,output:JSON.stringify({untrusted_result:e.text})});
     } else input.push(untrusted(e.role,e.text));
   }
   return input;
@@ -63,7 +64,7 @@ export async function compactIfNeeded({history,provider,model,reasoning,threshol
   const events=current.events;
   let keep=0, size=0;
   for(const e of events.slice(-6).reverse()) {
-    const cost=tokenEstimate(e);
+    const cost=tokenEstimate({...e,carry:undefined});
     if (keep>=1 && (cost+size>budget*.24||keep>=events.length-1)) break;
     if (cost>budget*.45 && e.role!=='user') break;
     keep++; size+=cost;

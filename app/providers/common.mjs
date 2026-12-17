@@ -42,6 +42,24 @@ export function normalizeUsage(u){
     ...(cached!==undefined&&cached<=input?{input_tokens_details:{cached_tokens:cached}}:{}),
     ...(reasoning!==undefined?{output_tokens_details:{reasoning_tokens:reasoning}}:{})};
 }
+// Responses usage (OpenAI key route) is already in the canonical shape; copy only the known whole-number fields.
+export function responsesUsage(u){
+  const input=count(u?.input_tokens),output=count(u?.output_tokens);
+  if(input===undefined||output===undefined)return undefined;
+  const cached=count(u.input_tokens_details?.cached_tokens),reasoning=count(u.output_tokens_details?.reasoning_tokens);
+  return {input_tokens:input,output_tokens:output,
+    ...(cached!==undefined&&cached<=input?{input_tokens_details:{cached_tokens:cached}}:{}),
+    ...(reasoning!==undefined?{output_tokens_details:{reasoning_tokens:reasoning}}:{})};
+}
+// Anthropic reports the cached part of the prompt apart from input_tokens; the canonical input_tokens is the whole prompt.
+export function anthropicUsage(start,delta){
+  const input=count(start?.input_tokens),output=count(delta?.output_tokens)??count(start?.output_tokens);
+  if(input===undefined||output===undefined)return undefined;
+  const read=count(start.cache_read_input_tokens)??0,made=count(start.cache_creation_input_tokens)??0,total=input+read+made;
+  return {input_tokens:total,output_tokens:output,...(read>0?{input_tokens_details:{cached_tokens:read}}:{})};
+}
+// Input items carry opaque provider state (`_carry`) only for the adapter that wrote it; every other route sees plain items.
+export const plainInput=input=>Array.isArray(input)?input.map(item=>item&&typeof item==='object'&&'_carry' in item?(({_carry,...rest})=>rest)(item):item):input;
 // One request: no redirects (a redirect could forward the body), no retries, a 180 s deadline on headers and body. Returns the open response.
 export async function send({fetch,url,method='POST',headers={},body,signal,timeout=180000,label,sentReasoning=false}){
   const guard=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(timeout)]);
