@@ -126,6 +126,17 @@ test('step limit: 24 steps per spoken request, reset by the next final transcrip
   assert.equal(r.ran.length,25);
   r.s.end();
 });
+test('step limit: calls that keep coming after the refusal end the session (reason limit, code step-limit); nothing more runs or is sent',async()=>{
+  const r=await started();
+  for(let i=0;i<24;i++){await turn(r,[call('powershell',{command:'a'},'s'+i)]);await until(()=>r.results.length===i+1,'step '+i);}
+  await turn(r,[call('powershell',{command:'a'},'s24')]);await until(()=>r.results.length===25,'refused');
+  await turn(r,[call('powershell',{command:'a'},'s25')]);await until(()=>r.endedWith.length===1,'ended');
+  assert.deepEqual([r.endedWith[0].reason,r.endedWith[0].code],['limit','step-limit']);
+  assert.equal(r.results.length,25,'no results after the end');assert.equal(r.ran.length,24);assert.ok(r.claimed.includes('s25'));
+  assert.match(r.records.at(-1).text,/^Live session ended: step limit reached, /);
+  assert.deepEqual([r.diag.at(-1).phase,r.diag.at(-1).code],['end','step-limit']);
+  assert.equal(r.closedWith,1000);
+});
 test('barge-in: speaker cut, server told what was heard, the rest of that item dropped, a running call is soft-aborted and the model is not asked',async()=>{
   const r=await started();
   r.played={playedMs:700,itemPlayed:650,itemId:'it1'};

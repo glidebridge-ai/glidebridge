@@ -27,12 +27,27 @@ test('chat check: one short non-streamed request with one unused tool; the limit
   const [first]=calls;
   assert.equal(first.url,'http://127.0.0.1:1/v1/chat/completions');assert.equal(first.method,'POST');
   assert.equal(first.headers.authorization,'Bearer key-12345678');
-  assert.deepEqual([first.body.model,first.body.stream,first.body.max_tokens,first.body.tool_choice,first.body.tools.length,first.body.tools[0].function.name],['m',false,16,'auto',1,'glidebridge_check']);
+  assert.deepEqual([first.body.model,first.body.stream,first.body.tool_choice,first.body.tools.length,first.body.tools[0].function.name],['m',false,'auto',1,'glidebridge_check']);
+  assert.equal('max_tokens' in first.body,false,'no reply limit unless run() would send one');
+  assert.equal('max_completion_tokens' in first.body,false);
   assert.deepEqual(first.body.messages,[{role:'user',content:'Reply with OK.'}]);
   await make({models:{m:{tools:false,maxOutputParam:'max_completion_tokens'}}}).check({model:'m'});
   assert.equal(calls[1].body.max_completion_tokens,16);assert.equal('max_tokens' in calls[1].body,false);assert.equal('tools' in calls[1].body,false);assert.equal('tool_choice' in calls[1].body,false);
   await make({options:{maxTokensParam:'max_completion_tokens'}}).check({model:'m'});
   assert.equal(calls[2].body.max_completion_tokens,16);
+  // A per-model limit with no name: run() sends max_tokens, so the check does too.
+  await make({models:{m:{maxOutput:1000}}}).check({model:'m'});
+  assert.equal(calls[3].body.max_tokens,16);
+});
+
+test('chat check: a reasoning model that refuses max_tokens (OpenAI or Azure) is not reported as the wrong API format',async()=>{
+  const refusal=JSON.stringify({error:{message:"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",type:'invalid_request_error',param:'max_tokens',code:'unsupported_parameter'}});
+  const {fetch}=recorder((url,body)=>'max_tokens' in body?new Response(refusal,{status:400}):ok());
+  const make=(over={})=>createChatCompletions({config:{id:'az',label:'AZ',baseURL:'https://res.openai.azure.com/openai/v1',remote:true,auth:'key',headerStyle:'api-key',options:{},...over},getKey:()=>'az-key-12345678',fetch});
+  assert.deepEqual(await make().check({model:'gpt-5-mini'}),{code:'works',status:200});
+  // Even when a limit name is set by hand, the refused parameter is an error, never wrong-format.
+  assert.deepEqual(await make({models:{'gpt-5-mini':{maxOutputParam:'max_tokens'}}}).check({model:'gpt-5-mini'}),{code:'error',status:400});
+  assert.equal(checkCode(400,refusal),'error');
 });
 
 test('responses and anthropic check: their own paths, limits and key headers',async()=>{
@@ -53,7 +68,8 @@ test('responses and anthropic check: their own paths, limits and key headers',as
 test('result codes: the table, and the server text is never in the result',async()=>{
   const table=[[200,'','works'],[204,'','works'],[401,'','auth'],[403,'','auth'],[429,'','rate-limit'],[400,'tools are not allowed','no-tools'],[422,'bad function schema','no-tools'],
     [404,'','not-deployed'],[400,'{"code":"DeploymentNotFound"}','not-deployed'],[400,'model_not_found','not-deployed'],[400,'The chatCompletion operation does not work with the specified model','wrong-format'],
-    [400,'This is unsupported','wrong-format'],[405,'','wrong-format'],[400,'something else','error'],[500,'','error'],[418,'','error']];
+    [400,'This is unsupported','wrong-format'],[405,'','wrong-format'],[400,'something else','error'],[500,'','error'],[418,'','error'],
+    [400,'Unsupported parameter: max_tokens','error'],[400,'Unrecognized request argument supplied: tools','no-tools']];
   for(const [status,body,code] of table)assert.equal(checkCode(status,body),code,status+' '+body);
   const secret='SECRET-ECHO-OF-THE-PROMPT';
   const result=await probe({fetch:async()=>new Response('tool '+secret,{status:400}),url:'http://127.0.0.1:1/x',headers:{},body:{}});
@@ -93,6 +109,49 @@ test('router.check: one at a time, at most 50, results kept in memory, no retry,
   assert.match(calls.at(-1).url,/\/responses$/);assert.equal(second.results[0].code,'works');
   await assert.rejects(router.check('gw',['bad name']),/not valid/);
   await assert.rejects(router.check('missing'),/does not exist/);
+});
+
+test('router.check: a change or removal of the server stops the check; the rest is not checked; a new key never goes to the old address',async t=>{
+  const s=store(temp(t));
+  s.save({id:'gw',preset:'litellm',label:'GW',baseURL:'http://127.0.0.1:4000/v1',auth:'key',modelMode:'chosen',models:{a:{added:true},b:{added:true},c:{added:true}}});
+  s.setKey('gw','sk-old-key-1234');
+  let edit=null;
+  const {calls,fetch}=recorder(async()=>{const e=edit;edit=null;e?.();return ok();});
+  const router=createRouter({chatgpt,settings:s,fetch});
+  edit=()=>{s.save({...s.get('gw'),baseURL:'http://127.0.0.1:4001/v1'});s.setKey('gw','sk-new-key-5678');};
+  const r=await router.check('gw');
+  assert.deepEqual([r.count,r.notChecked,r.stopped],[1,2,'changed']);
+  assert.equal(calls.length,1,'no request after the change');
+  assert.ok(calls.every(c=>!JSON.stringify(c.headers).includes('sk-new-key')));
+  assert.equal(router.checkResults()['gw/b'],undefined,'not checked is not a result');
+  s.save({id:'gw2',preset:'ollama',label:'GW2',baseURL:'http://127.0.0.1:11434/v1',auth:'none',modelMode:'chosen',models:{a:{added:true},b:{added:true}}});
+  edit=()=>s.remove('gw2');
+  const gone=await router.check('gw2');
+  assert.deepEqual([gone.count,gone.notChecked,gone.stopped],[1,1,'changed']);
+});
+
+test('router.check: Stop check and the deadline end the check early; finished results are kept',async t=>{
+  const s=store(temp(t));
+  s.save({id:'gw',preset:'ollama',label:'GW',baseURL:'http://127.0.0.1:11434/v1',auth:'none',modelMode:'chosen',models:{a:{added:true},b:{added:true},c:{added:true}}});
+  const controller=new AbortController();
+  const router=createRouter({chatgpt,settings:s,fetch:async()=>{controller.abort();return ok();}});
+  const r=await router.check('gw',undefined,{signal:controller.signal});
+  assert.deepEqual([r.count,r.works,r.notChecked,r.stopped],[1,1,2,'cancelled']);
+  const hang=(url,init)=>new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(Error('aborted'))));
+  const slow=createRouter({chatgpt,settings:s,fetch:hang});
+  const d=await slow.check('gw',undefined,{signal:AbortSignal.any([new AbortController().signal,AbortSignal.timeout(20)])});
+  assert.deepEqual([d.count,d.notChecked,d.stopped],[0,3,'deadline']);
+});
+
+test('router: the cached adapters of a removed or changed server are dropped',async t=>{
+  const s=store(temp(t));
+  for(const id of ['a1','b1'])s.save({id,preset:'ollama',label:id,baseURL:'http://127.0.0.1:11434/v1',auth:'none',modelMode:'chosen',models:{m:{added:true}}});
+  const router=createRouter({chatgpt,settings:s,fetch:async()=>ok()});
+  await router.models();
+  assert.deepEqual(router.cachedAdapters().sort(),['a1|chat','b1|chat']);
+  s.remove('b1');s.save({...s.get('a1'),enabled:false});
+  await router.models();
+  assert.deepEqual(router.cachedAdapters(),[],'removed and changed (disabled) servers keep no adapter');
 });
 
 test('router.check: a server with a key needs one; a Live entry goes to the Live check and never to chat',async t=>{
@@ -159,6 +218,13 @@ test('runtime warnings: a 404 or 400 in normal use marks the model; a later succ
 test('wiring: the main case is guarded, the diagnostics keep counts only, the UI labels are ours',()=>{
   const main=readFileSync(new URL('../app/main.mjs',import.meta.url),'utf8'),ui=readFileSync(new URL('../ui/ui.js',import.meta.url),'utf8');
   assert.ok(main.includes("case 'checkModels'")&&main.includes("stage:'provider-check'")&&main.includes('providerBusy'));
+  // No server edit or key change while a list, add or Check runs; Stop check, Stop and quit abort it; an overall deadline.
+  assert.match(main,/if\(providerBusy&&\['saveProvider','removeProvider','setProviderKey','clearProviderKey'\]\.includes\(name\)\)throw/);
+  assert.match(main,/case 'setLive':\r?\n\s*if\(providerBusy&&/);
+  assert.match(main,/case 'stopCheck':/);assert.match(main,/const CHECK_DEADLINE_MS=120000;/);
+  assert.match(main,/AbortSignal\.any\(\[control\.signal,AbortSignal\.timeout\(CHECK_DEADLINE_MS\)\]\)/);
+  assert.match(main.slice(main.indexOf('function stop('),main.indexOf('function stop(')+800),/checkControl\?\.abort\(\)/);
+  assert.ok(ui.includes("'Stop check'")&&ui.includes("app.call('stopCheck')"));
   for(const text of ['Works','Not found on this server (not deployed?)','This model does not take this API format','Key refused','Busy (rate limit). Try later.','Works without tools only. Turn off tools for this model.','It can cost a few tokens'])assert.ok(ui.includes(text),text);
   assert.doesNotMatch(ui.slice(ui.indexOf('// Model servers (#17)'),ui.indexOf('function renderSessions()')),/innerHTML/);
 });

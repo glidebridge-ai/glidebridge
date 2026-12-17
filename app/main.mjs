@@ -51,10 +51,12 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let providerBusy=false,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null,liveFactory=null;
+let providerBusy=false,checkControl=null,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null,liveFactory=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
+// Check (E6): the whole press ends after this time; models not reached are "not checked".
+const CHECK_DEADLINE_MS=120000;
 const defaultHotkey='Ctrl+Alt+Backspace';
 const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
 const shortcutPath=join(base,'shortcut.json');
@@ -114,6 +116,8 @@ function stop({restore=true}={}){
   // send earlier queued keyboard input into Glidebridge.
   assistant?.stop({quiet:checkingDevice===true});
   assistant?.provider.cancelSignIn();
+  // A running Check stops too (Stop, quit).
+  checkControl?.abort();
   if(hadWidget){
     hideWidget({restore:false});
     if(restore&&!quitting){
@@ -405,11 +409,15 @@ async function request(name,p={}) {
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
     // Add a model by URL: only reads the text. No request, no key, nothing saved.
     case 'parseModelURL':return parseModelURL(p.url,providerSettings.list());
+    // Stop check: allowed at any time; only aborts a running Check.
+    case 'stopCheck':{const running=Boolean(checkControl);checkControl?.abort();return {stopped:running};}
     case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':case 'listServerModels':case 'addModelByURL':case 'checkModels':{
       if(name==='providers')return providerSettings.publicView();
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
       // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
       const changed=r=>{assistant.refreshLive();assistant.push();return r;};
+      // While a list, add or Check runs, the server and its key stay as they are (a Check must never send a new key to an old address).
+      if(providerBusy&&['saveProvider','removeProvider','setProviderKey','clearProviderKey'].includes(name))throw Error('A server check or list is running. Wait for it, or press Stop check.');
       if(name==='saveProvider')return changed(providerSettings.save(p));
       if(name==='removeProvider')return changed(providerSettings.remove(p.id));
       if(name==='setProviderKey')return changed(providerSettings.setKey(p.id,p.key));
@@ -420,7 +428,11 @@ async function request(name,p={}) {
         providerBusy=true;
         try{
           if(name==='checkModels'){
-            const result=await router.check(p.id,p.models);
+            // One cancel per Check (Stop check, Close of Preferences, Stop, quit) and an overall deadline.
+            const control=new AbortController();checkControl=control;
+            let result;
+            try{result=await router.check(p.id,p.models,{signal:AbortSignal.any([control.signal,AbortSignal.timeout(CHECK_DEADLINE_MS)])});}
+            finally{if(checkControl===control)checkControl=null;}
             assistant.diagnostics?.record({stage:'provider-check',count:result.count,works:result.works,failed:result.failed});
             assistant.push();
             return result;
@@ -460,7 +472,10 @@ async function request(name,p={}) {
       return result;
     }
     case 'answerAsk':return assistant.answerAsk(p);
-    case 'setLive':return assistant.setLive(p);
+    // The Live model, voice and tools backend are saved in the server settings, so they wait for a running list, add or Check.
+    case 'setLive':
+      if(providerBusy&&p&&(p.model!==undefined||p.voice!==undefined||p.backend!==undefined))throw Error('A server check or list is running. Wait for it, or press Stop check.');
+      return assistant.setLive(p);
     case 'listSkills':return scanSkills();
     case 'selectSkill':
       if(typeof p.id!=='string'||typeof p.on!=='boolean')throw Error('Invalid skill selection.');

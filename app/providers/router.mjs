@@ -24,6 +24,13 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     const adapter=FORMATS[format].create({config:view,getKey:()=>settings.getKey(server.id),fetch,now});
     made.set(slot,{key,adapter});return adapter;
   };
+  // Drops the cached adapters of a removed server, or of a server whose address, key header or settings changed.
+  const prune=()=>{
+    for(const [slot,{key}] of made){
+      const at=slot.lastIndexOf('|'),server=settings.get(slot.slice(0,at)),format=slot.slice(at+1);
+      if(!server||JSON.stringify(viewFor(server,format))!==key)made.delete(slot);
+    }
+  };
   // Servers with no chat format (Google Gemini, Live only) never appear in the model list and do not count as another chat provider.
   const enabled=()=>settings.list().filter(p=>p.enabled&&PRESETS[p.preset]&&hasChat(PRESETS[p.preset]));
   const failure=err=>safeText(err?.message||'The provider is not available.').slice(0,200);
@@ -68,6 +75,7 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     hasOthers:()=>enabled().length>0,
     statuses:()=>statuses,
     async models(){
+      prune();
       const [first,...rest]=await Promise.all([chatgptModels(),...enabled().map(providerModels)]);
       const next=new Map(),all=[];
       for(const m of first.models){next.set(m.id,{chatgpt:true});all.push(m);}
@@ -108,6 +116,7 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     checkResults:()=>Object.fromEntries(checks),
     warnings:()=>Object.fromEntries([...warns].map(([k,v])=>[k,v.code])),
     // Check (E6): one tiny request per model, one after the other, at most 50 per press. No retry and no format switching.
+    // The server is read again before every request: if it changed or was removed, or the press was cancelled or ran out of time, the check stops and the rest is "not checked".
     async check(id,remoteIds,{signal}={}){
       const config=settings.get(id);
       if(!config)throw Error('That provider does not exist.');
@@ -115,15 +124,20 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const wanted=Array.isArray(remoteIds)&&remoteIds.length?remoteIds:Object.entries(config.models).filter(([,e])=>!e.hidden).map(([k])=>k);
       const names=[...new Set(wanted)];
       if(!names.every(n=>typeof n==='string'&&MODEL_NAME.test(n)))throw Error('A model name is not valid.');
-      const list=names.slice(0,MAX_CHECK),results=[];
+      prune();
+      const list=names.slice(0,MAX_CHECK),results=[],same=JSON.stringify(config);
+      let stopped;
+      const why=()=>signal?.reason?.name==='TimeoutError'?'deadline':'cancelled';
       for(const name of list){
-        signal?.throwIfAborted?.();
-        const format=config.models[name]?.format??config.defaultFormat;
+        if(signal?.aborted){stopped=why();break;}
+        const current=settings.get(id);
+        if(!current||JSON.stringify(current)!==same||(config.auth==='key'&&!settings.hasKey(id))){stopped='changed';break;}
+        const format=current.models[name]?.format??current.defaultFormat;
         let result;
         try{
-          result=CHAT_FORMATS.has(format)?await adapterFor(config,format).check({model:name,signal}):live?await live.check(id,name,format,{signal}):{code:'error'};
+          result=CHAT_FORMATS.has(format)?await adapterFor(current,format).check({model:name,signal}):live?await live.check(id,name,format,{signal}):{code:'error'};
         }catch(err){
-          if(err?.code==='cancelled')throw err;
+          if(err?.code==='cancelled'||signal?.aborted){stopped=why();break;}
           result={code:err?.code==='auth'?'auth':'error'};
         }
         const key=id+'/'+name;
@@ -131,8 +145,11 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
         if(result.code==='works')warns.delete(key);
         results.push({remoteId:name,code:result.code,...(result.status?{status:result.status}:{})});
       }
-      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>r.code!=='works').length,truncated:names.length>MAX_CHECK};
+      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>r.code!=='works').length,truncated:names.length>MAX_CHECK,
+        notChecked:list.length-results.length,...(stopped?{stopped}:{})};
     },
+    // For tests: the cached adapter slots (`serverId|format`).
+    cachedAdapters:()=>[...made.keys()],
     // "Test" in the settings: list the models of one saved provider. Throws our own error text.
     async test(id){
       const config=settings.get(id);

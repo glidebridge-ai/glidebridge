@@ -24,6 +24,8 @@ export function checkCode(status,body=''){
   if(status===401||status===403)return 'auth';
   if(status===429)return 'rate-limit';
   if((status===400||status===422)&&/tool|function/i.test(body))return 'no-tools';
+  // A refused parameter (for example max_tokens on a reasoning model) says nothing about the API format.
+  if((status===400||status===422)&&/unsupported.parameter|unsupported_parameter|unknown.parameter|unrecognized request argument/i.test(body))return 'error';
   if(status===404||/DeploymentNotFound|model_not_found|does not exist/i.test(body))return 'not-deployed';
   if(status===405||status===400&&/operation.*not supported|does not work with|unsupported|not supported for this/i.test(body))return 'wrong-format';
   return 'error';
