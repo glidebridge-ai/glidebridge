@@ -1,6 +1,7 @@
 // MODIFIED BY GLIDEBRIDGE. Local modifications under the included SIWC Noncommercial License v1.
 // Adds inline PNG and JPEG inputs, namespaced function tools, call records (also from output_item.done when the completed output is empty) and measured usage for desktop tasks.
 // Also sends reasoning:{effort} only for an allowlisted options.reasoning and maps a refused level to reasoning_unsupported.
+// Also forwards tool-call progress (start, argument pieces, end) to an optional options.onToolDelta; the returned calls stay the only authority.
 import OpenAI from "openai";
 import { apiError, ChatGPTError, isObject } from "./errors.js";
 const SEARCH_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-sol"]);
@@ -141,12 +142,25 @@ export async function streamResponse(accessToken, options, signal) {
         let text = "";
         // Glidebridge: some models stream finished items but send response.completed with an empty output list.
         const doneItems = [];
+        // Glidebridge: tool-call progress for the caller ({kind:start|args|end, index, callId, name, delta}). A listener error never breaks the stream.
+        const itemIndex = new Map();
+        const indexOf = event => Number.isSafeInteger(event.output_index) ? event.output_index : itemIndex.get(event.item_id) ?? -1;
+        const toolEvent = detail => { try { options.onToolDelta?.(detail); } catch {} };
+        const ownCall = item => isObject(item) && item.type === "function_call" && (item.namespace === undefined || item.namespace === "glidebridge");
         for await (const event of result.data) {
             requestSignal.throwIfAborted();
             if (!isObject(event))
                 continue;
             if (event.type === "response.output_item.done" && isObject(event.item) && doneItems.length < 256)
                 doneItems.push(event.item);
+            if (event.type === "response.output_item.added" && ownCall(event.item)) {
+                if (typeof event.item.id === "string" && itemIndex.size < 256) itemIndex.set(event.item.id, indexOf(event));
+                toolEvent({ kind: "start", index: indexOf(event), callId: event.item.call_id, name: event.item.name });
+            }
+            else if (event.type === "response.function_call_arguments.delta" && typeof event.delta === "string" && event.delta)
+                toolEvent({ kind: "args", index: indexOf(event), delta: event.delta });
+            else if (event.type === "response.output_item.done" && ownCall(event.item))
+                toolEvent({ kind: "end", index: indexOf(event), callId: event.item.call_id, name: event.item.name });
             if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
                 text += event.delta;
                 if (text.length > 16 * 1024 * 1024)

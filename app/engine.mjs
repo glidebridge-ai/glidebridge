@@ -2,9 +2,10 @@ import {randomUUID} from 'node:crypto';
 import {existsSync,readFileSync,readdirSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {isDeepStrictEqual} from 'node:util';
 import {event,History,atomic,safeText} from './history.mjs';
 import {decode,toolset,instructions,notForMe} from './tools.mjs';
-import {runBatch,canReobserveAbsentEffect,takeoverText} from './batch.mjs';
+import {runBatch,stepFeed,validateBatch,canReobserveAbsentEffect,takeoverText} from './batch.mjs';
 import {compactIfNeeded,toInput,untrusted} from './context.mjs';
 import {EFFORTS,effort,levelFor} from './reasoning.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
@@ -94,6 +95,30 @@ function reasoningChoices(v){
 const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
   typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
 const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
+// #18 One desktop_batch call whose steps start while the model still writes it (preference streamSteps). Only steps that passed the
+// batch rules reach the runner (stepFeed). claim() records the call ID before the first step is handed over. cancel() works only
+// while no step was taken: then nothing ran and the normal path handles the finished call.
+function streamedBatch({callId,index,frame,signal,clock,claim,run}){
+  const feed=stepFeed({frame,signal}),results=[];
+  let taken=0,cancelled=false,firstAt=null;
+  const source={
+    async next(){
+      const n=await feed.next();
+      if(n.done)return n;
+      if(cancelled)throw Error('Streaming was cancelled before the first step.');
+      if(!taken){claim();firstAt=clock();}
+      taken++;return n;
+    },
+    rest:()=>feed.rest(),
+    get total(){return feed.total;}
+  };
+  const promise=run(source,results);
+  promise.catch(()=>{});
+  return {callId,index,frame,feed,promise,results,get taken(){return taken;},get firstAt(){return firstAt;},
+    cancel(reason){if(!taken)cancelled=true;feed.fail(reason);return promise;}};
+}
+const readable=call=>{try{cleanCall(call);return true;}catch{return false;}};
+const sentList=results=>results.filter(r=>r.dispatch==='sent').map(r=>r.index+' ('+r.kind+')').join(', ');
 export class Assistant {
   constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
     this.onVoiceStop=onVoiceStop;
@@ -129,9 +154,11 @@ export class Assistant {
     this.provider={...provider,run:async request=>{
       let current=request,streamed=false;
       const onDelta=request.onDelta&&(piece=>{streamed=true;request.onDelta(piece);});
+      // #18: a tool call that started streaming counts as output too (its desktop steps may already run).
+      const onToolDelta=request.onToolDelta&&(e=>{streamed=true;request.onToolDelta(e);});
       for(;;){
         if(current.reasoning&&this.reasoningRefused.has(current.model)){const {reasoning,...rest}=current;current=rest;}
-        try{return await once(onDelta?{...current,onDelta}:current);}
+        try{return await once({...current,...(onDelta?{onDelta}:{}),...(onToolDelta?{onToolDelta}:{})});}
         catch(err){
           if(current.reasoning&&err?.code==='reasoning_unsupported'&&!streamed&&!current.signal?.aborted){
             this.reasoningRefused.add(current.model);this.logError('provider-retry',err);continue;
@@ -160,6 +187,8 @@ export class Assistant {
     this.speechTuning=speechTuning(pref.speechTuning);
     // #15: off unless preferences.json says exactly true.
     this.state.spokenReplies=pref.spokenReplies===true;this.state.speaking=false;
+    // #18: off unless preferences.json says exactly true.
+    this.state.streamSteps=pref.streamSteps===true;
     // The chosen speech engine: 'whisper' (on this PC, the default) or the ID of a configured speech server.
     this.state.sttProvider=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
     this.main=null;
@@ -231,7 +260,7 @@ export class Assistant {
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider});
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider});
   }
   record(history,...events){
     history.append(...events);
@@ -340,6 +369,11 @@ export class Assistant {
     if(!on){this.stopSpeaking();this.speechOut?.close?.();}
     else if(this.state.voice==='handsfree')this.openSpeech();
     this.persist();this.push();
+  }
+  // #18 Start desktop steps while the model still writes them. Toggle in Preferences → Desktop; stored only when on. Takes effect with the next request.
+  setStreamSteps(on){
+    requireThat(typeof on==='boolean','Invalid toggle.');
+    this.state.streamSteps=on;this.persist();this.push();
   }
   // Starts the speech helper early so the first reply has no PowerShell start delay. Never throws.
   openSpeech(){
@@ -792,6 +826,55 @@ export class Assistant {
       }
       // Hands-free and workers use low when the model offers it; the main chat uses the user's choice (Auto = nothing sent).
       const reasoning=this.thinking(model,worker||spoken?.spokenAt!=null?'low':'chat');
+      // #18 (preference streamSteps; main chat, image model): when the first call of this response is desktop_batch, its checked steps
+      // may run while the model still writes it. The finished call is reconciled below; without a stream nothing changes.
+      const canStream=!worker&&this.state.streamSteps===true&&canSee(model)&&toolNames.has('desktop_batch');
+      let stream=null,starts=0;
+      const requestAt=this.clock();
+      const onToolDelta=e=>{
+        if(signal.aborted||!e||typeof e!=='object')return;
+        try{
+          if(e.kind==='start'){
+            const id=e.callId;
+            if(++starts===1&&e.name==='desktop_batch'&&frame&&typeof id==='string'&&id&&id.length<=200&&!seen.has(id)){
+              const from=frame;
+              stream=streamedBatch({callId:id,index:e.index,frame:from,signal,clock:this.clock,
+                claim:()=>{history.noteToolIds([id]);seen.add(id);currentCalls.add(id);},
+                run:(source,results)=>runBatch({source,frame:from,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
+                  if(result.dispatch==='sent')mark('first-desktop-input');
+                  if(result.kind==='screenshot'&&result.ok)mark('first-final-view');
+                  results.push(result); // Written to history after the assistant text (settle).
+                }})});
+            }else stream?.feed.fail(Error('Another tool call started. A desktop call must run on its own. No further steps will run.'));
+          }else if(stream&&e.index===stream.index){
+            if(e.kind==='args'&&typeof e.delta==='string')stream.feed.write(e.delta);
+            else if(e.kind==='end')stream.feed.end();
+          }
+        }catch(err){stream?.feed.fail(err);}
+      };
+      // Waits for a streamed batch, puts the pointer back, writes its step notes and records counts and times only (never step text).
+      const settle=async(s,code,respondedAt)=>{
+        const outcome=await s.promise;
+        if(s.taken)this.restoreCursor();
+        const total=outcome.results.length+outcome.unstarted;
+        for(const r of s.results)this.record(history,event('system','Desktop step '+r.index+' of '+total+' ('+r.kind+'): '+r.message+(r.effect&&r.effect!=='none'?' Effect '+r.effect+'.':''),{hidden:true}));
+        const ms=at=>at==null?undefined:Math.max(0,Math.round(at-requestAt));
+        this.diagnostics?.record({stage:'desktop-stream',code,steps:s.feed.accepted.length,sent:outcome.results.filter(r=>r.dispatch==='sent').length,
+          firstStepMs:ms(s.firstAt),responseMs:ms(respondedAt)});
+        return outcome;
+      };
+      // The response failed or stopped while a streamed batch ran. Returns true when a step was handed over: then the turn ends
+      // without any retry (input may have been sent) and the model is told which steps were sent.
+      const abandon=async(s,err)=>{
+        if(!s.taken){await s.cancel(err);await settle(s,'fallback');return false;}
+        s.feed.fail(err);
+        const outcome=await settle(s,signal.aborted?'aborted':'interrupted');
+        frame=null;this.state.desktop=false;
+        const sent=sentList(outcome.results);
+        this.record(history,event('system','A desktop batch started while the model was still writing it, and the response did not complete. '+
+          (sent?'Steps marked sent did happen; never send them again: '+sent+'.':'No step sent input.')+' No further steps ran.',{hidden:true}));
+        return true;
+      };
       const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,...(reasoning?{reasoning}:{}),
         requestKind:worker?'worker':turn===0?'chat':'follow-up',
         onDelta:piece=>{
@@ -799,22 +882,52 @@ export class Assistant {
           if(typeof piece!=='string'||!piece)return;
           if(piece.trim()&&mark('first-text'))this.push();
           draft.text+=piece;this.emit({type:'delta',id:draft.id,text:piece});
-        }});
+        },...(canStream?{onToolDelta}:{})});
       let result;
       // Web search is turned off at most once, so this runs at most twice.
       for(;;){
+        stream=null;starts=0;
         try{result=await request();break;}
         catch(err){
+          const s=stream;stream=null;
+          if(s&&await abandon(s,err))throw err;
           if(signal.aborted)throw err;
           // Search is on by default; an account or model that refuses it must not block ordinary chat. Remember the refusal so later turns do not repeat the failed request.
           if(webSearch&&err?.code==='web_search_unavailable'){this.logError('web-search',err);this.searchRefused.add(model.id);webSearch=false;continue;}
           throw err;
         }
       }
+      const respondedAt=this.clock();
+      if(signal.aborted&&stream){const s=stream;stream=null;await abandon(s,Object.assign(Error('Stopped.'),{code:'aborted'}));}
       signal.throwIfAborted();
       usage=measured(result.usage);
       if(!worker){this.draft=null;this.state.usage=usage;}
       const calls=result.calls??[];
+      // #18 Reconcile a streamed batch with the finished call. It counts as the same batch only when it is the only call, has the same
+      // call ID, passes the full checks and holds exactly the streamed steps. Steps already handed over are never run again.
+      let streamed=null;
+      if(stream){
+        const s=stream;stream=null;
+        if(!s.feed.error&&!s.feed.closed)s.feed.end();
+        const final=calls.find(c=>c.call_id===s.callId&&c.name==='desktop_batch');
+        let same=false;
+        try{if(final&&calls.length===1){const a=decode(final,allowed());validateBatch(a,s.frame);same=s.feed.closed&&!s.feed.error&&isDeepStrictEqual(a.steps,s.feed.accepted);}}catch{}
+        if(!s.taken){await s.cancel(Error('No step was taken while streaming.'));await settle(s,'fallback',respondedAt);}
+        else{
+          if(!same)s.feed.fail(Error('The finished tool call differed from the streamed steps. No further steps will run.'));
+          if(!final||!readable(final)){
+            // No finished call to pair a result with: keep the reply text, tell the model what ran, end the turn.
+            if(result.text?.trim())this.record(history,event('assistant',result.text));
+            const outcome=await settle(s,'bad-response',respondedAt);
+            frame=null;this.state.desktop=false;
+            const sent=sentList(outcome.results);
+            this.record(history,event('system','A desktop batch started while the model was still writing it, but the finished response did not contain that call. '+
+              (sent?'Steps marked sent did happen; never send them again: '+sent+'.':'No step sent input.')+' No further steps ran.',{hidden:true}));
+            throw Error('The finished tool call did not match the desktop steps that already ran. Steps marked sent did happen; never send them again.');
+          }
+          streamed={s,final,same};
+        }
+      }
       const carry=cleanCarry(result.carry);
       // The first call of a model turn holds the state; the other calls of the same turn only point to it.
       const carryOf=call=>carry?{carry:call===calls[0]?carry:{same:true}}:{};
@@ -834,25 +947,35 @@ export class Assistant {
         if(!worker&&spoken?.spokenAt!=null)void this.speakReply(result.text);
         report('');return result.text;
       }
-      requireThat(calls.length<=6 && (!calls.some(c=>visual.has(c.name))||calls.length===1),'A desktop call must run on its own, without other tool calls.');
-      requireThat(!calls.some(c=>questions.has(c.name))||calls.length===1,'A question must run on its own, without other tool calls.');
-      const plan=calls.map(call=>{
-        const args=decode(call,allowed());
-        requireThat(!seen.has(call.call_id),'A repeated call ID was discarded.');
-        seen.add(call.call_id);currentCalls.add(call.call_id);return {call,args};
-      });
+      let plan;
+      if(streamed){
+        // Only the streamed call gets its result; any other call of this response is closed as not run.
+        plan=[{call:streamed.final,streamed}];
+        for(const call of calls)if(call!==streamed.final&&typeof call.call_id==='string'&&call.call_id&&call.call_id.length<=200&&!seen.has(call.call_id)&&readable(call)){
+          seen.add(call.call_id);currentCalls.add(call.call_id);plan.push({call,discarded:true});
+        }
+      }else{
+        requireThat(calls.length<=6 && (!calls.some(c=>visual.has(c.name))||calls.length===1),'A desktop call must run on its own, without other tool calls.');
+        requireThat(!calls.some(c=>questions.has(c.name))||calls.length===1,'A question must run on its own, without other tool calls.');
+        plan=calls.map(call=>{
+          const args=decode(call,allowed());
+          requireThat(!seen.has(call.call_id),'A repeated call ID was discarded.');
+          seen.add(call.call_id);currentCalls.add(call.call_id);return {call,args};
+        });
+      }
       // Persist accepted IDs before dispatch: even a crash after a native side
       // effect but before its result should not permit an identical ID to run.
       history.noteToolIds(plan.map(({call})=>call.call_id));
-      for(const {call,args} of plan) {
-        signal.throwIfAborted();
+      for(const {call,args,streamed,discarded} of plan) {
+        if(!streamed)signal.throwIfAborted(); // A streamed batch is settled and recorded first.
         const {name}=call;
         const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history',ask:'Question',ask_close:'Close question'})[name]??name;
         report(preview);
         let value='',failed=false,recoverable=false,staleCode,recoveryAnchor;
         const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call),...carryOf(call)}));
         try {
-          if(name==='history') value=JSON.stringify(history.read(args.segment,args.offset));
+          if(discarded)value='Not run: a desktop batch of this response already ran while it was streaming, and a desktop call must run on its own. Send this call again if it is still needed.';
+          else if(name==='history') value=JSON.stringify(history.read(args.segment,args.offset));
           else if(name==='powershell'){
             value=await this.windows.shell({command:args.command,cwd,signal:hardSignal});
             this.log('powershell');
@@ -863,7 +986,10 @@ export class Assistant {
             requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
             let outcome;
             try{
-              outcome=await runBatch({args,frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
+              if(streamed){
+                outcome=await settle(streamed.s,streamed.same?undefined:'bad-response',respondedAt);
+                if(!streamed.same&&outcome.status==='complete')outcome={...outcome,status:'failed'};
+              }else outcome=await runBatch({args,frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
                 if(result.dispatch==='sent')mark('first-desktop-input');
                 if(result.kind==='screenshot'&&result.ok)mark('first-final-view');
                 report('Desktop '+result.index+'/'+args.steps.length+' • '+result.kind+(result.ok?'':' stopped'));
@@ -875,6 +1001,7 @@ export class Assistant {
             this.log('desktop-batch',batch.status==='complete'?undefined:paused?'user-active':'interrupted');
             if(batch.shot)mark('first-final-view');else frame=null;
             value=JSON.stringify(batch);
+            if(streamed&&!streamed.same)value+='\nThe finished tool call did not match the steps that ran while it was streaming, so the batch stopped. Steps marked sent did happen: never send them again. Other steps did not run.';
             if(paused){
               // Not a failure: the user took over. The fresh frame (if any) stays usable.
               value+='\n'+(batch.takeover?.message??takeoverText.busy);

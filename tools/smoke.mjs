@@ -175,6 +175,13 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await tab('desktop');
   assert.equal(await sections(),'sec-desktop');
   assert.equal(await run('!document.querySelector("#fps").closest("[hidden]")&&!document.querySelector("#toolSafety").closest("[hidden]")'),true);
+  // #18: "Start desktop steps early" is off by default; turning it on is saved. It stays on, so the demo desktop batch below streams its steps.
+  assert.equal(await run('(()=>{const s=document.getElementById("streamSteps");return !!s&&!s.closest("[hidden]")&&s.checked===false&&document.getElementById("streamStepsHelp").textContent.includes("before the model finishes")})()'),true);
+  assert.equal(agent.state.streamSteps,false);
+  await queryClick('#streamSteps');
+  await until(()=>agent.state.streamSteps===true,'early desktop steps turned on');
+  assert.equal(JSON.parse(readFileSync(agent.settingsPath,'utf8')).streamSteps,true);
+  await until(()=>run('document.getElementById("streamSteps").checked'),'toggle shows the saved value');
   await screen('prefs-desktop');
   await tab('privacy');
   assert.equal(await sections(),'sec-privacy');
