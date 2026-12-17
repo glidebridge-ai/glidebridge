@@ -2,10 +2,11 @@ import { createChatGPT } from '../vendor/siwc/index.js';
 import catalog from './capabilities.json' with { type: 'json' };
 import { effort, effortList } from './reasoning.mjs';
 
-export function describe(model, config = catalog['chatgpt-plan']) {
+// `override` is a per-model user setting of a configured provider (app/providers/settings.mjs); it wins over the catalog.
+export function describe(model, config = catalog['chatgpt-plan'], override = {}) {
   const {slug:id, displayName:label, modalities, context} = model;
   const key = id.replace(/-\d{4}-\d{2}-\d{2}$/, '');
-  const caps = {...config.fallback, ...config.models[key]};
+  const caps = {...config.fallback, ...config.models?.[key], ...override};
   if (Array.isArray(modalities)) caps.images = modalities.includes('image');
   // Thinking levels: the listing first, then the catalog entry, else null (Auto: nothing is sent and the picker is hidden).
   const listed = effortList(model.supportedReasoningLevels), from = listed.length ? {levels:listed,default:model.defaultReasoningLevel} : caps.reasoning;
@@ -42,7 +43,7 @@ export function createProvider({storageDir, safeStorage, shell, trace, chatgpt =
     cancelSignIn:()=>client.cancelSignIn(),
     disconnect:()=>client.disconnect(),
     session:()=>client.getSession(),
-    async models(){return (await client.listModels()).map(m=>describe(m));},
+    async models(){return (await client.listModels()).map(m=>({...describe(m),provider:'chatgpt',route:'siwc-http-v1'}));},
     // Warms the connection only (token refresh, DNS, TLS): at most one model listing per 60 s, errors ignored, no tokens.
     async warm(now=Date.now()){if(now-warmedAt<60000)return false;warmedAt=now;try{await client.listModels();return true;}catch{return false;}},
     run: options => client.streamResponse({...options, onTraceRequest: payload => trace?.begin(payload,{sessionId:options.traceSessionId, requestKind:options.requestKind,route:'siwc-http-v1'})})
