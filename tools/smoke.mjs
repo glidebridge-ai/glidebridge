@@ -140,6 +140,15 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await tab('general');
   assert.equal(await sections(),'sec-general');
   assert.equal(await run('!!document.querySelector("#enable,#grantDesktop")'),false);
+  // "Allow screenshots of Glidebridge" is off by default and saved only when on. The smoke cannot see real content protection (Windows only); the unit test covers main.
+  assert.equal(await run('(()=>{const s=document.getElementById("allowCapture");return !!s&&!s.closest("[hidden]")&&s.checked===false&&document.getElementById("allowCaptureHelp").textContent.startsWith("Off by default.")})()'),true);
+  assert.equal(agent.state.allowCapture,false);
+  await queryClick('#allowCapture');
+  await until(()=>agent.state.allowCapture===true,'screenshots of Glidebridge allowed');
+  assert.equal(JSON.parse(readFileSync(agent.settingsPath,'utf8')).allowCapture,true);
+  await until(()=>run('document.getElementById("allowCapture").checked&&!document.getElementById("allowCapture").disabled'),'toggle shows the saved value');
+  await queryClick('#allowCapture');
+  await until(()=>agent.state.allowCapture===false&&!('allowCapture' in JSON.parse(readFileSync(agent.settingsPath,'utf8'))),'screenshots of Glidebridge blocked again');
   assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.getAttribute("aria-selected")+t.tabIndex).join()'),'true0,false-1,false-1,false-1,false-1');
   await screen('prefs-general');
   await run('(()=>{const k=document.querySelector("#stopHotkey");k.value="F9";k.dispatchEvent(new Event("change",{bubbles:true}));})()');

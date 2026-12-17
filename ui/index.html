@@ -158,6 +158,10 @@
               </select></div>
               <p id="stopHotkeyStatus" role="status"></p>
             </div>
+            <div class="setting" id="allowCaptureSetting">
+              <label class="row" for="allowCapture">Allow screenshots of Glidebridge <input type="checkbox" id="allowCapture" aria-describedby="allowCaptureHelp"></label>
+              <p id="allowCaptureHelp">Off by default. When on, screenshot tools, screen recording and screen sharing can see Glidebridge, and the screenshots Glidebridge sends to the model can show its own window.</p>
+            </div>
             </section>
             <section role="tabpanel" id="sec-models" aria-labelledby="tab-models" tabindex="-1" hidden>
               <h3 class="secTitle">Models</h3>
@@ -212,10 +216,8 @@
               <p id="decoderStatus" hidden></p>
             </div>
             <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. Live voice, if you turn it on, is separate and sends audio online.</p>
-            <div id="voiceLanguageSettings">
-              <div class="row">
-                <label for="voiceLanguage">Recognition language</label>
-              </div>
+            <div id="voiceLanguageSettings" class="field">
+              <label for="voiceLanguage">Recognition language</label>
               <select id="voiceLanguage" aria-describedby="voiceLanguageHint">
                 <option value="auto">Automatic</option>
               </select>
@@ -229,33 +231,43 @@
             <div id="liveSettings">
               <div class="row"><h3>Live voice</h3></div>
               <p id="liveHelp">Live sends your microphone audio and the screenshots it asks for to the provider you choose, while Live is on. Nothing is sent when Live is off.</p>
-              <label for="liveProvider">Provider</label>
-              <select id="liveProvider"></select>
+              <div class="field">
+                <label for="liveProvider">Provider</label>
+                <select id="liveProvider"></select>
+              </div>
               <div id="liveChoices" hidden>
-                <label for="liveModelSelect">Model</label>
-                <select id="liveModelSelect"></select>
-                <input id="liveModelOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other Live model name" autocomplete="off" spellcheck="false" hidden>
-                <label for="liveVoice">Voice</label>
-                <select id="liveVoice"></select>
-                <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
-                <div id="liveTranscribeRow" hidden>
+                <div class="field">
+                  <label for="liveModelSelect">Model</label>
+                  <select id="liveModelSelect"></select>
+                  <input id="liveModelOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other Live model name" autocomplete="off" spellcheck="false" hidden>
+                </div>
+                <div class="field">
+                  <label for="liveVoice">Voice</label>
+                  <select id="liveVoice"></select>
+                  <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
+                </div>
+                <div id="liveTranscribeRow" class="field" hidden>
                   <label for="liveTranscribe">Transcription model</label>
                   <select id="liveTranscribe" aria-describedby="liveTranscribeHelp"></select>
                   <input id="liveTranscribeOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other transcription model name" aria-describedby="liveTranscribeHelp" autocomplete="off" spellcheck="false" hidden>
                   <p id="liveTranscribeHelp">Writes what you say as text in the chat. The default is gpt-4o-mini-transcribe. For Azure, type the deployment name of your transcription model.</p>
                 </div>
-                <div id="liveBackendRow" hidden>
+                <div id="liveBackendRow" class="field" hidden>
                   <label for="liveBackend">Backend for tools</label>
                   <select id="liveBackend" aria-describedby="liveBackendHelp"></select>
                   <p id="liveBackendHelp">Tools (PowerShell, screenshots, desktop actions) run through this Responses model on the same server, and its tokens are charged as usual. With none, Live only talks and cannot run tasks.</p>
                 </div>
               </div>
               <p id="liveModel" hidden></p>
-              <label for="liveEcho">Echo guard</label>
-              <select id="liveEcho" aria-describedby="liveEchoHelp"><option value="speakers">Speakers</option><option value="headset">Headset</option></select>
-              <p id="liveEchoHelp">With speakers, the microphone waits while the voice speaks, so you cannot interrupt by voice. With a headset, you can.</p>
-              <label for="liveLimit">Time limit</label>
-              <select id="liveLimit"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select>
+              <div class="field">
+                <label for="liveEcho">Echo guard</label>
+                <select id="liveEcho" aria-describedby="liveEchoHelp"><option value="speakers">Speakers</option><option value="headset">Headset</option></select>
+                <p id="liveEchoHelp">With speakers, the microphone waits while the voice speaks, so you cannot interrupt by voice. With a headset, you can.</p>
+              </div>
+              <div class="field">
+                <label for="liveLimit">Time limit</label>
+                <select id="liveLimit"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select>
+              </div>
               <p id="liveStatus" role="status"></p>
             </div>
             <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
