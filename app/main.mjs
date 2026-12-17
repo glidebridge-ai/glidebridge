@@ -510,6 +510,7 @@ async function request(name,p={}) {
     }
     case 'removeFile':await assistant.attachments.remove(p.id);assistant.push();return;
     case 'model':return assistant.setModel(p.id);
+    case 'setPicker':return assistant.setPicker(p);
     case 'reasoning':return assistant.setReasoning(p.model,p.level);
     case 'settings':return assistant.settings(p);
     case 'traceStatus':return trace.status();

@@ -1339,35 +1339,158 @@ function renderThinking() {
     ...info.levels.map(level => new Option(levelLabels[level] || level, level)));
   select.value = value;
 }
+// Model picker (E8): search, one group per server, Recent, a show/hide tick per server (picker only), about 50 rows per group, keyboard. Text only; nothing here uses HTML strings.
+const PICK_PAGE = 50, PICK_SEARCH_MAX = 200;
+let modelQuery = '';
+const modelLimits = new Map();
+const modelServer = model => model.provider || 'chatgpt';
+function modelWords(model) {
+  const warning = state.modelWarnings?.[model.id];
+  return [model.label || '', model.id, model.providerLabel || (modelServer(model) === 'chatgpt' ? 'ChatGPT' : ''), model.images ? 'images' : 'text', 'text', 'tools', model.reasoning?.levels?.length ? 'thinking' : '', model.liveAudio || model.liveVideo ? 'live' : '', warning ? 'warning' : ''].join(' ').toLowerCase();
+}
+function pickerGroups() {
+  const order = ['chatgpt', ...(state.providers || []).map(item => item.id), ...state.models.map(modelServer)], seen = new Set(), groups = [];
+  for (const id of order) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const models = state.models.filter(model => modelServer(model) === id);
+    if (!models.length && id === 'chatgpt') continue;
+    const saved = providerData.providers.find(p => p.id === id);
+    groups.push({id, models, label: id === 'chatgpt' ? 'ChatGPT' : models[0]?.providerLabel || saved?.label || id,
+      pill: id === 'chatgpt' ? chatgptState() : providerState(saved || {id, enabled: true}), warnings: models.filter(model => state.modelWarnings?.[model.id]).length});
+  }
+  return groups;
+}
+function modelButton(model) {
+  const button = node('button', null, 'pickModel');
+  const selected = state.model === model.id;
+  button.type = 'button'; button.dataset.model = model.id;
+  button.setAttribute('aria-pressed', String(selected));
+  button.title = model.id;
+  const title = node('span', model.label || model.id);
+  const capabilities = [model.provider && model.provider !== 'chatgpt' && model.providerLabel, model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
+    'Tools', model.reasoning?.levels?.length && 'Thinking', model.webSearchPotential === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
+    model.liveAudio && 'Live audio', model.liveVideo && 'Live video',
+    model.context && formatNumber(model.context) + ' tokens'];
+  title.append(node('small', capabilities.filter(Boolean).join(' · ')));
+  const warning = state.modelWarnings?.[model.id];
+  if (warning && warningText[warning]) title.append(node('small', '! ' + warningText[warning], 'checkPill warn'));
+  button.append(title);
+  if (selected) button.append(icon('check'));
+  button.onclick = async () => {
+    if (pending.has('refresh') || pending.has('model') || state.authBusy) return;
+    if (selected || await call('model', {id: model.id})) {
+      if (activePanel === 'models') panel.close();
+    }
+  };
+  return button;
+}
+function pickerTick(group, hidden) {
+  const label = node('label', null, 'pickTick'), box = document.createElement('input');
+  box.type = 'checkbox'; box.checked = !hidden; box.dataset.tick = group.id;
+  box.setAttribute('aria-label', 'Show ' + group.label + ' in the picker');
+  box.onchange = () => {
+    const next = new Set(state.picker?.hidden || []);
+    if (box.checked) next.delete(group.id); else next.add(group.id);
+    void call('setPicker', {hidden: [...next]});
+  };
+  label.append(box, node('span', 'Show in picker'));
+  return label;
+}
+function pickerHead(group, hidden, onlyActive) {
+  const head = node('div', null, 'pickHead');
+  head.append(node('strong', group.label), node('span', group.pill[0], 'providerPill ' + group.pill[1]));
+  if (group.warnings) head.append(node('span', '! ' + group.warnings + (group.warnings === 1 ? ' warning' : ' warnings'), 'providerPill warn'));
+  {
+    const manage = node('button', 'Manage', 'pickManage');
+    manage.type = 'button'; manage.dataset.manage = group.id;
+    manage.setAttribute('aria-label', 'Manage ' + group.label);
+    manage.onclick = () => { serverSelected = group.id; panel.close(); openPanel('settings', 'settingsForm'); };
+    head.append(manage);
+  }
+  head.append(pickerTick(group, hidden));
+  if (onlyActive) head.append(node('small', 'Hidden server: only the active model is shown.'));
+  return head;
+}
 function renderModels() {
-  const signature = JSON.stringify([state.models, state.model]);
+  const hiddenIds = new Set(state.picker?.hidden || []), query = modelQuery.trim().toLowerCase();
+  const signature = JSON.stringify([state.models, state.model, state.picker, state.providers, state.modelWarnings, providerData.providers.map(p => [p.id, p.label, p.enabled, p.hasKey]), query, [...modelLimits]]);
   if (signature === modelSignature) return;
   modelSignature = signature;
-  const list = $('models');
+  const list = $('models'), focus = list.contains(document.activeElement) ? document.activeElement : null;
+  const remember = focus ? [focus.dataset.model, focus.dataset.tick, focus.dataset.manage, focus.dataset.more] : null;
   list.replaceChildren();
   if (!state.models.length) list.append(node('p', 'No models available. Refresh to try again.'));
-  for (const model of state.models) {
-    const button = node('button');
-    const selected = state.model === model.id;
-    button.setAttribute('aria-pressed', String(selected));
-    button.title = model.id;
-    const title = node('span', model.label || model.id);
-    const capabilities = [model.provider && model.provider !== 'chatgpt' && model.providerLabel, model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
-      'Tools', model.webSearchPotential === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
-      model.liveAudio && 'Live audio', model.liveVideo && 'Live video',
-      model.context && formatNumber(model.context) + ' tokens'];
-    title.append(node('small', capabilities.filter(Boolean).join(' · ')));
-    button.append(title);
-    if (selected) button.append(icon('check'));
-    button.onclick = async () => {
-      if (pending.has('refresh') || pending.has('model') || state.authBusy) return;
-      if (selected || await call('model', {id:model.id})) {
-        if (activePanel === 'models') panel.close();
-      }
-    };
-    list.append(button);
+  const groups = pickerGroups();
+  const shown = groups.filter(group => !hiddenIds.has(group.id)), hidden = groups.filter(group => hiddenIds.has(group.id));
+  const terms = query.split(/\s+/).filter(Boolean), matches = model => terms.every(term => modelWords(model).includes(term));
+  const sections = [];
+  if (!terms.length) {
+    const recent = (state.picker?.recent || []).map(id => state.models.find(model => model.id === id)).filter(model => model && (!hiddenIds.has(modelServer(model)) || model.id === state.model));
+    if (recent.length) sections.push({id: 'recent', head: node('div', null, 'pickHead'), models: recent, plain: true});
+    sections[0]?.head.append(node('strong', 'Recent'));
+  }
+  let budget = PICK_SEARCH_MAX, total = 0;
+  for (const group of shown) {
+    const found = terms.length ? group.models.filter(matches) : group.models;
+    if (terms.length && !found.length) continue;
+    const limit = terms.length ? Math.min(found.length, budget) : modelLimits.get(group.id) || PICK_PAGE;
+    if (terms.length) budget -= limit;
+    sections.push({id: group.id, group, models: found.slice(0, limit), more: found.length - Math.min(limit, found.length), hidden: false});
+    total += found.length;
+  }
+  // The active model stays visible even when its server is hidden.
+  const active = state.models.find(model => model.id === state.model);
+  const activeGroup = active && hiddenIds.has(modelServer(active)) ? hidden.find(group => group.id === modelServer(active)) : null;
+  if (activeGroup && (!terms.length || matches(active))) sections.push({id: activeGroup.id, group: activeGroup, models: [active], more: 0, hidden: true});
+  for (const section of sections) {
+    const box = node('div', null, 'pickGroup');
+    box.dataset.group = section.id;
+    box.append(section.group ? pickerHead(section.group, section.hidden, section.hidden) : section.head);
+    for (const model of section.models) box.append(modelButton(model));
+    if (section.more > 0) {
+      const more = node('button', 'Show more (' + section.more + ')', 'pickMore');
+      more.type = 'button'; more.dataset.more = section.id;
+      more.onclick = () => { modelLimits.set(section.id, (modelLimits.get(section.id) || PICK_PAGE) + PICK_PAGE); renderModels(); };
+      box.append(more);
+    }
+    list.append(box);
+  }
+  if (terms.length && !sections.some(section => section.models.length)) list.append(node('p', 'No model matches "' + modelQuery.trim() + '".'));
+  if (terms.length && total > PICK_SEARCH_MAX) list.append(node('p', 'Showing the first ' + PICK_SEARCH_MAX + ' of ' + total + ' matches. Type more to narrow the list.'));
+  if (!terms.length && hidden.length) {
+    const details = node('details', null, 'pickHidden');
+    details.dataset.group = 'hidden';
+    details.append(node('summary', 'Hidden servers (' + hidden.length + ')'));
+    for (const group of hidden) { const row = node('div', null, 'pickHead'); row.append(node('strong', group.label), pickerTick(group, true)); details.append(row); }
+    if (remember?.[1] && hidden.some(group => group.id === remember[1])) details.open = true;
+    list.append(details);
+  }
+  // One tab stop for the model buttons (roving); the active model, or the first one, takes it.
+  const buttons = [...list.querySelectorAll('button[data-model]')], stop = buttons.find(b => b.dataset.model === state.model) || buttons[0];
+  for (const button of buttons) button.tabIndex = button === stop ? 0 : -1;
+  if (remember) {
+    const [model, tick, manage, more] = remember, target = (model && list.querySelector('[data-model="' + CSS.escape(model) + '"]')) || (tick && list.querySelector('[data-tick="' + CSS.escape(tick) + '"]')) ||
+      (manage && list.querySelector('[data-manage="' + CSS.escape(manage) + '"]')) || (more && list.querySelector('[data-more="' + CSS.escape(more) + '"]'));
+    target?.focus({preventScroll: true});
   }
 }
+$('modelSearch').oninput = () => { modelQuery = $('modelSearch').value; renderModels(); };
+$('modelsPanel').onkeydown = event => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const search = $('modelSearch'), buttons = [...$('models').querySelectorAll('button[data-model]')], at = buttons.indexOf(document.activeElement);
+  if (event.target === search) {
+    if (event.key === 'ArrowDown' && buttons.length) { event.preventDefault(); buttons[0].focus(); }
+    else if (event.key === 'Enter' && buttons.length) { event.preventDefault(); buttons[0].click(); }
+    return;
+  }
+  if (event.key === '/' && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); search.focus(); return; }
+  if (at < 0) return;
+  const next = event.key === 'ArrowDown' ? Math.min(at + 1, buttons.length - 1) : event.key === 'ArrowUp' ? at - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+  if (next === null) { if (event.key.length === 1) search.focus(); return; }
+  event.preventDefault();
+  if (next < 0) search.focus(); else { for (const b of buttons) b.tabIndex = b === buttons[next] ? 0 : -1; buttons[next].focus(); }
+};
 // Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
 // Server presets: the same ids as app/providers/formats.mjs (a test keeps them in step). `base` is pinned for a vendor preset and only suggested for a free one.
 const formatNames = {chat: 'Chat Completions', responses: 'Responses', anthropic: 'Anthropic Messages', realtime: 'OpenAI Realtime (Live)', 'gpt-live': 'Azure gpt-live (Live)', 'gemini-live': 'Google Gemini Live'};
@@ -2413,6 +2536,7 @@ function openPanel(name, section) {
   $('fps').value = state.fps;
   $('threshold').value = state.threshold;
   $('saveStatus').textContent = '';
+  if (name === 'models') { modelQuery = ''; $('modelSearch').value = ''; modelLimits.clear(); modelSignature = ''; }
   renderPanel();
   panel.showModal();
   placeStop();
@@ -2429,6 +2553,8 @@ function openPanel(name, section) {
     if (section === 'voiceSetup' || state.voice === 'off') void loadVoiceLanguages();
     const jump = prefTabs().find(tab => tab.dataset.jump === section);
     showSection(jump ? jump.dataset.section : rememberedSection(), jump ? 'panel' : '');
+  } else if (name === 'models') {
+    $('modelSearch').focus({preventScroll:true});
   } else if (name === 'activity') {
     void refreshUsage();
     usageTimer = setInterval(refreshUsage, 15000);
