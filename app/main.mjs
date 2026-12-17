@@ -586,7 +586,7 @@ async function boot(){
     // The demo's Live provider lives in its own settings and is not given to the chat router.
     const demoLiveSettings=new ProviderSettings({file:join(keyDir,'live-providers.json'),keyFile:join(keyDir,'live-keys.json'),safeStorage:demoSafeStorage});
     demoLiveSettings.save(demoLive);demoLiveSettings.setKey(demoLive.id,'demo-live-key-0000');
-    liveFactory=createLive({settings:demoLiveSettings,WebSocket:DemoRealtimeSocket,fetch:demoFetch()});
+    liveFactory=createLive({settings:demoLiveSettings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true});
     router=createRouter({chatgpt:fake.provider,settings:providerSettings,fetch:demoFetch(),trace});
     adapters={...fake,provider:router};
   }else{

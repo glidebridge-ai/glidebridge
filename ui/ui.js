@@ -35,6 +35,7 @@ let voiceModeRequested;
 let handsfreeDisclosed = false;
 let liveDisclosed = false;
 let liveSignature = '';
+const liveOther = {model: false, voice: false};
 const liveAutoTried = new Set();
 const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on', live:'Live on'};
 let lastNotice = '';
@@ -465,7 +466,7 @@ function controls() {
   const liveBlocked = !inLive && (active() || locked);
   const liveReason = inLive ? 'Stop Live' : liveBlocked ? 'Finish the current task before starting Live' :
     voice !== 'off' ? 'Turn off the microphone first' : !liveProvider() ?
-    (state.liveOptions?.length ? 'Choose a Live provider in Preferences → Voice' : 'Live needs an OpenAI or Google Gemini key. Add one under Models.') :
+    (state.liveOptions?.length ? 'Choose a Live provider in Preferences → Voice' : 'Live needs an OpenAI, Google Gemini or Azure key. Add one under Models.') :
     'Start Live voice · talk to ' + liveProvider().label + ' · your audio is sent online';
   $('liveEntry').disabled = liveBusy || (!inLive && (liveBlocked || voice !== 'off' || !liveProvider()));
   $('liveEntry').setAttribute('aria-pressed',String(inLive));
@@ -2661,7 +2662,7 @@ $('liveEntry').onclick = () => {
   if (liveActive()) return call('stopHandsfree');
   if (liveDisclosed) return startLive();
   const limit = state.livePrefs?.limitMin ?? 10;
-  setText('liveProviderName',liveProvider()?.label || 'the provider');
+  setText('liveProviderName',liveProvider() ? liveProvider().label + (liveProvider().host ? ' (' + liveProvider().host + ')' : '') : 'the provider');
   setText('liveLimitText',limit + ' minutes');
   setText('liveStopHint',$('handsfreeStopHint').textContent);
   openPanel('live');
@@ -2671,24 +2672,54 @@ $('cancelLive').onclick = () => panel.close();
 // Live choices in Preferences → Voice. Changes are only allowed while the microphone is off (the engine checks too).
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice]),state.livePrefs,state.voice,pending.has('setLive')]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.host,o.models,o.voices]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   const select = $('liveProvider');
-  select.replaceChildren(new Option(options.length ? 'Choose a provider' : 'No Live provider (add an OpenAI or Google Gemini key)',''));
+  select.replaceChildren(new Option(options.length ? 'Choose a provider' : 'No Live provider (add an OpenAI, Google Gemini or Azure key)',''));
   for (const option of options) select.append(new Option(option.label,option.id));
   select.value = chosen?.id || '';
   $('liveEcho').value = state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
   $('liveLimit').value = String(state.livePrefs?.limitMin ?? 10);
-  setText('liveModel',chosen ? 'Model: ' + chosen.model + ' · Voice: ' + chosen.voice + '. Change them in the provider card under Models.' : '');
+  show('liveChoices',Boolean(chosen));
+  if (chosen) {
+    liveChoice('model',chosen.models.map(m => m.name),chosen.model);
+    liveChoice('voice',chosen.voices,chosen.voice);
+    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+  }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveProvider','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveEcho','liveLimit']) $(id).disabled = !off;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
+}
+// A model or voice list: the format's own names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
+function liveChoice(kind, names, current) {
+  const select = $(kind === 'model' ? 'liveModelSelect' : 'liveVoice'), text = $(kind === 'model' ? 'liveModelOther' : 'liveVoiceOther');
+  const other = liveOther[kind] || !names.includes(current);
+  select.replaceChildren(...names.map(name => new Option(name,name)),new Option('Other…','\u0000other'));
+  select.value = other ? '\u0000other' : current;
+  text.value = other ? current : '';
+  show(text.id,other);
 }
 async function saveLive(change) {
   if (!(await call('setLive',change))) { liveSignature = ''; renderLive(); }
 }
+function liveSelect(kind) {
+  const value = $(kind === 'model' ? 'liveModelSelect' : 'liveVoice').value;
+  if (value === '\u0000other') { liveOther[kind] = true; liveSignature = ''; renderLive(); $(kind === 'model' ? 'liveModelOther' : 'liveVoiceOther').focus(); return; }
+  liveOther[kind] = false;
+  return saveLive({[kind]: value});
+}
+function liveText(kind) {
+  const value = $(kind === 'model' ? 'liveModelOther' : 'liveVoiceOther').value.trim();
+  if (!value) return;
+  liveOther[kind] = false;
+  return saveLive({[kind]: value});
+}
+$('liveModelSelect').onchange = () => liveSelect('model');
+$('liveVoice').onchange = () => liveSelect('voice');
+$('liveModelOther').onchange = () => liveText('model');
+$('liveVoiceOther').onchange = () => liveText('voice');
 $('liveProvider').onchange = () => saveLive({provider:$('liveProvider').value || null});
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
 $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});

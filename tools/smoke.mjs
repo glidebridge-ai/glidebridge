@@ -473,6 +473,18 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   // #19 Live in the demo: the offline Live provider is the only choice, so the button is ready. No real audio, key or network.
   await until(()=>run('!document.querySelector("#liveEntry").disabled'),'Live button ready');
   assert.deepEqual(agent.state.liveOptions.map(o=>o.id),['demo-live']);
+  // P6: the Live model and voice are chosen in Preferences → Voice and saved with the provider.
+  assert.equal(await run('document.querySelector("#liveModelSelect").value+"|"+document.querySelector("#liveVoice").value'),'gpt-realtime-2.1|marin');
+  assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
+  await run('(()=>{const s=document.querySelector("#liveVoice");s.value="cedar";s.dispatchEvent(new Event("change"));})()');
+  await until(()=>agent.state.liveOptions[0].voice==='cedar','Live voice saved');
+  await until(()=>run('document.querySelector("#liveVoice").value==="cedar"'),'Live voice shown');
+  assert.equal(agent.liveFactory.list()[0].voice,'cedar');
+  await run('(()=>{const s=document.querySelector("#liveVoice");s.value="\\u0000other";s.dispatchEvent(new Event("change"));})()');
+  await until(()=>run('!document.querySelector("#liveVoiceOther").hidden'),'Other voice box shown');
+  await run('(()=>{const t=document.querySelector("#liveVoiceOther");t.value="bad voice!";t.dispatchEvent(new Event("change"));})()');
+  await until(()=>run('document.querySelector("#liveVoice").value==="cedar"&&document.querySelector("#liveVoiceOther").hidden'),'a bad voice is refused');
+  assert.equal(agent.state.liveOptions[0].voice,'cedar');
   await click('liveEntry');
   await until(()=>run('!document.querySelector("#livePanel").hidden&&document.querySelector("#panel").open'),'Live disclosure');
   assert.match(await run('document.querySelector("#livePanel").textContent'),/Demo Live[\s\S]*per minute[\s\S]*10 minutes/);
