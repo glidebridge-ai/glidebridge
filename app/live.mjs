@@ -242,6 +242,12 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   return {
     list:()=>settings.list().filter(usable).map(view),
     adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,formatOf(c)).connect(o)}:null;},
+    // Check (E6): one session per model, opened without audio and closed at once. A format with no adapter here answers `error`.
+    async check(id,model,format,{signal}={}){
+      const c=settings.get(id);
+      if(!c||!LIVE_FORMATS[format]||!PRESETS[c.preset]?.formats.includes(format))return {code:'error'};
+      return make(c,format).check({model,signal});
+    },
     async test(id,{signal}={}){
       const c=settings.get(id);
       if(!c||!formatOf(c))throw Error('That provider does not offer Live voice.');

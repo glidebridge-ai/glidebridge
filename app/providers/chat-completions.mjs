@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProviderError,endpoint,interrupted,keyHeaders,normalizeUsage,parseDataUrl,send} from './common.mjs';
+import {PROBE,ProviderError,endpoint,interrupted,keyHeaders,normalizeUsage,parseDataUrl,probe,send} from './common.mjs';
 import {sseEvents} from './sse.mjs';
 
 export const ROUTE='openai-chat-v1';
@@ -136,5 +136,11 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
     warmedAt=now;
     try{await models();return true;}catch{return false;}
   }
-  return {run,models,warm};
+  // Check: one short, non-streamed request with one unused tool.
+  async function check({model,signal}){
+    const override=config.models?.[model]??{},tools=override.tools===false?[]:toTools([PROBE]);
+    return probe({fetch,url:endpoint(config,'/chat/completions'),headers:auth(),signal,
+      body:{model,messages:[{role:'user',content:'Reply with OK.'}],[override.maxOutputParam??options.maxTokensParam??'max_tokens']:16,stream:false,...(tools.length?{tools,tool_choice:'auto'}:{})}});
+  }
+  return {run,models,warm,check};
 }

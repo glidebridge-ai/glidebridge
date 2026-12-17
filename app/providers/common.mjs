@@ -17,6 +17,41 @@ export function statusError(status,label,{sentReasoning=false,body=''}={}){
   if(status>=500)return new ProviderError('server_error',label+' had a server error.',{...opts,retryable:true});
   return new ProviderError('invalid_request',label+' rejected the request (HTTP '+status+').',opts);
 }
+// Check (E6): one tiny request per model. The result is one of seven codes; the server's text is only matched, never kept or shown.
+export const PROBE={type:'function',name:'glidebridge_check',description:'Not used.',parameters:{type:'object',properties:{}}};
+export function checkCode(status,body=''){
+  if(status>=200&&status<300)return 'works';
+  if(status===401||status===403)return 'auth';
+  if(status===429)return 'rate-limit';
+  if((status===400||status===422)&&/tool|function/i.test(body))return 'no-tools';
+  if(status===404||/DeploymentNotFound|model_not_found|does not exist/i.test(body))return 'not-deployed';
+  if(status===405||status===400&&/operation.*not supported|does not work with|unsupported|not supported for this/i.test(body))return 'wrong-format';
+  return 'error';
+}
+// POST one JSON body and return {code,status?}. No redirect, no retry, at most 64 KB of the answer is read. A cancel throws; any other failure is the code `error`.
+export async function probe({fetch,url,headers,body,signal,timeout=20000}){
+  const guard=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(timeout)]);
+  let res;
+  try{res=await fetch(url,{method:'POST',redirect:'error',signal:guard,headers:{'content-type':'application/json',accept:'application/json',...headers},body:JSON.stringify(body)});}
+  catch{if(signal?.aborted)throw new ProviderError('cancelled','The check was cancelled.');return {code:'error'};}
+  let text='';
+  if(!res.ok){
+    try{
+      const reader=res.body?.getReader();
+      for(let size=0;reader&&size<65536;){const {done,value}=await reader.read();if(done)break;size+=value.length;text+=Buffer.from(value).toString('utf8');}
+      await reader?.cancel().catch(()=>{});
+    }catch{/* the status is enough */}
+  }else await res.body?.cancel().catch(()=>{});
+  return {code:checkCode(res.status,text.slice(0,65536)),status:res.status};
+}
+// A Live check opens the session without a microphone or speaker, then closes it at once. No audio is sent.
+export async function liveCheck(connect,params,signal){
+  try{const conn=await connect({...params,tools:[],signal});conn.close(1000);return {code:'works'};}
+  catch(err){
+    if(err?.code==='cancelled')throw err;
+    return {code:err?.code==='auth'?'auth':err?.code==='rate_limit'?'rate-limit':'error'};
+  }
+}
 // The key header for a style. Bearer is the default; `goog` is internal to the Gemini preset.
 export function keyHeaders(style,key){
   return style==='api-key'?{'api-key':key}:style==='x-api-key'?{'x-api-key':key}:style==='goog'?{'x-goog-api-key':key}:{authorization:'Bearer '+key};
