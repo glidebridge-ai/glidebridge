@@ -18,6 +18,8 @@ import {Windows} from './windows.mjs';
 import {DesktopHost} from './desktop-host.mjs';
 import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
+import {ProviderSettings} from './providers/settings.mjs';
+import {createRouter} from './providers/router.mjs';
 import {demoAdapter} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
@@ -41,7 +43,7 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let deviceCheck=null,deviceViewer=false,diagrams=null;
+let deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
@@ -387,6 +389,17 @@ async function request(name,p={}) {
     }
     case 'signIn':case 'disconnect':case 'refresh':return assistant.connect(name);
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
+    case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':{
+      if(!providerSettings)throw Error('Providers are not available in the offline demo.');
+      if(name==='providers')return providerSettings.publicView();
+      if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy)throw Error('Stop the current task before changing providers.');
+      // Replies never contain a key; only hasKey.
+      if(name==='saveProvider')return providerSettings.save(p);
+      if(name==='removeProvider')return providerSettings.remove(p.id);
+      if(name==='setProviderKey')return providerSettings.setKey(p.id,p.key);
+      if(name==='clearProviderKey')return providerSettings.clearKey(p.id);
+      return router.test(p.id);
+    }
     case 'send': {
       if(typeof p.text!=='string'||!p.text.trim()||p.text.length>32000)throw Error('Enter a message of up to 32,000 characters.');
       // Once a message is submitted, no old unstarted action should proceed while
@@ -509,7 +522,12 @@ async function boot(){
   if(cursorRepair)diagnostics.record({stage:'app-error'});
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
-  adapters=demo?demoAdapter():{provider:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace})};
+  if(!demo){
+    // Provider settings and keys stay outside preferences.json; keys are write-only (never sent to the renderer).
+    providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(base,'account','provider-keys.json'),safeStorage});
+    router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace});
+  }
+  adapters=demo?demoAdapter():{provider:router};
   if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});
   assistant=newAssistant();
   // Rehearsal never uses the assistant's native action anchor, selected

@@ -1,4 +1,20 @@
 {
+  "openai-chat": {
+    "route": {
+      "stream": true,
+      "images": true,
+      "videoFile": false,
+      "audioIn": false,
+      "audioOut": false,
+      "liveAudio": false,
+      "liveVideo": false
+    },
+    "fallback": {
+      "context": 32768,
+      "images": false,
+      "stream": true
+    }
+  },
   "chatgpt-plan": {
     "route": {
       "stream": true,

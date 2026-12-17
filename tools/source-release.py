@@ -17,7 +17,7 @@ fixed=['.gitignore','.github/workflows/windows.yml','README.md','package.json','
 whisper=['SOURCES.md','SHA256SUMS','payload-sha256.json','LICENSE-whisper.cpp.txt',
          'LICENSE-openai-whisper.txt','LICENSE-silero-vad.txt']
 fixed += ['native/whisper/'+name for name in whisper]
-patterns=['app/*.mjs','app/*.cjs','app/capabilities.json','ui/*.html','ui/*.css','ui/*.js',
+patterns=['app/*.mjs','app/*.cjs','app/providers/*.mjs','app/capabilities.json','ui/*.html','ui/*.css','ui/*.js',
           'native/*.cs','vendor/siwc/*.js','vendor/siwc/*.d.ts',
           'tests/*.mjs','tests/*.cs','tests/windows_inputs_test.py','tools/*.mjs','tools/*.cjs','tools/*.nsi',
           'tools/*.py','docs/**/*.md','docs/**/*.txt']

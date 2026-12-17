@@ -113,7 +113,7 @@ export class Assistant {
         usageLedger?.record({sessionId,requestId,usage:result.usage??null,messageId});
         this.log('provider-stream');
         this.diagnostics?.record({stage:'provider-usage',usage:result.usage,model:options.model,
-          route:demo?'offline':'siwc-http-v1',requestKind,reasoning:options.reasoning});
+          route:demo?'offline':result.route??'siwc-http-v1',requestKind,reasoning:options.reasoning});
         this.push();return result;
       }catch(err){if(!traced)end?.(undefined,false);this.logError('provider-error',err);throw err;}
     };
@@ -142,7 +142,7 @@ export class Assistant {
     this.settingsPath=settingsPath;
     const pref=existsSync(this.settingsPath)?JSON.parse(readFileSync(this.settingsPath,'utf8')):{};
     this.state={
-      demo,model:typeof pref.model==='string'?pref.model:'',reasoning:reasoningChoices(pref.reasoning),models:[],connected:false,authBusy:false,
+      demo,model:typeof pref.model==='string'?pref.model:'',reasoning:reasoningChoices(pref.reasoning),models:[],providers:[],connected:false,authBusy:false,
       sendScreen:false,desktop:false,compact:false,workspace:this.defaultWorkspace,
       fps:[0.25,0.5,1,2].includes(pref.fps)?pref.fps:1,
       threshold:Number.isInteger(pref.threshold)&&pref.threshold>=4000&&pref.threshold<=500000?pref.threshold:500000,
@@ -256,18 +256,20 @@ export class Assistant {
     this.micOff();
     const screenSetting=op==='refresh'&&this.state.connected&&this.state.sendScreen;
     const previous=this.profileId;
-    Object.assign(this.state,{authBusy:true,notice:'',noticeDetails:'',connected:false,models:[],desktop:false,sendScreen:false});
+    Object.assign(this.state,{authBusy:true,notice:'',noticeDetails:'',connected:false,models:[],providers:[],desktop:false,sendScreen:false});
     this.push();
     try {
       if(op==='disconnect'){await this.provider.disconnect();this.profileId=null;return;}
       const session=op==='signIn'?await this.provider.signIn():await this.provider.session();
-      if(session.status!=='connected'||!session.sharing){
+      // With other configured providers (router), a signed-out ChatGPT does not stop the connection; its status shows in state.providers.
+      if((session.status!=='connected'||!session.sharing)&&!this.provider.hasOthers?.()){
         this.state.notice=session.status==='connected'?'Plan usage was not granted. Sign in again and explicitly enable sharing.':session.error?.message??'';
         return;
       }
       const models=await this.provider.models();
-      requireThat(models.length,'The current account did not grant any listed models. Try another eligible profile.');
-      this.profileId=session.profileId??null;
+      this.state.providers=this.provider.statuses?.()??[];
+      requireThat(models.length,this.state.providers.length>1?'No provider listed any model. Check the provider settings.':'The current account did not grant any listed models. Try another eligible profile.');
+      this.profileId=session.status==='connected'&&session.sharing?session.profileId??null:null;
       this.state.models=models;this.state.connected=true;
       if(screenSetting&&previous===this.profileId)this.state.sendScreen=true;
       this.setModel(models.find(m=>m.id===this.state.model)?.id??models[0].id);
@@ -739,7 +741,7 @@ export class Assistant {
 
       const offered=allowed();
       const toolNames=new Set(offered.flatMap(ns=>ns.tools.map(tool=>tool.name)));
-      const input=[{role:'developer',content:instructions(worker)},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
+      const input=[{role:'developer',content:instructions(worker,{shellWeb:worker||model.webSearchPotential!==true})},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
         ...toInput(history.current,{currentCalls,toolNames,allowPaths:!worker,
           loadMedia:!worker&&model.images&&this.mediaStore?(id=>this.mediaStore.get(id)):null}),
         ...(this.mediaStore?[]:attached)];
