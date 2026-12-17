@@ -7,6 +7,38 @@ export const demoProvider={id:'demo-server',kind:'openai-chat',label:'Demo serve
 export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>Buffer.from(bytes).toString('utf8')};
 // #25: an offline stand-in for a speech-to-text server (OpenAI-compatible); it answers with one fixed transcript.
 export const demoStt={id:'demo-speech',kind:'stt-openai',label:'Demo speech server',baseURL:'http://127.0.0.1:8000/v1',auth:'none',model:'demo-whisper'};
+// #19: an offline stand-in for a Live provider (OpenAI key) and its WebSocket. Used only by the demo's own Live factory, never by the chat router.
+export const demoLive={id:'demo-live',kind:'openai-responses',label:'Demo Live (offline)'};
+// Speaks like the Realtime server for one scripted exchange: one heard phrase, one PowerShell call, one spoken answer. No network, no sound.
+export class DemoRealtimeSocket{
+  constructor(){
+    this.readyState=0;this.listeners={};this.heard=false;this.answered=false;
+    setTimeout(()=>{this.readyState=1;this.fire('open',{});},10);
+  }
+  addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
+  fire(type,ev){for(const fn of this.listeners[type]??[])fn(ev);}
+  push(msg,wait=0){setTimeout(()=>{if(this.readyState===1)this.fire('message',{data:JSON.stringify(msg)});},wait);}
+  send(text){
+    const msg=JSON.parse(text);
+    if(msg.type==='session.update')this.push({type:'session.updated'});
+    else if(msg.type==='input_audio_buffer.append'&&!this.heard){
+      this.heard=true;
+      this.push({type:'input_audio_buffer.speech_started'},50);
+      this.push({type:'input_audio_buffer.speech_stopped'},250);
+      this.push({type:'conversation.item.input_audio_transcription.completed',transcript:'Show me the files in the sample folder.'},300);
+      this.push({type:'response.created'},320);
+      this.push({type:'response.output_item.done',response_id:'resp_demo1',item:{type:'function_call',status:'completed',name:'powershell',call_id:'call_'+randomUUID().slice(0,12),arguments:JSON.stringify({command:'Get-ChildItem -Name'})}},340);
+      this.push({type:'response.done',response:{status:'completed',usage:{input_tokens:20,output_tokens:6}}},360);
+    }else if(msg.type==='response.create'&&!this.answered){
+      this.answered=true;
+      this.push({type:'response.created'},20);
+      this.push({type:'response.output_audio.delta',item_id:'item_demo1',delta:Buffer.alloc(480).toString('base64')},40);
+      this.push({type:'response.output_audio_transcript.delta',delta:'The sample folder has plan.md and src. Nothing was changed.'},60);
+      this.push({type:'response.done',response:{status:'completed',usage:{input_tokens:40,output_tokens:12}}},80);
+    }
+  }
+  close(code=1000){if(this.readyState===3)return;this.readyState=3;setTimeout(()=>this.fire('close',{code}),0);}
+}
 export function demoFetch(){
   return async(url,init)=>{
     const path=new URL(url).pathname,sse=events=>new Response(events.map(e=>'data: '+(typeof e==='string'?e:JSON.stringify(e))+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
@@ -124,5 +156,14 @@ export function demoAdapter(){
     },
     cancel(){speaking?.abort();},close(){speaking?.abort();}
   };
-  return {provider,windows,voice,speechOut};
+  // #19 Live: the microphone gives a few silent frames, then waits for the end. Playback is silent. Same shapes as Voice.capture and Speaker.
+  voice.mute=()=>{};
+  voice.capture=async({signal,onReady,onFrame,onStatus})=>{
+    onStatus?.({status:'starting'});
+    await sleep(100,undefined,{signal});onReady?.(Date.now()+1200000);
+    await sleep(200,undefined,{signal});onFrame?.(Buffer.alloc(3200));
+    await sleep(1200000,undefined,{signal}).catch(()=>{});
+  };
+  const speaker={async open(){return {startMs:0};},write(){},mark(){},clear(){return Promise.resolve({playedMs:0,itemPlayed:0,itemId:null});},get playing(){return false;},onIdle(){return ()=>{};},close(){}};
+  return {provider,windows,voice,speechOut,speaker};
 }

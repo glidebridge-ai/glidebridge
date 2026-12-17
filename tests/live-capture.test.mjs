@@ -1,0 +1,53 @@
+// #19 Voice.capture: raw 16 kHz frames for Live, with the same mic lock and mute gate as dictation. Fake child, no microphone.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
+import {setImmediate as tick} from 'node:timers/promises';
+import {Voice} from '../app/voice.mjs';
+import {Diagnostics} from '../app/diag.mjs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+const mic=()=>Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.killed=true;}});
+const frame=v=>{const b=Buffer.alloc(3200);for(let i=0;i<3200;i+=2)b.writeInt16LE(v,i);return b;};
+
+test('capture: raw frames go to onFrame, the mute gate zeroes and drops them, a second capture is refused, abort ends it',async()=>{
+  const source=mic(),c=new AbortController(),frames=[],events=[];
+  const voice=new Voice({nativeDir:'/n',verify:async()=>{},check:async()=>{},launch:()=>source});
+  const run=voice.capture({signal:c.signal,duration:60000,onReady:()=>events.push('ready'),onFrame:f=>frames.push(Buffer.from(f)),onStatus:s=>events.push(s.status)});
+  await tick();
+  await assert.rejects(voice.capture({signal:new AbortController().signal,onFrame(){}}),/already active/);
+  source.stdout.write(Buffer.concat([Buffer.from('GBMIC01\n'),frame(500)]));
+  await tick();
+  voice.mute(true);source.stdout.write(frame(700));await tick();
+  voice.mute(false);
+  assert.equal(frames.length,1);assert.equal(frames[0].readInt16LE(0),500);
+  assert.ok(events.includes('ready'));
+  c.abort();
+  assert.equal(await run,undefined);assert.equal(source.killed,true);
+});
+test('capture: the duration cap ends it with expired; a wrong hello is a microphone failure',async()=>{
+  const source=mic();
+  const voice=new Voice({nativeDir:'/n',verify:async()=>{},check:async()=>{},launch:()=>source});
+  const run=voice.capture({signal:new AbortController().signal,duration:30,onFrame(){}});
+  await tick();source.stdout.write('GBMIC01\n');
+  assert.equal(await run,'expired');
+  const other=mic(),v2=new Voice({nativeDir:'/n',verify:async()=>{},check:async()=>{},launch:()=>other});
+  const bad=v2.capture({signal:new AbortController().signal,duration:1000,onFrame(){}});
+  await tick();other.stdout.write('NOPE0000\n');
+  await assert.rejects(bad,{code:'microphone'});
+});
+test('diagnostics: stage live keeps only provider, phase, duration and counts; unknown values are dropped',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-diag-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const d=new Diagnostics({dir});
+  d.record({stage:'live',provider:'openai',phase:'end',durationSec:61,turns:3,toolCalls:2,bargeIns:1,code:'expired',transcript:'secret words',key:'sk-1'});
+  d.record({stage:'live',provider:'evil',phase:'x',durationSec:-4,turns:1e9});
+  d.record({stage:'provider-usage',route:'openai-realtime-v1',requestKind:'live',usage:{input_tokens:1,output_tokens:1}});
+  const rows=readFileSync(d.path,'utf8').trim().split('\n').map(l=>JSON.parse(l));
+  assert.deepEqual([rows[0].stage,rows[0].provider,rows[0].phase,rows[0].durationSec,rows[0].turns,rows[0].toolCalls,rows[0].bargeIns,rows[0].code],['live','openai','end',61,3,2,1,'expired']);
+  assert.equal(rows[1].provider,undefined);assert.equal(rows[1].durationSec,undefined);assert.equal(rows[1].turns,undefined);
+  assert.doesNotMatch(JSON.stringify(rows),/secret|sk-1/);
+  assert.equal(rows[2].route,'openai-realtime-v1');assert.equal(rows[2].requestKind,'live');
+});

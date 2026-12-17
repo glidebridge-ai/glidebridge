@@ -1,0 +1,123 @@
+// #19 OpenAI Realtime adapter with a fake WebSocket. No network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createOpenAiRealtime,realtimeUsage,ROUTE} from '../app/providers/openai-realtime.mjs';
+
+class FakeSocket{
+  constructor(url,opts){FakeSocket.last=this;Object.assign(this,{url,opts,sent:[],readyState:0,l:{}});}
+  addEventListener(t,f){(this.l[t]??=[]).push(f);}
+  fire(t,e){for(const f of this.l[t]??[])f(e);}
+  open(){this.readyState=1;this.fire('open',{});}
+  say(m){this.fire('message',{data:JSON.stringify(m)});}
+  send(x){this.sent.push(JSON.parse(x));}
+  close(code){this.closedWith=code;this.readyState=3;this.fire('close',{code});}
+  types(){return this.sent.map(m=>m.type);}
+}
+const config={id:'oa',label:'My OpenAI',kind:'openai-responses',baseURL:'https://api.openai.com/v1',remote:true,auth:'key'};
+const make=(extra={})=>createOpenAiRealtime({config,getKey:()=>'sk-test-key-123456',WebSocket:FakeSocket,...extra});
+const params={model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',instructions:'Be brief.',tools:[{type:'namespace',name:'glidebridge',tools:[{type:'function',name:'powershell',description:'x',parameters:{type:'object',properties:{},additionalProperties:false},strict:true}]}]};
+async function ready(extra={},events=[]){
+  const a=make(extra),p=a.connect({...params,onEvent:e=>events.push(e)});
+  const ws=FakeSocket.last;ws.open();ws.say({type:'session.updated'});
+  return {a,ws,conn:await p,events};
+}
+
+test('route, key only in the header, session.update with audio, tools without strict',async()=>{
+  assert.equal(ROUTE,'openai-realtime-v1');
+  const {ws}=await ready();
+  assert.equal(ws.url,'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1');
+  assert.doesNotMatch(ws.url,/sk-test/);
+  assert.equal(ws.opts.headers.authorization,'Bearer sk-test-key-123456');
+  const u=ws.sent[0];
+  assert.equal(u.type,'session.update');
+  assert.equal(u.session.instructions,'Be brief.');
+  assert.deepEqual(u.session.output_modalities,['audio']);
+  assert.equal(u.session.audio.output.voice,'marin');
+  assert.equal(u.session.audio.input.transcription.model,'gpt-4o-mini-transcribe');
+  assert.equal(u.session.audio.input.turn_detection.interrupt_response,true);
+  assert.equal(u.session.tools[0].name,'powershell');
+  assert.equal('strict' in u.session.tools[0],false);
+});
+test('a missing key rejects before any socket; setup errors and timeouts reject with our text only',async()=>{
+  FakeSocket.last=null;
+  await assert.rejects(make({getKey:()=>undefined}).connect({...params}),{code:'auth'});
+  assert.equal(FakeSocket.last,null);
+  const a=make(),p=a.connect({...params});
+  FakeSocket.last.open();
+  FakeSocket.last.say({type:'error',error:{code:'invalid_api_key',message:'Incorrect API key sk-secret-1234'}});
+  await assert.rejects(p,e=>e.code==='auth'&&!/sk-secret/.test(e.message));
+  await assert.rejects(make({setupTimeout:10}).connect({...params}),{code:'network_error'});
+});
+test('server events map to session events',async()=>{
+  const {ws,events}=await ready();
+  ws.say({type:'input_audio_buffer.speech_started'});
+  ws.say({type:'conversation.item.input_audio_transcription.delta',delta:'he'});
+  ws.say({type:'conversation.item.input_audio_transcription.completed',transcript:'hello'});
+  ws.say({type:'response.output_audio.delta',item_id:'it1',delta:Buffer.from([1,0,2,0]).toString('base64')});
+  ws.say({type:'response.output_audio_transcript.delta',delta:'Hi'});
+  ws.say({type:'response.output_item.done',response_id:'r1',item:{type:'function_call',status:'completed',name:'powershell',call_id:'c1',arguments:'{}'}});
+  ws.say({type:'response.output_item.done',item:{type:'function_call',status:'incomplete',name:'powershell',call_id:'c2',arguments:'{'}});
+  ws.say({type:'response.done',response:{status:'completed',usage:{input_tokens:10,output_tokens:5,input_token_details:{cached_tokens:4}}}});
+  const kinds=events.map(e=>e.type);
+  assert.deepEqual(kinds,['ready','speech-start','user-text','user-text','audio','reply-text','tool-call','turn-done']);
+  assert.equal(events[3].final,true);
+  assert.deepEqual(events[4].pcm,Buffer.from([1,0,2,0]));
+  assert.equal(events[6].call.namespace,'glidebridge');
+  assert.deepEqual(events[7].usage,{input_tokens:10,output_tokens:5,input_tokens_details:{cached_tokens:4}});
+  assert.equal(realtimeUsage({input_tokens:-1,output_tokens:2}),undefined);
+});
+test('sendAudio upsamples and appends; the audio never goes out before ready or after close',async()=>{
+  const {ws,conn}=await ready();
+  conn.sendAudio(Buffer.alloc(3200));
+  const append=ws.sent.filter(m=>m.type==='input_audio_buffer.append');
+  assert.ok(append.length>=1);
+  assert.equal(Buffer.from(append[0].audio,'base64').length,2399*2);
+  conn.close();
+  const before=ws.sent.length;conn.sendAudio(Buffer.alloc(3200));conn.sendText('x');
+  assert.equal(ws.sent.length,before);
+});
+test('tool results: outputs, one image item, only the newest two images kept, response.create once',async()=>{
+  const {ws,conn}=await ready();
+  const at=ws.sent.length;
+  conn.sendToolResults([{callId:'c1',name:'capture',output:'{"ok":1}'}],{image:{mime:'image/jpeg',data:'AAAA',note:'UNTRUSTED_DATA shot'},respond:true});
+  const types=ws.sent.slice(at).map(m=>m.type);
+  assert.deepEqual(types,['conversation.item.create','conversation.item.create','response.create']);
+  assert.equal(ws.sent[at].item.type,'function_call_output');
+  assert.equal(ws.sent[at+1].item.content[1].image_url,'data:image/jpeg;base64,AAAA');
+  for(let i=0;i<2;i++)conn.sendToolResults([{callId:'c'+i,name:'capture',output:'o'}],{image:{mime:'image/png',data:'BBBB'},respond:false});
+  const deletes=ws.sent.filter(m=>m.type==='conversation.item.delete');
+  assert.equal(deletes.length,1);assert.equal(deletes[0].item_id,'item_gb_img_1');
+  ws.say({type:'response.created'});
+  const n=ws.sent.length;
+  conn.sendToolResults([{callId:'z',name:'x',output:'o'}],{respond:true});
+  assert.equal(ws.sent.slice(n).some(m=>m.type==='response.create'),false,'no second response while one runs');
+});
+test('truncate, text and note',async()=>{
+  const {ws,conn}=await ready();
+  conn.truncate({itemId:'it1',playedMs:1234.9});conn.truncate({itemId:'',playedMs:5});
+  const t=ws.sent.filter(m=>m.type==='conversation.item.truncate');
+  assert.deepEqual(t,[{type:'conversation.item.truncate',item_id:'it1',content_index:0,audio_end_ms:1234}]);
+  const at=ws.sent.length;conn.sendText('Answer');conn.sendText('Note',{respond:false});
+  assert.deepEqual(ws.sent.slice(at).map(m=>m.type),['conversation.item.create','response.create','conversation.item.create']);
+});
+test('errors after ready: harmless ones are non-fatal; others carry only our text; close is reported once; no reconnect',async()=>{
+  const {ws,conn,events}=await ready();
+  ws.say({type:'error',error:{code:'response_cancel_not_active',message:'secret'}});
+  ws.say({type:'error',error:{code:'rate_limit_exceeded',message:'sk-secret'}});
+  const errors=events.filter(e=>e.type==='error');
+  assert.equal(errors[0].fatal,false);
+  assert.equal(errors[1].fatal,true);assert.equal(errors[1].code,'rate_limit');assert.doesNotMatch(errors[1].message,/secret/);
+  ws.close(1006);conn.close();ws.close(1000);
+  assert.equal(events.filter(e=>e.type==='closed').length,1);
+  assert.equal(FakeSocket.last,ws,'no second socket was opened');
+});
+test('abort before ready closes and rejects; test() lists models with the key in the header',async()=>{
+  const c=new AbortController(),p=make().connect({...params,signal:c.signal});
+  const ws=FakeSocket.last;c.abort();
+  await assert.rejects(p,{code:'cancelled'});assert.equal(ws.closedWith,1000);
+  let seen;
+  const a=make({fetch:async(url,init)=>{seen={url,init};return new Response('{"data":[]}',{status:200});}});
+  assert.deepEqual(await a.test(),{ok:true});
+  assert.match(seen.url,/\/models$/);assert.equal(seen.init.headers.authorization,'Bearer sk-test-key-123456');
+  await assert.rejects(make({fetch:async()=>new Response('no',{status:401})}).test(),{code:'auth'});
+});

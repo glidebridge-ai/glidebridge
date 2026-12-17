@@ -4,8 +4,8 @@ import catalog from './capabilities.json' with {type:'json'};
 import {usageFieldStatus} from './usage.mjs';
 import {effort} from './reasoning.mjs';
 
-const routes=new Set(['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','offline']);
-const requestKinds=new Set(['chat','worker','summary','follow-up']);
+const routes=new Set(['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','openai-realtime-v1','offline']);
+const requestKinds=new Set(['chat','worker','summary','follow-up','live']);
 const models=new Set(Object.keys(catalog['chatgpt-plan'].models));
 function providerUsage({usage,model,route,requestKind,reasoning}){
   const tokens=usage?.output_tokens_details?.reasoning_tokens;
@@ -23,14 +23,14 @@ const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
   'ENOTFOUND','EAI_AGAIN','ABORT_ERR','ERR_ABORTED','ERR_NETWORK','UND_ERR_CONNECT_TIMEOUT',
   'UND_ERR_SOCKET','auth','timeout','network','aborted','interrupted','rate-limit','low-confidence','no-match','too-long','language','microphone','model','runtime','cpu','asset-integrity','engine','helper','startup-timeout',
   'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail',
-  'start','restart','crash','fallback','user-active'
+  'start','restart','crash','fallback','user-active','idle','go-away'
 ]);
 function voiceStat(input){
   const safe={};
@@ -63,6 +63,15 @@ function streamStat(input){
   const safe={};
   for(const key of ['steps','sent'])if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=12)safe[key]=input[key];
   for(const key of ['firstStepMs','responseMs'])if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=600_000)safe[key]=input[key];
+  return safe;
+}
+// #19 one Live session start or end: provider kind, phase, counts and the duration only. Never audio, transcript, key or address.
+function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns}){
+  const safe={};
+  if(['openai','gemini'].includes(provider))safe.provider=provider;
+  if(['start','end'].includes(phase))safe.phase=phase;
+  if(Number.isSafeInteger(durationSec)&&durationSec>=0&&durationSec<=3600)safe.durationSec=durationSec;
+  for(const [key,value] of Object.entries({turns,toolCalls,bargeIns}))if(Number.isSafeInteger(value)&&value>=0&&value<=100000)safe[key]=value;
   return safe;
 }
 const turnOutcomes=new Set(['completed','stopped','error','steered','ignored']);
@@ -108,6 +117,7 @@ export class Diagnostics{
         ...(stage==='stt'?sttStat(input):{}),
         ...(stage==='desktop-capture'?captureStat(input):{}),
         ...(stage==='desktop-stream'?streamStat(input):{}),
+        ...(stage==='live'?liveStat(input):{}),
         ...((stage==='desktop-helper'||stage==='speech-out')&&Number.isSafeInteger(input.startMs)&&input.startMs>=0&&input.startMs<=120_000?{startMs:input.startMs}:{}),
         ...(codes.has(code)?{code}:{}),
         ...(typeof retryable==='boolean'?{retryable}:{}),

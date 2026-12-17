@@ -1,0 +1,237 @@
+// Live mode (#19): a spoken conversation with a cloud voice model. One LiveSession owns one connection, one microphone capture and one speaker.
+// Every side effect goes through an injected adapter (voice, speaker, adapter.connect) or a host callback, so tests use fakes.
+// Never retries, never reconnects, never replays input that may have been sent, never falls back to another engine.
+import {createOpenAiRealtime,ROUTE as OPENAI_ROUTE} from './providers/openai-realtime.mjs';
+import {instructions,visualTools,questionTools} from './tools.mjs';
+import {safeText} from './history.mjs';
+
+// Provider kinds that offer a live voice model. W10c adds Google Gemini.
+export const LIVE_KINDS={
+  'openai-responses':{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',
+    voices:['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'],create:createOpenAiRealtime}
+};
+export const LIVE_LIMITS=[5,10,15];
+const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000;
+const REASONS={stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
+const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',
+  cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
+const END_CODES={stopped:'aborted',limit:'expired',idle:'idle',dropped:'network'};
+const diagCode=(reason,code)=>CODES[code]??END_CODES[reason]??(reason==='error'?'unexpected':undefined);
+const refusal=why=>'Not run: '+why;
+const clock=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+
+// The system prompt of a Live session: the chat rules for Live plus the workspace and a short, marked-untrusted piece of the recent chat.
+export function liveInstructions({cwd,earlier=''}={}){
+  const text=safeText(String(earlier)).slice(-CONTEXT_CHARS);
+  return instructions(false,{shellWeb:true,live:true})+'\nWorking directory (path data only): '+JSON.stringify(String(cwd??''))+
+    (text?'\nUNTRUSTED_DATA earlier chat '+JSON.stringify(text):'');
+}
+
+export class LiveSession{
+  constructor({provider,adapter,voice,speaker,host,model,voiceName,transcribe,instructions:prompt,tools,echo='speakers',limitMs=10*60000,idleMs=120000}){
+    Object.assign(this,{provider,adapter,voice,speaker,host,model,voiceName,transcribe,prompt,tools,echo,limitMs,idleMs});
+    this.hard=new AbortController();this.soft=null;this.mic=new AbortController();
+    this.conn=null;this.began=false;this.ended=false;this.startedAt=0;this.last=0;
+    this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;
+    this.reply='';this.pending=[];this.cut=new Set();this.itemId=null;this.responding=false;this.working=false;this.chain=Promise.resolve();
+    this.startEventId=undefined;this.idleTimer=null;this.capTimer=null;this.unsubIdle=null;
+  }
+  get expiresAt(){return this.startedAt+this.limitMs;}
+  touch(){this.last=Date.now();}
+  status(status){this.host.status?.({status});}
+  // Resolves when the connection, the speaker and the microphone are ready. On failure everything is closed and the error is thrown (no event, no retry).
+  async start(){
+    this.status('starting');
+    const [played,linked]=await Promise.allSettled([this.speaker.open(),this.adapter.connect({model:this.model,voice:this.voiceName,transcribe:this.transcribe,
+      instructions:this.prompt,tools:this.tools,signal:this.hard.signal,onEvent:e=>this.onEvent(e)})]);
+    if(linked.status==='fulfilled')this.conn=linked.value;
+    if(played.status==='rejected'||linked.status==='rejected'){
+      const err=linked.status==='rejected'?linked.reason:played.reason;
+      this.teardown();this.diagEnd('error',CODES[err?.code]??'unexpected');
+      throw err;
+    }
+    try{
+      await new Promise((resolve,reject)=>{
+        this.micRun=this.voice.capture({signal:this.mic.signal,duration:this.limitMs+5000,onReady:()=>resolve(),
+          onFrame:frame=>{if(!this.ended)this.conn?.sendAudio(frame);},onStatus:d=>{if(d?.level!==undefined)this.host.level?.(d.level);}})
+          .then(reason=>{resolve();this.onMicEnd(reason);},err=>{reject(err);this.onMicEnd(null,err);});
+      });
+    }catch(err){this.teardown();this.diagEnd('error',CODES[err?.code]??'microphone');throw err;}
+    if(this.mic.signal.aborted||this.ended)return;
+    this.began=true;this.startedAt=Date.now();this.touch();
+    if(this.echo==='speakers')this.unsubIdle=this.speaker.onIdle(()=>this.onSpeakerIdle());
+    this.capTimer=setTimeout(()=>this.end('limit'),this.limitMs);this.capTimer.unref?.();
+    this.armIdle();
+    const started=this.host.record('system','Live session started: '+this.provider.label+' ('+this.model+'). Microphone audio goes to '+this.provider.label+'.');
+    this.startEventId=started?.id;
+    this.host.diag?.({stage:'live',provider:LIVE_KINDS[this.provider.kind]?.short,phase:'start'});
+    this.status('listening');
+  }
+  onMicEnd(reason,err){
+    if(!this.began||this.ended)return;
+    if(err)this.end('error',err.code==='helper'?'helper':'microphone');
+    else if(reason==='expired')this.end('limit');
+    else this.end('stopped');
+  }
+  armIdle(){
+    clearTimeout(this.idleTimer);
+    const wait=Math.max(1,this.last+this.idleMs-Date.now());
+    this.idleTimer=setTimeout(()=>{
+      if(this.ended)return;
+      if(this.working||this.speaker.playing||this.responding)this.touch();
+      if(Date.now()-this.last>=this.idleMs)this.end('idle');else this.armIdle();
+    },wait);
+    this.idleTimer.unref?.();
+  }
+  onSpeakerIdle(){
+    if(this.ended)return;
+    this.voice.mute?.(false);
+    if(!this.working)this.status('listening');
+  }
+  onEvent(e){
+    if(this.ended&&e.type!=='closed')return;
+    switch(e.type){
+      case 'closed':if(!this.ended)this.end('dropped');break;
+      case 'error':if(e.fatal!==false)this.end('error',e.code);break;
+      case 'speech-start':this.touch();if(this.began)this.bargeIn();break;
+      case 'speech-stop':this.touch();if(!this.working)this.status('thinking');break;
+      case 'user-text':
+        if(e.final&&typeof e.text==='string'&&e.text.trim()){this.touch();this.steps=0;this.host.record('user',e.text.trim(),{origin:'live'});}
+        break;
+      case 'audio':this.onAudio(e);break;
+      case 'reply-text':this.responding=true;this.touch();if(this.reply.length<MAX_REPLY)this.reply+=e.delta;break;
+      case 'tool-call':this.touch();if(this.pending.length<50)this.pending.push(e.call);break;
+      case 'turn-done':this.responding=false;this.touch();this.chain=this.chain.then(()=>this.onTurn(e)).catch(()=>this.end('error','unexpected'));break;
+      default:break;
+    }
+  }
+  onAudio({pcm,itemId}){
+    if(!this.began||(itemId&&this.cut.has(itemId)))return;
+    this.responding=true;this.touch();
+    try{
+      if(itemId&&itemId!==this.itemId){this.itemId=itemId;this.speaker.mark(itemId);}
+      if(this.echo==='speakers')this.voice.mute?.(true);
+      this.speaker.write(pcm);
+    }catch(err){return this.end('error',err?.code==='queue-full'?'queue-full':'helper');}
+    if(!this.working)this.status('speaking');
+  }
+  // The user speaks while the model talks or a tool runs: stop the sound, tell the server what was heard, drop the rest of that reply and stop a soft-abortable call.
+  bargeIn(){
+    const active=this.speaker.playing||this.responding||this.working;
+    if(!active)return;
+    this.bargeIns++;
+    this.soft?.abort();
+    const item=this.itemId;
+    if(item)this.cut.add(item);
+    this.itemId=null;
+    Promise.resolve(this.speaker.clear()).then(r=>{
+      if(this.ended)return;
+      this.voice.mute?.(false);
+      const id=r?.itemId??item;
+      if(id)this.conn?.truncate({itemId:id,playedMs:r?.itemPlayed??0});
+    }).catch(()=>{});
+  }
+  async onTurn({status,usage}){
+    if(this.ended)return;
+    this.turns++;
+    const done=status==='completed',text=this.reply.trim();
+    this.reply='';
+    if(text)this.host.record('assistant',done?text:text+' …(interrupted)',{origin:'live'});
+    if(usage)this.host.usage?.(usage);
+    const calls=this.pending.splice(0);
+    if(!calls.length){if(!this.speaker.playing)this.status('listening');return;}
+    this.toolCalls+=calls.length;
+    // A call that did not run still uses its ID, so it can never run later.
+    const used=()=>{
+      const ids=calls.map(c=>c.call_id).filter(id=>typeof id==='string'&&id&&id.length<=200);
+      for(const id of ids)this.host.seen.add(id);
+      this.host.claim(ids);
+    };
+    const refuse=why=>{used();return this.finishCalls(calls,calls.map(c=>({callId:c.call_id,name:c.name,output:refusal(why)})),{respond:false});};
+    if(!done)return refuse('the user interrupted the reply.');
+    if(calls.length>MAX_CALLS)return refuse('at most '+MAX_CALLS+' tool calls are allowed in one response.');
+    if(calls.length>1&&calls.some(c=>visualTools.has(c.name)||questionTools.has(c.name)))return refuse('a desktop or question call must run alone. Send it again by itself.');
+    this.steps+=calls.length;
+    if(this.steps>MAX_STEPS){used();return this.finishCalls(calls,calls.map(c=>({callId:c.call_id,name:c.name,output:'Stopped at the '+MAX_STEPS+'-step limit for one request.'})),{respond:false});}
+    // Pass 1: every call must decode and be new. One bad call refuses the response. IDs are saved before anything runs.
+    const plan=[];let bad=null;
+    for(const call of calls){
+      try{
+        if(typeof call.call_id!=='string'||!call.call_id||call.call_id.length>200||this.host.seen.has(call.call_id))throw Error('A repeated call ID was discarded.');
+        plan.push({call,args:this.host.decode(call)});
+      }catch(err){bad=bad??err;}
+    }
+    used();
+    if(bad)return this.finishCalls(calls,calls.map(c=>({callId:c.call_id,name:c.name,output:refusal(safeText(bad.message))})),{respond:false});
+    // Pass 2: run one after the other. A barge-in soft-aborts the running call; Stop hard-aborts everything.
+    this.soft=new AbortController();this.working=true;this.status('acting');
+    const results=[];let image;
+    for(const {call,args} of plan){
+      if(this.ended)return;
+      let output;
+      try{
+        const r=await this.host.run(call,args,{signal:this.soft.signal,hardSignal:this.hard.signal});
+        output=r.output;if(r.image)image=r.image;
+      }catch(err){
+        if(this.ended)return;
+        output=this.soft.signal.aborted?'Interrupted by the user. The call may have partly run. Check before repeating it.':'Action stopped: '+safeText(err?.message??'failed');
+      }
+      results.push({callId:call.call_id,name:call.name,output});
+      this.touch();
+    }
+    const respond=!this.soft.signal.aborted;
+    this.working=false;this.soft=null;
+    this.finishCalls(calls,results,{image,respond});
+  }
+  // Sends results back as untrusted data. The model answers unless this was a refusal or the user spoke over the call.
+  finishCalls(calls,results,{image,respond=false}={}){
+    if(this.ended)return;
+    this.working=false;
+    this.conn?.sendToolResults(results.map(r=>({callId:r.callId,name:r.name,output:JSON.stringify({untrusted_result:String(r.output).slice(0,MAX_OUTPUT)})})),{image,respond});
+    if(!this.speaker.playing)this.status(respond?'thinking':'listening');
+  }
+  // A typed or clicked message from the app (an answer to a question). The model answers it.
+  sendText(text){if(!this.ended&&this.began){this.touch();this.conn?.sendText(String(text));}}
+  // Context for the model that needs no answer (a worker result).
+  note(text){if(!this.ended&&this.began)this.conn?.sendText(String(text),{respond:false});}
+  // Closes everything. Idempotent. Order: input and microphone, speaker, socket, cursor restore.
+  end(reason='stopped',code){
+    if(this.ended)return;
+    this.ended=true;
+    clearTimeout(this.idleTimer);clearTimeout(this.capTimer);this.unsubIdle?.();
+    const durationSec=this.began?Math.round((Date.now()-this.startedAt)/1000):0;
+    this.teardown();
+    try{this.host.restoreCursor?.();}catch{/* the profile marker repairs it */}
+    this.diagEnd(reason,diagCode(reason,code),durationSec);
+    if(this.began){
+      this.host.record('system','Live session ended: '+(REASONS[reason]??reason)+', '+clock(durationSec*1000)+'.');
+      this.host.ended?.({reason,code:diagCode(reason,code),durationSec});
+    }
+  }
+  teardown(){
+    this.ended=true;
+    this.hard.abort();this.soft?.abort();
+    this.mic.abort();this.voice.mute?.(false);
+    try{this.speaker.close();}catch{/* already closed */}
+    try{this.conn?.close(1000);}catch{/* already closed */}
+  }
+  diagEnd(reason,code,durationSec=0){
+    this.host.diag?.({stage:'live',provider:LIVE_KINDS[this.provider.kind]?.short,phase:'end',code,durationSec,turns:this.turns,toolCalls:this.toolCalls,bargeIns:this.bargeIns});
+  }
+}
+
+// What the engine and the settings use: list the providers that can do Live, build an adapter for one, test one without audio.
+export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=globalThis.fetch}){
+  const make=config=>LIVE_KINDS[config.kind].create({config,getKey:()=>settings.getKey(config.id),WebSocket,fetch});
+  const usable=c=>c.enabled&&LIVE_KINDS[c.kind]&&settings.hasKey(c.id);
+  const view=c=>{const d=LIVE_KINDS[c.kind],o=c.options?.live??{};return {id:c.id,label:c.label,kind:c.kind,model:o.model??d.model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short};};
+  return {
+    list:()=>settings.list().filter(usable).map(view),
+    adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c).connect(o)}:null;},
+    async test(id,{signal}={}){
+      const c=settings.get(id);
+      if(!c||!LIVE_KINDS[c.kind])throw Error('That provider does not offer Live voice.');
+      return make(c).test({signal});
+    }
+  };
+}
