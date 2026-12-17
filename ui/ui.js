@@ -1337,10 +1337,10 @@ function renderModels() {
   }
 }
 // Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
-const kindNames = {'openai-chat': 'Chat Completions server', 'openai-responses': 'OpenAI API', anthropic: 'Anthropic API'};
+const kindNames = {'openai-chat': 'Chat Completions server', 'openai-responses': 'OpenAI API', anthropic: 'Anthropic API', gemini: 'Google Gemini (Live only)'};
 // OpenAI and Anthropic have a fixed address and always need a key; the server decides nothing else.
-const fixedKinds = {'openai-responses': {name: 'OpenAI API', url: 'https://api.openai.com/v1'}, anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1'}};
-const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), another Chat Completions server, or an OpenAI or Anthropic API key. Messages and screenshots go to the server you add.';
+const fixedKinds = {'openai-responses': {name: 'OpenAI API', url: 'https://api.openai.com/v1'}, anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1'}, gemini: {name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta'}};
+const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), another Chat Completions server, an OpenAI or Anthropic API key, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
 let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '';
 const providerResults = {}, providerTesting = new Set();
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
@@ -1352,6 +1352,7 @@ function providerMessage(text, error = false) {
 function providerState(provider) {
   const item = (state.providers || []).find(entry => entry.id === provider.id);
   if (!provider.enabled) return ['Off', ''];
+  if (provider.kind === 'gemini') return provider.hasKey ? ['Live only', 'ok'] : ['Key needed', 'warn'];
   if (!item) return ['Not checked yet', ''];
   if (item.status === 'ok') return ['Ready · ' + item.count + (item.count === 1 ? ' model' : ' models'), 'ok'];
   if (item.status === 'no-key') return ['Key needed', 'warn'];
@@ -1382,7 +1383,7 @@ async function testProvider(id) {
   renderProviders();
   try {
     const result = await app.call('testProvider', {id});
-    providerResults[id] = {text: 'The server answered. ' + result.count + (result.count === 1 ? ' model' : ' models') + ' found.'};
+    providerResults[id] = result.liveOnly ? {text: 'The key was accepted. No audio was sent.'} : {text: 'The server answered. ' + result.count + (result.count === 1 ? ' model' : ' models') + ' found.'};
   } catch (error) {
     providerResults[id] = {text: error.message || 'The test failed.', error: true};
   } finally {
@@ -1404,6 +1405,7 @@ function renderProviders() {
     const head = node('div', null, 'row');
     head.append(node('strong', provider.label), node('span', label, 'providerPill ' + tone));
     card.append(head, node('p', (kindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
+    if (provider.kind === 'gemini') card.append(node('p', 'Used only for Live voice. It does not appear in the model list.'));
     card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
     const status = (state.providers || []).find(entry => entry.id === provider.id);
     if (status?.error) card.append(node('p', status.error, 'providerError'));
@@ -1489,7 +1491,7 @@ function renderProviderForm() {
     urlRow.hidden = authRow.hidden = !!fixed;
     remoteRow.hidden = !!fixed || isLoopback(url.value.trim());
     fixedNote.hidden = !fixed;
-    fixedNote.textContent = fixed ? 'Your messages and screenshots are sent to ' + hostOf(fixed.url) + ' with your key.' : '';
+    fixedNote.textContent = fixed ? (kind.value === 'gemini' ? 'Live sends your microphone audio and the screenshots it asks for to ' + hostOf(fixed.url) + ' with your key, only while Live is on.' : 'Your messages and screenshots are sent to ' + hostOf(fixed.url) + ' with your key.') : '';
   };
   url.oninput = sync; kind.onchange = sync; sync();
   const buttons = node('div', null, 'providerActions');

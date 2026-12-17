@@ -2,19 +2,23 @@
 // Every side effect goes through an injected adapter (voice, speaker, adapter.connect) or a host callback, so tests use fakes.
 // Never retries, never reconnects, never replays input that may have been sent, never falls back to another engine.
 import {createOpenAiRealtime,ROUTE as OPENAI_ROUTE} from './providers/openai-realtime.mjs';
+import {createGeminiLive,ROUTE as GEMINI_ROUTE} from './providers/gemini-live.mjs';
 import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
 
 // Provider kinds that offer a live voice model. W10c adds Google Gemini.
 export const LIVE_KINDS={
   'openai-responses':{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',
-    voices:['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'],create:createOpenAiRealtime}
+    voices:['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'],create:createOpenAiRealtime},
+  // L6: the model id and the voice names need a real key to confirm.
+  gemini:{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,
+    voices:['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'],create:createGeminiLive}
 };
 export const LIVE_LIMITS=[5,10,15];
 const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000;
-const REASONS={stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
+const REASONS={closing:'the provider is closing the session',stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
 const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',
-  cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
+  'go-away':'go-away',cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
 const END_CODES={stopped:'aborted',limit:'expired',idle:'idle',dropped:'network'};
 const diagCode=(reason,code)=>CODES[code]??END_CODES[reason]??(reason==='error'?'unexpected':undefined);
 const refusal=why=>'Not run: '+why;
@@ -94,6 +98,10 @@ export class LiveSession{
       case 'closed':if(!this.ended)this.end('dropped');break;
       case 'error':if(e.fatal!==false)this.end('error',e.code);break;
       case 'speech-start':this.touch();if(this.began)this.bargeIn();break;
+      // Gemini reports a barge-in as `interrupted`, a cancelled call as `tool-cancel`, and a coming close as `closing`.
+      case 'interrupted':this.touch();if(this.began)this.bargeIn();break;
+      case 'tool-cancel':this.soft?.abort();break;
+      case 'closing':if(!this.ended)this.end('closing','go-away');break;
       case 'speech-stop':this.touch();if(!this.working)this.status('thinking');break;
       case 'user-text':
         if(e.final&&typeof e.text==='string'&&e.text.trim()){this.touch();this.steps=0;this.host.record('user',e.text.trim(),{origin:'live'});}

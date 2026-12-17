@@ -207,6 +207,25 @@ test('router: a failing provider is reported, a missing key is flagged without a
   settings.save({...config({id:'off'}),enabled:false});assert.equal(settings.list().length,3);
 });
 
+test('gemini kind: fixed address, key only, Live options; the router skips it in models() and hasOthers(); test() goes through the Live factory',async t=>{
+  const gem={id:'gem',kind:'gemini',label:'Google Gemini',baseURL:'http://evil.example/x',options:{live:{model:'gemini-live-1',voice:'Puck'}}};
+  const saved=validateProvider(gem);
+  assert.deepEqual([saved.baseURL,saved.auth,saved.remote],['https://generativelanguage.googleapis.com/v1beta','key',true]);
+  assert.equal(saved.options.live.voice,'Puck');
+  assert.throws(()=>validateProvider({...gem,options:{live:{voice:'bad voice'}}}),/voice/i);
+  const dir=temp(t),settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:fakeStore()});
+  settings.save(gem);settings.setKey('gem','gemini-key-0000');
+  const tested=[],live={test:async id=>{tested.push(id);return {ok:true};}};
+  const noFetch=async()=>assert.fail('no chat request for a Live-only provider');
+  const router=createRouter({chatgpt:signedOut(),settings,fetch:noFetch,live});
+  assert.equal(router.hasOthers(),false,'only Gemini: the engine still stops at a signed-out ChatGPT');
+  assert.deepEqual(await router.models(),[]);
+  assert.deepEqual(router.statuses().map(s=>s.id),['chatgpt'],'no status row for a Live-only provider');
+  assert.deepEqual(await router.test('gem'),{count:0,liveOnly:true});assert.deepEqual(tested,['gem']);
+  await assert.rejects(createRouter({chatgpt:signedOut(),settings,fetch:noFetch}).test('gem'),/not available/);
+  settings.save(config());
+  assert.equal(router.hasOthers(),true);
+});
 test('the engine connects with only a configured provider and sends the web-access rule and the thinking level',async t=>{
   const bodies=[];
   const fetch=listFetch(async(url,init)=>{bodies.push(JSON.parse(init.body));return sse([delta({content:'Local answer.'},'stop'),{choices:[],usage:{prompt_tokens:5,completion_tokens:2}}]);});

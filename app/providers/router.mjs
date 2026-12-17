@@ -17,7 +17,7 @@ const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,in
 
 // The one provider object the engine sees: the ChatGPT provider plus the user's configured providers.
 // ChatGPT model IDs stay bare; every other ID is `providerId/remoteId`. Routing is a table lookup, never string parsing.
-export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null}){
+export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null}){
   let table=new Map(),statuses=[];
   const made=new Map();
   // One adapter per saved configuration, so its warm-up window survives between calls.
@@ -27,7 +27,8 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     const adapter=KINDS[config.kind].create({config,getKey:()=>settings.getKey(config.id),fetch});
     made.set(config.id,{key,adapter});return adapter;
   };
-  const enabled=()=>settings.list().filter(p=>p.enabled);
+  // Kinds with no chat adapter (Google Gemini, Live only) never appear in the model list and do not count as another chat provider.
+  const enabled=()=>settings.list().filter(p=>p.enabled&&KINDS[p.kind]);
   const failure=err=>safeText(err?.message||'The provider is not available.').slice(0,200);
   async function chatgptModels(){
     const status={id:'chatgpt',label:'ChatGPT',kind:'chatgpt'};
@@ -93,6 +94,12 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     async test(id){
       const config=settings.get(id);
       if(!config)throw Error('That provider does not exist.');
+      // A Live-only key is checked through the Live factory: a model list call, no audio.
+      if(!KINDS[config.kind]){
+        if(!live)throw Error('Live voice is not available.');
+        await live.test(id);
+        return {count:0,liveOnly:true};
+      }
       const listed=await adapterFor(config).models();
       return {count:listed.length};
     }

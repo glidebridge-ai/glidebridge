@@ -614,6 +614,7 @@ export class Assistant {
         const bad=reason==='error'||reason==='dropped';
         this.state.voice='off';this.state.voiceDetail={status:bad?'error':'stopped',code,level:0,live:true};
         if(bad)this.note(reason==='dropped'?'Live lost its connection to '+info.label+'.':'Live stopped: '+info.label+' reported a problem.','error','Live uses '+info.label+'. Glidebridge does not reconnect or switch to another engine by itself. Start Live again when you are ready.');
+        else if(reason==='closing')this.note('Live ended: '+info.label+' is closing the session. Start it again to continue.');
         else if(reason==='limit')this.note('Live ended: the time limit was reached. Start it again to continue.');
         else if(reason==='idle')this.note('Live ended after 2 minutes without activity.');
         else this.push();

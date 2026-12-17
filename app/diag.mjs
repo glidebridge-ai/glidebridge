@@ -4,7 +4,7 @@ import catalog from './capabilities.json' with {type:'json'};
 import {usageFieldStatus} from './usage.mjs';
 import {effort} from './reasoning.mjs';
 
-const routes=new Set(['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','openai-realtime-v1','offline']);
+const routes=new Set(['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','openai-realtime-v1','gemini-live-v1','offline']);
 const requestKinds=new Set(['chat','worker','summary','follow-up','live']);
 const models=new Set(Object.keys(catalog['chatgpt-plan'].models));
 function providerUsage({usage,model,route,requestKind,reasoning}){

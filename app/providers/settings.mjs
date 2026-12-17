@@ -6,7 +6,7 @@ import {EFFORTS} from '../reasoning.mjs';
 
 // Provider settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
 // Kinds: a Chat Completions server (any address) and two key-only cloud APIs with a fixed address (the address in a saved file or request is ignored).
-export const FIXED_BASE={'openai-responses':'https://api.openai.com/v1',anthropic:'https://api.anthropic.com/v1'};
+export const FIXED_BASE={'openai-responses':'https://api.openai.com/v1',anthropic:'https://api.anthropic.com/v1',gemini:'https://generativelanguage.googleapis.com/v1beta'};
 const KINDS=new Set(['openai-chat',...Object.keys(FIXED_BASE)]);
 const RESERVED=new Set(['chatgpt','demo']);
 const MAX_PROVIDERS=8,MAX_MODELS=200;
@@ -40,10 +40,10 @@ function validateModel(key,m){
   }
   return out;
 }
-// #19 Live options: only for key providers that offer a live voice model (OpenAI now; W10c adds Google Gemini).
-const LIVE_OPTION_KINDS=new Set(['openai-responses']);
+// #19 Live options: only for key providers that offer a live voice model (OpenAI and Google Gemini).
+const LIVE_OPTION_KINDS=new Set(['openai-responses','gemini']);
 function validateLive(kind,v){
-  LIVE_OPTION_KINDS.has(kind)||fail('Live voice is only available for an OpenAI key.');
+  LIVE_OPTION_KINDS.has(kind)||fail('Live voice is only available for an OpenAI or Google Gemini key.');
   plain(v)||fail('The Live options are not valid.');
   const name=(x,what)=>typeof x==='string'&&/^[\x21-\x7e]{1,100}$/.test(x)?x:fail('The Live '+what+' is 1 to 100 characters, with no spaces.');
   return {...(v.model!==undefined?{model:name(v.model,'model')}:{}),
