@@ -1,5 +1,5 @@
 // MODIFIED BY GLIDEBRIDGE. Local modifications under the included SIWC Noncommercial License v1.
-// Adds inline PNG and JPEG inputs, namespaced function tools, call records and measured usage for desktop tasks.
+// Adds inline PNG and JPEG inputs, namespaced function tools, call records (also from output_item.done when the completed output is empty) and measured usage for desktop tasks.
 import OpenAI from "openai";
 import { apiError, ChatGPTError, isObject } from "./errors.js";
 const SEARCH_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-sol"]);
@@ -127,10 +127,14 @@ export async function streamResponse(accessToken, options, signal) {
         let calls = [];
         let citations = [];
         let text = "";
+        // Glidebridge: some models stream finished items but send response.completed with an empty output list.
+        const doneItems = [];
         for await (const event of result.data) {
             requestSignal.throwIfAborted();
             if (!isObject(event))
                 continue;
+            if (event.type === "response.output_item.done" && isObject(event.item) && doneItems.length < 256)
+                doneItems.push(event.item);
             if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
                 text += event.delta;
                 if (text.length > 16 * 1024 * 1024)
@@ -146,11 +150,12 @@ export async function streamResponse(accessToken, options, signal) {
             }
             else if (event.type === "response.completed") {
                 usage = event.response?.usage;
-                calls = (event.response?.output ?? []).filter(x => x.type === "function_call");
+                const output = Array.isArray(event.response?.output) && event.response.output.length ? event.response.output : doneItems;
+                calls = output.filter(x => x?.type === "function_call");
                 if (calls.some(c => (c.status && c.status !== "completed") || c.namespace !== "glidebridge" ||
                     ![c.name, c.call_id, c.arguments].every(v => typeof v === "string")))
                     throw new ChatGPTError("invalid_stream", "An incomplete or unexpected function call was discarded.");
-                if (webSearch) citations = responseCitations(event.response?.output, text);
+                if (webSearch) citations = responseCitations(output, text);
                 completed = true;
                 break;
             }
