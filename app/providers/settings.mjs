@@ -3,7 +3,7 @@ import {dirname} from 'node:path';
 import {atomic} from '../history.mjs';
 import {loopbackHost} from './common.mjs';
 import {EFFORTS} from '../reasoning.mjs';
-import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,tidyAddress} from './formats.mjs';
+import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,tidyAddress,MODEL_NAME,parseModelURL} from './formats.mjs';
 
 // Server settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
 // File version 2: a server has a preset (see formats.mjs) and each model entry may have its own API format. A version 1 file (Phase 3 kinds) is migrated in memory by migrateV1 and written as version 2 at the next save, after a one-time copy to providers.v1.json.
@@ -168,6 +168,35 @@ export class ProviderSettings {
     this.writeProviders(this.providers.filter(p=>p.id!==id));
     this.clearKey(id);
     return this.publicView();
+  }
+  // Add a model by URL (E4): the address is read again here (the renderer's reading is never trusted). It joins the matching server, or makes a new one with chosen models. No request is sent.
+  addByURL({url,name,key,remote,serverId}){
+    const parsed=parseModelURL(url,this.providers),model=name===undefined||name===''?parsed.name:name;
+    typeof model==='string'&&MODEL_NAME.test(model)||fail('Enter the model name: 1 to 200 characters, with no spaces.');
+    key===undefined||key===''||typeof key==='string'&&/^[\x21-\x7e]{8,512}$/.test(key)||fail('A key is 8 to 512 characters, with no spaces.');
+    serverId===undefined||serverId===(parsed.server?.id??null)||fail('The server for this address changed. Check the address again.');
+    const given=typeof key==='string'&&key!=='',def=PRESETS[parsed.preset],found=parsed.server&&this.get(parsed.server.id);
+    let id;
+    if(found){
+      id=found.id;
+      given&&found.auth!=='key'&&fail('This server is saved without a key. Edit the server to use a key.');
+      const old=found.models[model]??{},{format:_f,...rest}=old;
+      this.save({...found,models:{...found.models,[model]:{...rest,added:true,...(parsed.format!==found.defaultFormat?{format:parsed.format}:{})}}});
+    }else{
+      id=this.newId(parsed.host);
+      const free=Boolean(def.editable);
+      free&&parsed.needsRemote&&remote!==true&&fail('Tick the box to confirm that this server is on another computer.');
+      this.save({id,label:parsed.host.slice(0,60),preset:parsed.preset,...(parsed.resource?{resource:parsed.resource}:{}),...(free?{baseURL:parsed.base,remote:parsed.needsRemote}:{}),
+        auth:free&&!given?'none':'key',defaultFormat:parsed.format,modelMode:'chosen',models:{[model]:{added:true}}});
+    }
+    if(given)this.setKey(id,key);
+    return {...this.publicView(),added:{id,name:model}};
+  }
+  newId(host){
+    const base=host.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,24)||'server';
+    let id=base;
+    for(let i=2;this.get(id)||RESERVED.has(id);i++)id=base+'-'+i;
+    return id;
   }
   setKey(id,key){
     this.get(id)||fail('Save the provider before adding a key.');

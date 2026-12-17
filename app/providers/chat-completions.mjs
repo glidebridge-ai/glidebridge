@@ -42,7 +42,7 @@ export function toMessages(input,instructions,{midSystem='user'}={}){
 export const toTools=tools=>(Array.isArray(tools)?tools:[]).flatMap(ns=>ns?.type==='namespace'?ns.tools:[ns]).filter(t=>t?.type==='function')
   .map(({name,description,parameters})=>({type:'function',function:{name,description,parameters}}));
 
-export function createChatCompletions({config,getKey=()=>undefined,fetch=globalThis.fetch}){
+export function createChatCompletions({config,getKey=()=>undefined,fetch=globalThis.fetch,now=Date.now}){
   const label=config.label||config.id,options=config.options??{};
   let warmedAt=-Infinity;
   const auth=()=>{
@@ -50,15 +50,18 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
     if(config.auth==='key'&&!key)throw new ProviderError('auth','No key is saved for '+label+'.');
     return key?keyHeaders(config.headerStyle,key):{};
   };
-  async function models(signal){
+  // `limit` is how many entries are read (500 for the picker, up to 1001 for the checklist). Azure also tells which models can chat and which are retiring.
+  async function models(signal,{limit=500}={}){
     const {res,guard}=await send({fetch,url:endpoint(config,'/models'),method:'GET',headers:{accept:'application/json',...auth()},signal,timeout:15000,label});
     let data;
     try{data=await res.json();}catch(err){throw interrupted(err,signal,guard,label);}
     const out=[];
-    for(const m of Array.isArray(data?.data)?data.data.slice(0,500):[]){
+    for(const m of Array.isArray(data?.data)?data.data.slice(0,limit):[]){
       if(typeof m?.id!=='string'||!/^[^\x00-\x1f\x7f]{1,200}$/.test(m.id))continue;
       const context=m.max_model_len??m.context_length;
-      out.push({remoteId:m.id,label:m.id,...(Number.isSafeInteger(context)?{context}:{})});
+      const chat=m.capabilities?.chat_completion,retire=Date.parse(m.deprecation?.inference);
+      const deprecated=m.lifecycle_status==='deprecated'||Number.isFinite(retire)&&retire<=now();
+      out.push({remoteId:m.id,label:m.id,...(Number.isSafeInteger(context)?{context}:{}),...(typeof chat==='boolean'?{chat}:{}),...(deprecated?{deprecated:true}:{})});
     }
     return out;
   }

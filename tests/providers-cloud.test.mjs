@@ -201,7 +201,7 @@ test('anthropic: errors carry no server text; stream errors, incomplete, interru
   const list=await createAnthropic({config:claude(),getKey:()=>'sk-ant-secret-123',fetch:async(url,init)=>{
     assert.equal(String(url),'https://api.anthropic.com/v1/models?limit=1000');assert.equal(init.headers['x-api-key'],'sk-ant-secret-123');
     return Response.json({data:[{id:'claude-sonnet-4',display_name:'Claude Sonnet 4'},{id:'other'},{id:'claude-bad\nid'}]});}}).models();
-  assert.deepEqual(list,[{remoteId:'claude-sonnet-4',label:'Claude Sonnet 4'}]);
+  assert.deepEqual(list,[{remoteId:'claude-sonnet-4',label:'Claude Sonnet 4',chat:true}]);
 });
 
 // ---- Settings, router, engine ----

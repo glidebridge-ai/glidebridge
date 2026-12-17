@@ -2,6 +2,7 @@ import {strict as assert} from 'node:assert';
 import {writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {demoRequests} from '../app/demo.mjs';
 
 // Only invoked in a source checkout with --demo --smoke. No live entry point is modified by the test.
 export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
@@ -131,7 +132,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('document.getElementById("providerKey").placeholder.includes("saved")&&document.getElementById("providerKey").value===""'),true);
   await screen('prefs-models-servers');
   // Two panes (P1): the server list on the left, the chosen server and its models on the right; ChatGPT is a read-only row.
-  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#serverList [role=option]")].map(b=>b.querySelector(".serverName").textContent.split(" ")[0]+":"+b.getAttribute("aria-selected")),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["ChatGPT:false","Demo:true"],true]');
+  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#serverList [role=option]")].map(b=>b.querySelector(".serverName").textContent.split(" ")[0]+":"+b.getAttribute("aria-selected")),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["ChatGPT:false","Demo:true","Demo:false"],true]');
   await queryClick('#serverList [data-server=chatgpt]');
   await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("You sign in with ChatGPT")&&!document.querySelector("#serverModels .modelEditButton")'),'ChatGPT row selected, no model edit');
   await queryClick('#serverList [data-server=demo-server]');
@@ -146,6 +147,48 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   // The model panel draws only while it is open, so draw it by hand here.
   await until(()=>run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'new name in the picker');
   assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v.providers[0].models["demo-chat"]))'),'{"label":"Demo Chat Renamed","context":32768}','only the changed value is added');
+  // Choose models (P3): the catalog server lists 1,000 models. Nothing is saved until Save choice, and a chosen server makes no listing call.
+  const setValue=(id,v)=>run('(()=>{const e=document.getElementById('+JSON.stringify(id)+');e.value='+JSON.stringify(v)+';e.dispatchEvent(new Event("input",{bubbles:true}));})()');
+  const catalogCalls=()=>demoRequests.filter(x=>x.includes(':11436/')).length;
+  await queryClick('#serverList [data-server=demo-catalog]');
+  await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("Demo catalog")&&!!document.getElementById("getModels")&&document.getElementById("serverMode").value==="chosen"'),'catalog server selected, chosen mode');
+  assert.equal(catalogCalls(),0,'a chosen server made no listing call');
+  await click('getModels');
+  await until(()=>run('!!document.getElementById("checklistCounts")&&document.getElementById("checklistCounts").textContent.startsWith("1000 found")'),'checklist with 1000 models');
+  assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 0 chosen")&&document.getElementById("checklistRows").querySelectorAll("input").length===200&&!!document.getElementById("checklistMore")'),true);
+  await setValue('checklistSearch','demo-embed');
+  assert.equal(await run('document.getElementById("checklistRows").querySelectorAll("input").length'),0,'the chat filter hides the embedding models');
+  await run('document.getElementById("checklistChatOnly").click()');
+  assert.equal(await run('document.getElementById("checklistRows").querySelectorAll("input").length>0'),true,'all kinds shown with the filter off');
+  await run('document.getElementById("checklistChatOnly").click()');
+  await setValue('checklistSearch','demo-chat');
+  await run('document.querySelector("#checklistRows input").click()');
+  await setValue('checklistSearch','demo-model-0001');
+  await run('document.querySelector("#checklistRows input").click()');
+  assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 2 chosen")'),true);
+  await screen('prefs-models-checklist');
+  await click('checklistSave');
+  await until(()=>agent.state.models.some(m=>m.id==='demo-catalog/demo-chat')&&agent.state.models.some(m=>m.id==='demo-catalog/demo-model-0001')&&!agent.state.authBusy,'the picker shows the two chosen models');
+  assert.equal(agent.state.models.filter(m=>m.provider==='demo-catalog').length,2);
+  const calls=catalogCalls();
+  await run('window.bridge.call("refresh")');
+  assert.equal(catalogCalls(),calls,'Refresh made no listing call for the chosen server');
+  // Add model by URL: the format and the host are shown before anything is saved; an unknown path is refused; no request is sent.
+  await click('addByURL');
+  await until(()=>run('!document.getElementById("urlForm").hidden'),'URL form');
+  await setValue('urlAddress','https://r-smoke.openai.azure.com/openai/v1/embeddings');
+  await click('urlCheck');
+  await until(()=>run('document.getElementById("urlPreview").textContent.includes("known API path")&&document.getElementById("urlAdd").disabled'),'unknown path refused');
+  await setValue('urlAddress','https://r-smoke.openai.azure.com/openai/deployments/dep-1/chat/completions?api-version=2024-10-21');
+  await click('urlCheck');
+  await until(()=>run('document.getElementById("urlPreview").textContent.includes("Chat Completions")&&document.getElementById("urlPreview").textContent.includes("r-smoke.openai.azure.com")&&!document.getElementById("urlAdd").disabled'),'format and host shown');
+  assert.equal(await run('document.getElementById("urlName").value'),'dep-1');
+  await click('urlAdd');
+  await until(()=>run('window.bridge.call("providers").then(v=>v.providers.some(p=>p.resource==="r-smoke"&&p.models["dep-1"]&&p.modelMode==="chosen"))'),'model added to a new Azure server');
+  assert.equal(demoRequests.some(x=>x.includes('azure')),false,'adding by URL sent no request to the new host');
+  for(const id of ['r-smoke-openai-azure-com','demo-catalog'])await run('window.bridge.call("removeProvider",{id:'+JSON.stringify(id)+'})');
+  await run('(async()=>{await loadProviders();selectServer("demo-server");})()');
+  await until(()=>run('document.querySelector("#providerList .providerCard")?.textContent.includes("Demo server")&&document.getElementById("urlForm").hidden&&document.getElementById("modelChecklist").hidden'),'back to the demo server');
   // Adding a server offers the two key-only cloud types with a fixed address.
   await run('document.getElementById("addProvider").click()');
   assert.equal(await run('[...document.getElementById("providerKind").options].map(o=>o.value).join()'),'openai,anthropic,gemini,azure,openrouter,groq,ollama,lmstudio,llamacpp,vllm,litellm,other');

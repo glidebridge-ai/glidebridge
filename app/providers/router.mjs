@@ -5,19 +5,20 @@ import {ProviderError,plainInput} from './common.mjs';
 import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,sectionFor,viewFor} from './formats.mjs';
 import {ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
 
+const MAX_LIST=1000;
 // Opaque provider state (`_carry`) is read only by the Anthropic adapter; ChatGPT and the other adapters see plain items.
 const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,input:plainInput(options.input)}:options;
 
 // The one provider object the engine sees: the ChatGPT provider plus the user's configured providers.
 // ChatGPT model IDs stay bare; every other ID is `providerId/remoteId`. Routing is a table lookup, never string parsing.
-export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null}){
+export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null,now=Date.now}){
   let table=new Map(),statuses=[];
   const made=new Map();
   // One adapter per saved configuration and API format, so its warm-up window survives between calls. The adapter sees a view of the server with the base address and key header of that format.
   const adapterFor=(server,format)=>{
     const view=viewFor(server,format),key=JSON.stringify(view),slot=server.id+'|'+format,cached=made.get(slot);
     if(cached?.key===key)return cached.adapter;
-    const adapter=FORMATS[format].create({config:view,getKey:()=>settings.getKey(server.id),fetch});
+    const adapter=FORMATS[format].create({config:view,getKey:()=>settings.getKey(server.id),fetch,now});
     made.set(slot,{key,adapter});return adapter;
   };
   // Servers with no chat format (Google Gemini, Live only) never appear in the model list and do not count as another chat provider.
@@ -107,6 +108,18 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const format=CHAT_FORMATS.has(config.defaultFormat)?config.defaultFormat:preset.formats.find(f=>CHAT_FORMATS.has(f));
       const listed=await adapterFor(config,format).models();
       return {count:listed.length};
+    },
+    // The checklist (E5): what the server says it has, up to 1000 entries, with the chat hints it gives. Nothing is saved and the picker is not changed.
+    async list(id){
+      const config=settings.get(id);
+      if(!config)throw Error('That provider does not exist.');
+      const preset=PRESETS[config.preset];
+      if(!hasChat(preset))throw Error('This server is used for Live voice only. It has no model list.');
+      const format=CHAT_FORMATS.has(config.defaultFormat)?config.defaultFormat:preset.formats.find(f=>CHAT_FORMATS.has(f));
+      const listed=await adapterFor(config,format).models(undefined,{all:true,limit:MAX_LIST+1});
+      const items=listed.slice(0,MAX_LIST).map(({remoteId,label,chat,deprecated,live,context})=>({remoteId,label,chat:typeof chat==='boolean'?chat:null,
+        ...(deprecated?{deprecated:true}:{}),...(live?{live:true}:{}),...(context?{context}:{})}));
+      return {items,truncated:listed.length>MAX_LIST,source:'models'};
     }
   };
 }
