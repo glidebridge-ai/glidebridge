@@ -522,7 +522,7 @@ const shortNumbers = new Intl.NumberFormat('en-US', {notation:'compact', maximum
 function compactNumber(value) { return shortNumbers.format(value); }
 function render(next) {
   const previousId = state?.sessionId;
-  state = {attachments:[], skills:[], skillChips:[], skillsFolder:null, voice:'off', voiceDetail:null, steering:false,
+  state = {attachments:[], skills:[], skillChips:[], skillsFolder:null, voice:'off', sttProvider:'whisper', voiceDetail:null, steering:false,
     voiceLanguage:'auto', voiceLanguages:null, trace:null, stopHotkey:null, sessions:[], sessionId:null, usageStats:null, ...next};
   if (state.voice === 'off') voiceModeRequested = undefined;
   if (previousId && previousId !== state.sessionId) {
@@ -1540,6 +1540,194 @@ function renderProviderForm() {
   holder.append(form);
 }
 $('addProvider').onclick = () => { providerConfirm = null; providerEdit = ''; renderProviderForm(); renderProviders(); $('providerLabel').focus(); };
+// Speech servers (#25). Same pattern as the model servers; the key box is write-only.
+const sttKindNames = {'stt-openai': 'OpenAI-compatible server', 'stt-deepgram': 'Deepgram'};
+const sttDeepgramURL = 'https://api.deepgram.com/v1';
+let sttData = {providers: []}, sttEdit = null, sttConfirm = null, sttSignature = '';
+const sttResults = {}, sttTesting = new Set();
+function sttMessage(text, error = false) {
+  $('sttStatus').textContent = text;
+  $('sttStatus').classList.toggle('error', error);
+}
+function newSttId(label) {
+  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'speech';
+  const taken = new Set([...sttData.providers.map(p => p.id), 'whisper']);
+  let id = base;
+  for (let i = 2; taken.has(id); i++) id = base + '-' + i;
+  return id;
+}
+async function loadStt() {
+  try { sttData = await app.call('sttProviders'); }
+  catch (error) { notice(error.message || String(error), true); return; }
+  renderStt();
+}
+function renderSttSelect() {
+  const select = $('sttSelect');
+  const items = [['whisper', 'On-device Whisper (default)'], ...sttData.providers.filter(p => p.enabled).map(p => [p.id, p.label])];
+  const known = items.some(([id]) => id === state.sttProvider);
+  if (!known) items.push([state.sttProvider, 'Unavailable server']);
+  const signature = JSON.stringify(items);
+  if (select.dataset.sig !== signature) {
+    select.replaceChildren(...items.map(([id, name]) => new Option(name, id)));
+    select.dataset.sig = signature;
+  }
+  select.value = state.sttProvider;
+  select.disabled = state.voice !== 'off';
+}
+async function testStt(id) {
+  if (sttTesting.has(id)) return;
+  sttTesting.add(id);
+  sttResults[id] = {text: 'Testing…'};
+  renderStt();
+  try {
+    await app.call('testStt', {id});
+    sttResults[id] = {text: 'The server answered.'};
+  } catch (error) {
+    sttResults[id] = {text: error.message || 'The test failed.', error: true};
+  } finally {
+    sttTesting.delete(id);
+    renderStt();
+  }
+}
+function renderStt() {
+  renderSttSelect();
+  $('addStt').disabled = state.voice !== 'off';
+  const signature = JSON.stringify([sttData, sttEdit, sttConfirm, sttResults, state.voice]);
+  if (signature === sttSignature) return;
+  sttSignature = signature;
+  const list = $('sttList');
+  list.replaceChildren();
+  if (sttData.error) list.append(node('p', sttData.error, 'providerError'));
+  const busy = state.voice !== 'off';
+  for (const provider of sttData.providers) {
+    const card = node('div', null, 'providerCard');
+    const head = node('div', null, 'row');
+    head.append(node('strong', provider.label), node('span', provider.enabled ? (state.sttProvider === provider.id ? 'In use' : 'Ready') : 'Off', 'providerPill' + (state.sttProvider === provider.id ? ' ok' : '')));
+    card.append(head, node('p', (sttKindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.model ? ' · ' + provider.model : '') + (provider.remote ? ' · another computer' : '')));
+    card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
+    const result = sttResults[provider.id];
+    if (result) { const line = node('p', result.text, 'providerResult' + (result.error ? ' error' : '')); line.setAttribute('role', 'status'); card.append(line); }
+    const actions = node('div', null, 'providerActions');
+    const test = node('button', sttTesting.has(provider.id) ? 'Testing…' : 'Test', 'sttTest');
+    test.type = 'button'; test.disabled = sttTesting.has(provider.id);
+    test.onclick = () => testStt(provider.id);
+    const edit = node('button', sttEdit === provider.id ? 'Close' : 'Edit', 'sttEditButton');
+    edit.type = 'button'; edit.disabled = busy;
+    edit.onclick = () => { sttConfirm = null; sttEdit = sttEdit === provider.id ? null : provider.id; renderSttForm(); renderStt(); };
+    actions.append(test, edit);
+    if (sttConfirm === provider.id) {
+      const sure = node('button', 'Confirm remove', 'sttRemoveConfirm');
+      sure.type = 'button';
+      sure.onclick = async () => {
+        sttConfirm = null;
+        if (await call('removeSttProvider', {id: provider.id}, result => { sttData = result; })) {
+          if (sttEdit === provider.id) sttEdit = null;
+          delete sttResults[provider.id];
+          if (state.sttProvider === provider.id) state.sttProvider = 'whisper';
+          renderSttForm(); renderStt();
+          sttMessage('Server removed.');
+        } else renderStt();
+      };
+      const keep = node('button', 'Keep');
+      keep.type = 'button';
+      keep.onclick = () => { sttConfirm = null; renderStt(); };
+      actions.append(sure, keep);
+    } else {
+      const remove = node('button', 'Remove', 'sttRemove');
+      remove.type = 'button'; remove.disabled = busy;
+      remove.onclick = () => { sttConfirm = provider.id; renderStt(); };
+      actions.append(remove);
+    }
+    card.append(actions);
+    list.append(card);
+  }
+}
+function renderSttForm() {
+  const holder = $('sttForm');
+  holder.replaceChildren();
+  holder.hidden = sttEdit == null;
+  if (sttEdit == null) return;
+  const current = sttData.providers.find(p => p.id === sttEdit);
+  const form = document.createElement('form');
+  form.noValidate = true;
+  const kind = document.createElement('select');
+  for (const [value, name] of Object.entries(sttKindNames)) kind.append(new Option(name, value));
+  kind.value = current?.kind ?? 'stt-openai'; kind.disabled = !!current;
+  const label = providerInput('text', current?.label ?? '', 60);
+  const url = providerInput('text', current?.baseURL ?? 'http://127.0.0.1:8000/v1', 200);
+  const model = providerInput('text', current?.model ?? 'whisper-1', 80);
+  const language = providerInput('text', current?.language ?? '', 12);
+  language.placeholder = 'Auto';
+  const remote = document.createElement('input');
+  remote.type = 'checkbox'; remote.checked = current?.remote === true;
+  const remoteRow = node('label', null, 'check');
+  remoteRow.append(remote, node('span', 'This server is on another computer. Your microphone audio will be sent to it. It must use https.'));
+  const enabled = document.createElement('input');
+  enabled.type = 'checkbox'; enabled.checked = current?.enabled !== false;
+  const enabledRow = node('label', null, 'check');
+  enabledRow.append(enabled, node('span', 'Use this server'));
+  const urlRow = providerField('Server address', url, 'sttURL');
+  const deepNote = node('p', 'Your microphone audio is sent to ' + hostOf(sttDeepgramURL) + ' with your key.', 'providerNote');
+  const sync = () => {
+    const deep = kind.value === 'stt-deepgram';
+    urlRow.hidden = deep;
+    remoteRow.hidden = deep || isLoopback(url.value.trim());
+    deepNote.hidden = !deep;
+    if (!current) { if (deep && model.value === 'whisper-1') model.value = 'nova-3'; if (!deep && model.value === 'nova-3') model.value = 'whisper-1'; }
+  };
+  url.oninput = sync; kind.onchange = sync; sync();
+  const buttons = node('div', null, 'providerActions');
+  const save = node('button', 'Save', 'primary'); save.type = 'submit';
+  const cancel = node('button', 'Cancel'); cancel.type = 'button';
+  cancel.onclick = () => { sttEdit = null; renderSttForm(); renderStt(); };
+  buttons.append(save, cancel);
+  form.append(node('h3', current ? 'Edit server' : 'Add server'),
+    providerField('Type', kind, 'sttKind'), providerField('Name', label, 'sttLabel'), urlRow, deepNote,
+    providerField('Model', model, 'sttModel'), providerField('Language code (optional, for example en)', language, 'sttLanguage'), remoteRow, enabledRow, buttons);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const deep = kind.value === 'stt-deepgram';
+    const address = deep ? sttDeepgramURL : url.value.trim();
+    if (!deep && !isLoopback(address) && !remote.checked) { sttMessage('Tick the box to confirm that this server is on another computer.', true); return; }
+    const {hasKey, ...saved} = current ?? {kind: kind.value, options: {}, models: {}};
+    const name = label.value.trim() || (deep ? 'Deepgram' : hostOf(address)) || 'Speech server';
+    const payload = {...saved, id: current?.id ?? newSttId(name), label: name, baseURL: address, auth: deep ? 'key' : (current?.auth ?? 'none'), remote: deep ? true : !isLoopback(address) && remote.checked, enabled: enabled.checked, model: model.value.trim()};
+    const lang = language.value.trim();
+    if (lang) payload.language = lang; else delete payload.language;
+    if (await call('saveSttProvider', payload, result => { sttData = result; })) {
+      sttEdit = payload.id;
+      renderSttForm(); renderStt();
+      sttMessage('Saved.');
+    }
+  };
+  // The key box is write-only: it is always empty, and cleared as soon as the key is sent.
+  const key = providerInput('password', '', 512);
+  key.placeholder = current?.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Paste the key (if the server needs one)';
+  const set = node('button', 'Set key'); set.type = 'button'; set.id = 'sttKeySet';
+  const clear = node('button', 'Clear key'); clear.type = 'button'; clear.id = 'sttKeyClear';
+  clear.disabled = !current?.hasKey; set.disabled = !current;
+  set.onclick = async () => {
+    const value = key.value.trim();
+    key.value = '';
+    if (!value) { sttMessage('Paste a key first.', true); return; }
+    if (await call('setSttKey', {id: current.id, key: value}, result => { sttData = result; })) { renderSttForm(); renderStt(); sttMessage('Key saved.'); }
+  };
+  clear.onclick = async () => {
+    if (await call('clearSttKey', {id: current.id}, result => { sttData = result; })) { renderSttForm(); renderStt(); sttMessage('Key removed.'); }
+  };
+  const keyRow = node('div', null, 'keyRow');
+  keyRow.append(providerField('Key text', key, 'sttKey'), set, clear);
+  form.append(keyRow, node('p', current ? 'The key is kept on this PC, encrypted by Windows, and is never shown again.' : 'Save the server first, then add a key.'));
+  holder.append(form);
+}
+$('addStt').onclick = () => { sttConfirm = null; sttEdit = ''; renderSttForm(); renderStt(); $('sttLabel').focus(); };
+$('sttSelect').onchange = async event => {
+  const id = event.target.value;
+  if (!await call('setSttProvider', {id})) { renderStt(); return; }
+  state.sttProvider = id;
+  renderStt();
+  sttMessage(id === 'whisper' ? 'Using Whisper on this computer.' : 'Microphone audio will be sent to the speech server.');
+};
 function renderSessions() {
   const signature = JSON.stringify([state.sessions, state.sessionId]);
   if (signature === sessionSignature) return;
@@ -1695,8 +1883,10 @@ function renderPanel() {
     show('demoRisk', state.demo);
     renderTrace();
     renderProviders();
+    renderStt();
     renderVoiceLanguages();
     if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
+    else if (state.sttProvider && state.sttProvider !== 'whisper') setText('voiceNote','A speech server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
     else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. No live audio or spoken replies.');
   } else if (activePanel === 'models') renderModels();
   else if (activePanel === 'skills') renderSkills();
@@ -1736,7 +1926,7 @@ function showSection(id, focus) {
     show('sec-' + tab.dataset.section, on);
   }
   $('settingsPages').scrollTop = 0;
-  if (id === 'voice') void loadVoiceLanguages();
+  if (id === 'voice') { void loadVoiceLanguages(); void loadStt(); }
   if (id === 'models') void loadProviders();
   if (focus === 'panel') $('sec-' + id).focus({preventScroll:true});
   else if (focus === 'tab') $('tab-' + id).focus();

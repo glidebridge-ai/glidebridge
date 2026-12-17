@@ -23,7 +23,7 @@ const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','desktop-helper','speech-out','powershell','guard','voice','voice-turn','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-helper','speech-out','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
@@ -34,13 +34,21 @@ const codes=new Set([
 ]);
 function voiceStat(input){
   const safe={};
-  if(['resident','cli'].includes(input.backend))safe.backend=input.backend;
+  if(['resident','cli','cloud'].includes(input.backend))safe.backend=input.backend;
   if(['recognized','rejected','error','stopped'].includes(input.status))safe.event=input.status;
   for(const key of ['decodeMs','queueMs','afterQuietMs','afterSpeechMs','warmupMs','depth','endpointMs'])
     if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=(key==='depth'?3:300000))safe[key]=input[key];
   if(['beam','greedy'].includes(input.strategy))safe.strategy=input.strategy;
   if(Number.isSafeInteger(input.threads)&&input.threads>=1&&input.threads<=8)safe.threads=input.threads;
   if(typeof input.overlapped==='boolean')safe.overlapped=input.overlapped;
+  return safe;
+}
+// #25 one speech-server request: only the kind, the duration and the class of the result. Never audio, text, address or key.
+function sttStat({sttKind,ms,statusClass}){
+  const safe={};
+  if(['openai','deepgram'].includes(sttKind))safe.sttKind=sttKind;
+  if(Number.isSafeInteger(ms)&&ms>=0&&ms<=300000)safe.ms=ms;
+  if(['2xx','4xx','5xx','network','timeout','aborted'].includes(statusClass))safe.statusClass=statusClass;
   return safe;
 }
 // Optional size and encode time of one screen capture, for information only.
@@ -90,6 +98,7 @@ export class Diagnostics{
         ...(stage==='provider-usage'?providerUsage(input):{}),
         ...(stage==='voice'?voiceStat(input):{}),
         ...(stage==='voice-turn'?voiceTurn(input):{}),
+        ...(stage==='stt'?sttStat(input):{}),
         ...(stage==='desktop-capture'?captureStat(input):{}),
         ...((stage==='desktop-helper'||stage==='speech-out')&&Number.isSafeInteger(input.startMs)&&input.startMs>=0&&input.startMs<=120_000?{startMs:input.startMs}:{}),
         ...(codes.has(code)?{code}:{}),

@@ -260,7 +260,8 @@ export class Voice {
     if (signal?.aborted) throw Object.assign(new Error('Speech language lookup cancelled.'), { name: 'AbortError' })
     return { cultures: [...LANG], defaultCulture: 'auto' }
   }
-  async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false, tuning }) {
+  // `stt` (#25): an optional speech server {transcribe(pcm,{signal,language})}. With it the phrases are sent there instead of to local Whisper; there is no local fallback, and a failure stops the microphone with the server's error.
+  async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false, tuning, stt = null }) {
     if (signal.aborted) return
     if (!LANG.includes(culture)) throw failure('language')
     if (this.active && !this.active.aborted) throw Error('Microphone already active.')
@@ -273,7 +274,7 @@ export class Voice {
     const host = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const env = { ...windowsEnv, TEMP:process.env.TEMP, TMP:process.env.TMP }
     const cwd = dirname(this.executable)
-    let backend='cli', expiresAt, warmupMs
+    let backend=stt ? 'cloud' : 'cli', expiresAt, warmupMs
     // Only hands-free uses a shorter end of speech; dictation keeps END.
     const tune = { ...SPEECH_TUNING, ...speechTuning(tuning) }, end = handsFree ? tune.handsFreeEnd : END
     const strategy = tune.strategy, threads = speechThreads(tune.threads, this.cores), endpointMs = end*100
@@ -282,15 +283,17 @@ export class Voice {
     }
     try {
       onStatus({ status: 'starting' })
-      try {
-        await this.verify(cwd,local.signal)
-        if (signal.aborted) return
-        await Promise.all([this.executable, this.model, this.vad].map(path => this.check(path)))
+      if (!stt) {
+        try {
+          await this.verify(cwd,local.signal)
+          if (signal.aborted) return
+          await Promise.all([this.executable, this.model, this.vad].map(path => this.check(path)))
+        }
+        catch { throw failure('model') }
       }
-      catch { throw failure('model') }
       if (signal.aborted) return
       let worker, workerDied, rejectWorker
-      if (this.resident) {
+      if (this.resident && !stt) {
         try {
           worker = await this.resident({launch:this.launch,host,source:this.decoder,cwd,culture,env,strategy,threads,
             signal:local.signal,onFailure:error=>{ workerDied=error; rejectWorker?.(error) }})
@@ -326,10 +329,10 @@ export class Voice {
           else resolve(reason)
         }
         const abort = () => stop()
-        rejectWorker = error => stop(failure(['runtime','cpu'].includes(error?.code) ? error.code : 'helper'))
+        rejectWorker = error => stop(error?.stt ? error : failure(['runtime','cpu'].includes(error?.code) ? error.code : 'helper'))
         const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,endpointMs,
           onOverflow:()=>stop(null,'queue-full'),
-          decode:pcm=>worker ? worker.decode(pcm) : this.recognize({launch:this.launch,executable:this.executable,
+          decode:pcm=>stt ? stt.transcribe(pcm,{signal:local.signal,language:culture}) : worker ? worker.decode(pcm) : this.recognize({launch:this.launch,executable:this.executable,
             model:this.model,vad:this.vad,cwd,pcm,culture,strategy,threads,signal:local.signal})})
         const consume = segmenter({
           end,

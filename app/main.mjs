@@ -19,8 +19,9 @@ import {DesktopHost} from './desktop-host.mjs';
 import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
 import {ProviderSettings} from './providers/settings.mjs';
+import {createStt,validateStt} from './stt.mjs';
 import {createRouter} from './providers/router.mjs';
-import {demoAdapter,demoFetch,demoProvider,demoSafeStorage} from './demo.mjs';
+import {demoAdapter,demoFetch,demoProvider,demoSafeStorage,demoStt} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -43,7 +44,7 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null;
+let deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
@@ -262,7 +263,7 @@ function newAssistant(){
   const mediaStore=new MediaStore({directory:mediaBase,chatId:id,safeStorage:smoke?{
     isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString('utf8')
   }:safeStorage});
-  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
+  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
     onVoiceStop:()=>{if(next===assistant)stop();},
     onFirstMessage:line=>{
       if(assistant===next&&store.activeId===id&&store.nameFromFirstMessage(id,line)){
@@ -399,6 +400,21 @@ async function request(name,p={}) {
       if(name==='clearProviderKey')return providerSettings.clearKey(p.id);
       return router.test(p.id);
     }
+    // #25 speech servers. Replies never contain a key; only hasKey. Nothing changes while the microphone is on.
+    case 'sttProviders':case 'saveSttProvider':case 'removeSttProvider':case 'setSttKey':case 'clearSttKey':case 'testStt':case 'setSttProvider':{
+      if(name==='sttProviders')return sttSettings.publicView();
+      if(name==='setSttProvider')return assistant.setSttProvider(p.id);
+      if(assistant.state.voice!=='off'||deviceCheck?.active)throw Error('Stop the microphone before changing speech servers.');
+      if(name==='saveSttProvider')return sttSettings.save(p);
+      if(name==='removeSttProvider'){
+        const view=sttSettings.remove(p.id);
+        if(assistant.state.sttProvider===p.id)assistant.setSttProvider('whisper');
+        return view;
+      }
+      if(name==='setSttKey')return sttSettings.setKey(p.id,p.key);
+      if(name==='clearSttKey')return sttSettings.clearKey(p.id);
+      return sttRouter.test(p.id);
+    }
     case 'send': {
       if(typeof p.text!=='string'||!p.text.trim()||p.text.length>32000)throw Error('Enter a message of up to 32,000 characters.');
       // Once a message is submitted, no old unstarted action should proceed while
@@ -525,12 +541,18 @@ async function boot(){
   // The demo uses the same settings and router with a fake server, a fake key store in a temporary folder and no network.
   if(demo){
     const fake=demoAdapter();
-    providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(mkdtempSync(join(managedRoot(tmpdir()),'gb-demo-keys-')),'provider-keys.json'),safeStorage:demoSafeStorage});
+    const keyDir=mkdtempSync(join(managedRoot(tmpdir()),'gb-demo-keys-'));
+    providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(keyDir,'provider-keys.json'),safeStorage:demoSafeStorage});
     if(!providerSettings.list().length)providerSettings.save(demoProvider);
+    sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(keyDir,'stt-keys.json'),safeStorage:demoSafeStorage,validate:validateStt});
+    if(!sttSettings.list().length)sttSettings.save(demoStt);
+    sttRouter=createStt({settings:sttSettings,fetch:demoFetch()});
     router=createRouter({chatgpt:fake.provider,settings:providerSettings,fetch:demoFetch(),trace});
     adapters={...fake,provider:router};
   }else{
     providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(base,'account','provider-keys.json'),safeStorage});
+    sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(base,'account','stt-keys.json'),safeStorage,validate:validateStt});
+    sttRouter=createStt({settings:sttSettings});
     router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace});
     adapters={provider:router};
   }

@@ -210,7 +210,15 @@
             <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
             <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes.</p>
             </div>
-              <div id="sttProvider" hidden></div>
+            <div class="setting" id="sttProvider">
+              <h3>Speech engine</h3>
+              <select id="sttSelect" aria-describedby="sttNote"><option value="whisper">On-device Whisper (default)</option></select>
+              <p id="sttNote">Whisper runs on this computer. A speech server gets your microphone audio. Audio is sent to the server you choose.</p>
+              <div class="row"><h3>Speech servers</h3><button id="addStt" type="button">Add server</button></div>
+              <p id="sttStatus" role="status"></p>
+              <div id="sttList"></div>
+              <div id="sttForm" hidden></div>
+            </div>
             </section>
             <section role="tabpanel" id="sec-desktop" aria-labelledby="tab-desktop" tabindex="-1" hidden>
               <h3 class="secTitle">Desktop</h3>
