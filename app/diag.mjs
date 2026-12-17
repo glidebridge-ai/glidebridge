@@ -30,7 +30,8 @@ const codes=new Set([
   'ENOTFOUND','EAI_AGAIN','ABORT_ERR','ERR_ABORTED','ERR_NETWORK','UND_ERR_CONNECT_TIMEOUT',
   'UND_ERR_SOCKET','auth','timeout','network','aborted','interrupted','rate-limit','low-confidence','no-match','too-long','language','microphone','model','runtime','cpu','asset-integrity','engine','helper','startup-timeout',
   'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail',
-  'start','restart','crash','fallback','user-active','idle','go-away','step-limit'
+  'start','restart','crash','fallback','user-active','idle','go-away','step-limit',
+  'no-provider','not-confirmed','widget-active','not-visible','setup-stopped','closing'
 ]);
 function voiceStat(input){
   const safe={};
@@ -65,13 +66,30 @@ function streamStat(input){
   for(const key of ['firstStepMs','responseMs'])if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=600_000)safe[key]=input[key];
   return safe;
 }
-// #19 one Live session start or end: provider kind, phase, counts and the duration only. Never audio, transcript, key or address.
-function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns}){
+// Named counts ({name:count}): at most `max` names that pass `ok`, counts 1 to 10 million. Undefined when none is left.
+function counts(input,ok,max){
+  if(!input||typeof input!=='object'||Array.isArray(input))return undefined;
+  const out={};let n=0;
+  for(const [key,value] of Object.entries(input)){
+    if(n>=max)break;
+    if(ok(key)&&Number.isSafeInteger(value)&&value>=1&&value<=10_000_000){out[key]=value;n++;}
+  }
+  return n?out:undefined;
+}
+const wireType=/^[A-Za-z][\w.-]{0,63}$/;
+// #19 one Live session start, end or refused start: provider kind, phase, counts and the duration only. The end row adds debug counts:
+// audio frames and bytes sent, mic level, echo-guard time, server event type names and non-fatal error codes. Never audio, transcript, key or address.
+function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns,framesSent,bytesSent,levelMax,levelFrames,mutedMs,events,softErrors}){
   const safe={};
   if(['openai','gemini','gpt-live'].includes(provider))safe.provider=provider;
-  if(['start','end'].includes(phase))safe.phase=phase;
+  if(['start','end','refused'].includes(phase))safe.phase=phase;
   if(Number.isSafeInteger(durationSec)&&durationSec>=0&&durationSec<=3600)safe.durationSec=durationSec;
   for(const [key,value] of Object.entries({turns,toolCalls,bargeIns}))if(Number.isSafeInteger(value)&&value>=0&&value<=100000)safe[key]=value;
+  for(const [key,value,max] of [['framesSent',framesSent,1_000_000],['bytesSent',bytesSent,4_000_000_000],['levelMax',levelMax,100],['levelFrames',levelFrames,1_000_000],['mutedMs',mutedMs,3_600_000]])
+    if(Number.isSafeInteger(value)&&value>=0&&value<=max)safe[key]=value;
+  const seen=counts(events,key=>wireType.test(key),30),soft=counts(softErrors,key=>codes.has(key),10);
+  if(seen)safe.events=seen;
+  if(soft)safe.softErrors=soft;
   return safe;
 }
 // Check: counts only.

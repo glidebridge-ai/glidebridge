@@ -164,3 +164,13 @@ test('LiveSession with the Gemini adapter: tool call runs at once, the image goe
   assert.equal(ended[0].reason,'closing');assert.equal(ended[0].code,'go-away');assert.equal(sock.closedWith,1000);
   assert.deepEqual(order,['speaker','cursor']);
 });
+test('onWire: messages have no type, so top-level and serverContent key names are counted (at most 8 each, no content)',async()=>{
+  const seen=[],p=make().connect({...params,onEvent:()=>{},onWire:k=>seen.push(k)});
+  const ws=FakeSocket.last;ws.open();ws.say({setupComplete:{}});await p;
+  ws.say({serverContent:{outputTranscription:{text:'secret words'},turnComplete:true},usageMetadata:{totalTokenCount:3}});
+  assert.deepEqual(seen,['setupComplete','serverContent','usageMetadata','serverContent.outputTranscription','serverContent.turnComplete']);
+  seen.length=0;ws.say(Object.fromEntries(Array.from({length:12},(_,i)=>['k'+i,1])));
+  assert.equal(seen.length,8);assert.doesNotMatch(JSON.stringify(seen),/secret/);
+  const q=make().connect({...params,onEvent:()=>{},onWire:()=>{throw Error('x');}});
+  FakeSocket.last.open();FakeSocket.last.say({setupComplete:{}});await q;
+});

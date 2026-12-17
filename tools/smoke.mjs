@@ -532,12 +532,14 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   // #19 Live in the demo: the offline Live provider is the only choice, so the button is ready. No real audio, key or network.
   await until(()=>run('!document.querySelector("#liveEntry").disabled'),'Live button ready');
   assert.deepEqual(agent.state.liveOptions.map(o=>o.id),['demo-live']);
+  // The reason line shows only while the Live button is off; a ready button needs no hint.
+  assert.equal(await run('document.querySelector("#liveHint").hidden'),true);
   // P6: the Live model and voice are chosen in Preferences → Voice and saved with the provider.
   assert.equal(await run('document.querySelector("#liveModelSelect").value+"|"+document.querySelector("#liveVoice").value'),'gpt-realtime-2.1|marin');
   assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
   // The transcription model shows for OpenAI Realtime only (the demo has no gpt-live or Gemini server, so the hidden case is a unit test).
   assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
-    '[false,"gpt-4o-mini-transcribe","gpt-4o-mini-transcribe,gpt-4o-transcribe,Other…",true,true]');
+    '[false,"gpt-4o-mini-transcribe","gpt-4o-mini-transcribe (default),gpt-4o-transcribe,Other…",true,true]');
   await run('(()=>{const s=document.querySelector("#liveTranscribe");s.value="gpt-4o-transcribe";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].transcribe==='gpt-4o-transcribe','Live transcription model saved');
   // Live choices draw only while Preferences is open, so draw them by hand here.

@@ -21,7 +21,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
     return keyHeaders(config.headerStyle,key);
   };
   const address=()=>endpoint(config,'/live/sessions').replace(/^http/,'ws');
-  function connect({model,voice,instructions,tools=[],backend,signal,onEvent=()=>{}}){
+  function connect({model,voice,instructions,tools=[],backend,signal,onEvent=()=>{},onWire=()=>{}}){
     return new Promise((resolve,reject)=>{
       let headers,ws,url;
       try{headers=auth();url=address();}catch(err){return reject(err);}
@@ -31,6 +31,8 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
       let ready=false,closedSent=false,closing=false,serverClosed=false,backendActive=false,spoke=false,heard='',quiet=null,heardTimer=null,closeTimer=null;
       const answered=new Set(),up=upsampleState();
       const emit=e=>{if(closedSent)return;try{onEvent(e);}catch{/* the session must not break the socket loop */}};
+      // Debug counts: the type name of every server event, nested backend events as `nested.<type>` (no content).
+      const wire=type=>{try{onWire(type);}catch{/* counts must not break the socket loop */}};
       const sendRaw=obj=>{
         if(ws.readyState!==OPEN)return false;
         try{ws.send(JSON.stringify(obj));return true;}catch{return false;}
@@ -151,7 +153,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             break;
           }
           case 'response.event':
-            if(msg.event&&typeof msg.event==='object'&&typeof msg.event.type==='string')onNested(str(msg.delegation_id),msg.event);
+            if(msg.event&&typeof msg.event==='object'&&typeof msg.event.type==='string'){wire('nested.'+msg.event.type);onNested(str(msg.delegation_id),msg.event);}
             break;
           case 'session.closed':
             serverClosed=true;
@@ -175,7 +177,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
       ws.addEventListener('message',ev=>{
         let msg;
         try{msg=typeof ev.data==='string'?JSON.parse(ev.data):null;}catch{return;}
-        if(msg&&typeof msg==='object'&&typeof msg.type==='string')onMessage(msg);
+        if(msg&&typeof msg==='object'&&typeof msg.type==='string'){wire(msg.type);onMessage(msg);}
       });
       ws.addEventListener('error',()=>fail(new ProviderError('network_error','Could not reach '+label+'.',{retryable:true})));
       ws.addEventListener('close',ev=>closed(Number.isSafeInteger(ev?.code)?ev.code:1006));

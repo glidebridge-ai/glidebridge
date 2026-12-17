@@ -91,6 +91,27 @@ test('setOptions saves a realtime transcription model; another format refuses it
   assert.equal(live.setOptions('az',{transcribe:null}).transcribe,'gpt-4o-mini-transcribe');
   assert.deepEqual(saved(),{model:'rt-prod'});
 });
+test('the default transcription model is an added (not hidden) model of the same server whose name has "transcribe", else gpt-4o-mini-transcribe',async t=>{
+  const {settings,file,live}=rig(t);
+  settings.save({...azure,models:{...azure.models,'old-transcribe':{hidden:true},'My-Transcribe':{},'live-dep':{format:'gpt-live'}}});settings.setKey('az',KEY);
+  const [v]=live.list();
+  assert.deepEqual([v.format,v.transcribe,v.transcribeDefault],['realtime','My-Transcribe','My-Transcribe']);
+  // the default is what session.update sends when nothing is chosen
+  const a=live.adapter('az'),p=a.connect({model:a.info.model,voice:a.info.voice,transcribe:a.info.transcribe,instructions:'I',tools:[],onEvent:()=>{}});
+  const ws=FakeSocket.last;ws.readyState=1;ws.fire('open',{});ws.fire('message',{data:JSON.stringify({type:'session.updated'})});
+  await p;
+  assert.deepEqual(ws.sent[0].session.audio.input.transcription,{model:'My-Transcribe'});
+  assert.equal(live.setOptions('az',{transcribe:'gpt-4o-transcribe'}).transcribe,'gpt-4o-transcribe');
+  const back=live.setOptions('az',{transcribe:null});
+  assert.deepEqual([back.transcribe,back.transcribeDefault],['My-Transcribe','My-Transcribe']);
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).providers[0].options?.live?.transcribe,undefined,'the default is not saved');
+  // gpt-live has no transcription model and no default
+  const g=live.setOptions('az',{model:'live-dep'});
+  assert.deepEqual([g.transcribe,g.transcribeDefault],[undefined,undefined]);
+  // a server without such a model keeps the format default
+  settings.save({...azure});
+  assert.deepEqual([live.list()[0].transcribe,live.list()[0].transcribeDefault],['gpt-4o-mini-transcribe','gpt-4o-mini-transcribe']);
+});
 test('Azure realtime: the socket address and the api-key header come from the resource; the key is not in the address',async t=>{
   const {settings,live}=rig(t);
   settings.save({...azure});settings.setKey('az',KEY);
@@ -127,7 +148,7 @@ test('engine: setLive changes the model and voice of the chosen provider only wh
   assert.equal(a.state.liveOptions[0].voice,'cedar');
   a.setLive({provider:'demo-live',model:'gpt-realtime-mini'});
   assert.equal(a.state.liveOptions[0].model,'gpt-realtime-mini');
-  assert.equal(a.state.liveOptions[0].transcribe,'gpt-4o-mini-transcribe');
+  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeDefault],['gpt-4o-mini-transcribe','gpt-4o-mini-transcribe']);
   a.setLive({transcribe:'gpt-4o-transcribe'});
   assert.equal(a.state.liveOptions[0].transcribe,'gpt-4o-transcribe');
   assert.throws(()=>a.setLive({transcribe:'two words'}),/transcription model/);

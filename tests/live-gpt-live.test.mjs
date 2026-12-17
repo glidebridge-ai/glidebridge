@@ -301,3 +301,11 @@ test('diagnostics keep the gpt-live provider name and route, counts only',t=>{
   assert.equal(rows[0].provider,'gpt-live');assert.equal(rows[1].route,'azure-gpt-live-v1');
   assert.doesNotMatch(JSON.stringify(rows),/private words/);
 });
+test('onWire gets top-level and nested event type names only; a throwing counter does not break the socket',async()=>{
+  const seen=[],{ws}=await ready({},{onWire:t=>seen.push(t)});
+  ws.say(nested({type:'response.created'}));ws.say({type:'session.updated',session:{instructions:'private words'}});ws.fire('message',{data:'{bad'});
+  assert.deepEqual(seen,['session.started','response.event','nested.response.created','session.updated']);
+  const b=await ready({},{onWire:()=>{throw Error('x');}});
+  b.ws.say({type:'session.updated'});b.ws.say(nested({type:'response.created'}));
+  assert.equal(b.ws.readyState,1,'the socket stays open');
+});

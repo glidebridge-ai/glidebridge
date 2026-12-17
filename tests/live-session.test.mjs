@@ -162,11 +162,30 @@ test('end: input and microphone, then speaker, then socket, then cursor; idempot
   assert.deepEqual(r.order,['mic','speaker','socket','cursor']);
   assert.equal(r.closedWith,1000);assert.equal(r.params.signal.aborted,true);assert.equal(r.muted.at(-1),false);
   const end=r.diag.at(-1);
-  assert.deepEqual(Object.keys(end).sort(),['bargeIns','code','durationSec','phase','provider','stage','toolCalls','turns']);
+  assert.deepEqual(Object.keys(end).sort(),['bargeIns','bytesSent','code','durationSec','events','framesSent','levelFrames','levelMax','mutedMs','phase','provider','softErrors','stage','toolCalls','turns']);
   assert.equal(end.code,'aborted');assert.doesNotMatch(JSON.stringify(r.diag),/secret|words/);
   assert.match(r.records.at(-1).text,/^Live session ended: stopped, \d+:\d\d\.$/);
   assert.equal(r.records.filter(e=>/ended/.test(e.text)).length,1);
   r.emit({type:'audio',pcm:Buffer.alloc(480)});assert.equal(r.written.length,0);
+});
+test('end row debug counts: frames and bytes sent, mic level, echo-guard mute time, server event type names, soft error codes; no content',async()=>{
+  const r=await started();
+  r.mic.onFrame(Buffer.alloc(3200));r.mic.onFrame(Buffer.alloc(3200));
+  for(const level of [0,12.4,87,140,NaN])r.mic.onStatus({level});r.mic.onStatus({});
+  for(const type of ['session.created','response.output_audio.delta','response.output_audio.delta',42,'bad type!'])r.params.onWire(type);
+  for(let i=0;i<40;i++)r.params.onWire('kind.'+i);
+  r.emit({type:'error',fatal:false,code:'rate_limit',message:'my secret words'});r.emit({type:'error',fatal:false,code:'what?'});
+  r.emit({type:'audio',pcm:Buffer.alloc(480),itemId:'it1'});await sleep(15);r.speaker.idle[0]();
+  r.emit({type:'audio',pcm:Buffer.alloc(480),itemId:'it2'});await sleep(15);
+  r.s.end('stopped');
+  const end=r.diag.at(-1);
+  assert.deepEqual([end.framesSent,end.bytesSent,end.levelMax,end.levelFrames],[2,6400,100,3]);
+  assert.ok(end.mutedMs>=25&&end.mutedMs<5000,'both muted stretches, the last one closed by end');
+  assert.equal(Object.keys(end.events).length,30);
+  assert.deepEqual([end.events['session.created'],end.events['response.output_audio.delta'],end.events.invalid,end.events.other],[1,2,2,14]);
+  assert.deepEqual(end.softErrors,{'rate-limit':1,unexpected:1});
+  assert.equal(r.s.ended,true,'a soft error does not end the session');
+  assert.doesNotMatch(JSON.stringify(r.diag),/secret|words|what\?/);
 });
 test('idle and time limit end the session; a dropped socket and a fatal error end it with no reconnect',async()=>{
   const a=await started({idleMs:30});
@@ -235,10 +254,11 @@ async function engine(t,{extra={}}={}){
   return {a,logs,root};
 }
 test('engine: setLive validates and saves choices; Live needs a chosen provider; typed messages wait while Live runs',async t=>{
-  const {a,root}=await engine(t);
+  const {a,root,logs}=await engine(t);
   assert.deepEqual(a.state.liveOptions.map(o=>o.id),['demo-live']);
   assert.equal(a.liveReady(),false);
   assert.throws(()=>a.microphone('live'),/Choose a provider/);
+  assert.deepEqual(logs.filter(l=>l.stage==='live'),[{stage:'live',phase:'refused',code:'no-provider'}],'a refused start leaves a code-only row');
   assert.throws(()=>a.setLive({provider:'nope'}),/offers Live voice/);
   assert.throws(()=>a.setLive({echo:'loud'}),/speakers or headset/);
   assert.throws(()=>a.setLive({limitMin:7}),/5, 10 or 15/);

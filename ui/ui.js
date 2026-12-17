@@ -481,6 +481,10 @@ function controls() {
   setText('liveLabel',inLive ? 'End Live' : 'Live');
   $('liveEntry').title = liveReason;
   $('liveEntry').setAttribute('aria-label',liveReason);
+  // Why Live is off, without hovering. A running task already shows its own progress line.
+  const liveHint = !inLive && !liveBusy && !active() && $('liveEntry').disabled ? (liveReason.startsWith('Live') ? liveReason : 'Live: ' + liveReason) : '';
+  setText('liveHint',liveHint);
+  show('liveHint',Boolean(liveHint));
   $('confirmLive').disabled = liveBusy || liveBlocked || voice !== 'off' || !liveProvider() || inLive;
   $('renameSession').disabled = Boolean(lock);
   $('saveSessionTitle').disabled = Boolean(lock);
@@ -2975,7 +2979,7 @@ $('cancelLive').onclick = () => panel.close();
 // Live choices in Preferences → Voice. Changes are only allowed while the microphone is off (the engine checks too).
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   const select = $('liveProvider');
@@ -2989,12 +2993,14 @@ function renderLive() {
     liveChoice('model',chosen.models.map(m => m.name),chosen.model);
     liveChoice('voice',chosen.voices,chosen.voice);
     const realtime = chosen.format === 'realtime';
+    // The server default: an added model on the same server whose name has "transcribe" (Azure deployment), else gpt-4o-mini-transcribe.
+    const transcribeDefault = chosen.transcribeDefault || LIVE_TRANSCRIBE[0], transcribe = chosen.transcribe || transcribeDefault;
     show('liveTranscribeRow',realtime);
-    if (realtime) liveChoice('transcribe',LIVE_TRANSCRIBE,chosen.transcribe || LIVE_TRANSCRIBE[0]);
+    if (realtime) liveChoice('transcribe',[...new Set([transcribeDefault,...LIVE_TRANSCRIBE])],transcribe,name => name === transcribeDefault ? name + ' (default)' : name);
     show('liveBackendRow',chosen.format === 'gpt-live');
     $('liveBackend').replaceChildren(new Option('None — talk only (no tools)',''),...(chosen.backends || []).map(name => new Option(name,name)));
     $('liveBackend').value = chosen.backend || '';
-    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + (chosen.transcribe || LIVE_TRANSCRIBE[0]) : '') + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tools through ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + transcribe : '') + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tools through ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
@@ -3002,10 +3008,10 @@ function renderLive() {
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
 // A model, voice or transcription list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
-function liveChoice(kind, names, current) {
+function liveChoice(kind, names, current, label = name => name) {
   const select = $(LIVE_IDS[kind][0]), text = $(LIVE_IDS[kind][1]);
   const other = liveOther[kind] || !names.includes(current);
-  select.replaceChildren(...names.map(name => new Option(name,name)),new Option('Other…','\u0000other'));
+  select.replaceChildren(...names.map(name => new Option(label(name),name)),new Option('Other…','\u0000other'));
   select.value = other ? '\u0000other' : current;
   text.value = other ? current : '';
   show(text.id,other);

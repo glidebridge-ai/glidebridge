@@ -574,7 +574,7 @@ export class Assistant {
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,transcribe,host,models,voices,backend,backends})=>({id,label,kind,format,model,voice,transcribe,host,models,voices,backend,backends}));}
+    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -600,9 +600,11 @@ export class Assistant {
     this.state.livePrefs=next;this.persist();this.push();
   }
   startLive(){
-    requireThat(this.liveReady(),'Choose a provider for Live voice with a saved key first.');
-    requireThat(!this.state.authBusy&&!this.voiceControl&&!this.live,'Turn off the current microphone mode first.');
-    requireThat(!this.main,'Wait for the current task to finish, or press Stop.');
+    // Refusals before the session exists leave a code-only diagnostics row (no content).
+    const refuse=(ok,code,text)=>{if(!ok)this.diagnostics?.record({stage:'live',phase:'refused',code});requireThat(ok,text);};
+    refuse(this.liveReady(),'no-provider','Choose a provider for Live voice with a saved key first.');
+    refuse(!this.state.authBusy&&!this.voiceControl&&!this.live,'busy','Turn off the current microphone mode first.');
+    refuse(!this.main,'busy','Wait for the current task to finish, or press Stop.');
     const {provider:id,echo,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id),info=chosen.info;
     const cwd=this.state.workspace,control=new AbortController();
     const ctx={cwd,view:{frame:null,observedAt:0,activeDisplay:null,priorImage:null,initialMedia:null,media:[],live:true},messageId:null};

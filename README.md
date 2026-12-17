@@ -168,7 +168,8 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 2. **Preferences → Voice → Live voice**: choose the **Provider**, then the **Model** and the **Voice**. Each list has **Other…** if yours is not there.
 3. Voices for OpenAI and Azure: marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse. Voices for Gemini: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. The default models are `gpt-realtime-2.1` and `gemini-live-1`.
 4. For Azure `gpt-live-1`, choose **Backend for tools** (a Responses model on the same server). Its tokens are charged as usual. With **None - talk only (no tools)**, Live only talks.
-5. For OpenAI Realtime (OpenAI, and Azure realtime deployments), choose the **Transcription model**. It writes what you say as text in the chat. The default is `gpt-4o-mini-transcribe`; `gpt-4o-transcribe` is also listed. For Azure, choose **Other…** and type the deployment name of your transcription model.
+5. For OpenAI Realtime (OpenAI, and Azure realtime deployments), choose the **Transcription model**. It writes what you say as text in the chat. The default (marked **(default)**) is a model on the same server whose name contains `transcribe`, for example your Azure transcription deployment; with none, it is `gpt-4o-mini-transcribe`. `gpt-4o-transcribe` is also listed. On Azure it must be a deployment name: if yours is not listed, choose **Other…** and type it.
+7. If the **Live** button is gray, a short line under the message box says why (for example the microphone is on). See [Model types](docs/MODELS.md) for more help.
 6. The line under the lists shows the model, the voice, the transcription model (OpenAI Realtime), how tools run, and where the audio goes. There is no voice preview, because it would cost money.
 
 ### What is sent where
@@ -195,7 +196,7 @@ A server on this PC (`127.0.0.1`, `localhost`) stays on this PC. Another compute
 - **Azure lists models I did not deploy:** the list shows what the resource could offer, not what you deployed. In **Choose models**, add only your deployment names (**Add**, then **Save choice**), then **Check models**.
 - **A screen task says the model cannot see:** turn on **images** in **Model settings** for that model, or pick an image model.
 
-More details are in the [Guide](docs/GUIDE.md).
+More details are in the [Guide](docs/GUIDE.md). Which model does what (chat, speech, spoken replies, Live): [Model types](docs/MODELS.md).
 
 ## Optional: more models, speech servers and Live voice
 
@@ -234,4 +235,4 @@ npm start       # live mode; close the demo first
 
 Voice needs the Whisper payload, which is not in Git: run `py -3 tools/restore-whisper.py` after installing a release, or fetch the pinned files with `tools/windows-inputs.py` (see [Windows CI](docs/CI.md)). Details in [Build](docs/BOOTSTRAP.md).
 
-[Guide and upgrades](docs/GUIDE.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Tests and CI](docs/TESTING.md)
+[Guide and upgrades](docs/GUIDE.md) · [Model types](docs/MODELS.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Tests and CI](docs/TESTING.md)
