@@ -6,7 +6,7 @@ const script = `$ErrorActionPreference='Stop'
 try {
   Add-Type -LiteralPath $env:GLIDE_DECODER_SOURCE
   [Environment]::CurrentDirectory = $env:GLIDE_SPEECH_ASSETS
-  [GlideDecoder]::Run($env:GLIDE_LANGUAGE)
+  [GlideDecoder]::Run($env:GLIDE_LANGUAGE,$env:GLIDE_STRATEGY,$env:GLIDE_THREADS)
 } catch { exit 1 }`
 
 export function readTranscript(bytes) {
@@ -19,13 +19,14 @@ const fault = (code='helper') => Object.assign(new Error('Local speech decoder s
 
 // One pipe and one child per activation. A single outstanding request avoids
 // ambiguity if the child dies part-way through a result. No retry of audio.
-export function openDecoder({launch=spawn, host, source, cwd, culture, env, signal,
+// strategy ('beam' or 'greedy') and threads (1-8) are checked again by Decoder.cs.
+export function openDecoder({launch=spawn, host, source, cwd, culture, env, signal, strategy='beam', threads=4,
   onFailure=()=>{}, bootTimeout=30000, decodeTimeout=60000}) {
   return new Promise((ready, reject) => {
     if (signal.aborted) return reject(fault('aborted'))
     const child = launch(host, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], {
       cwd, windowsHide: true, stdio:['pipe','pipe','ignore'],
-      env:{...env,GLIDE_DECODER_SOURCE:source,GLIDE_SPEECH_ASSETS:cwd,GLIDE_LANGUAGE:culture}
+      env:{...env,GLIDE_DECODER_SOURCE:source,GLIDE_SPEECH_ASSETS:cwd,GLIDE_LANGUAGE:culture,GLIDE_STRATEGY:strategy,GLIDE_THREADS:String(threads)}
     })
     let active=false, ended=false, pending=null, incoming=Buffer.alloc(0)
     let timer = setTimeout(() => close(fault()), bootTimeout)

@@ -1,15 +1,21 @@
-// Main process only. No resident worker, hooks, background capture, files or clipboard.
+// Main process only. No background capture, files or clipboard. Desktop requests go to the
+// shared resident helper (app/desktop-host.mjs) when one is injected, else one process each.
+// Takeover watch (#11): only with the helper, which owns the input hooks (native/Hooks.cs).
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { win32 } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { jpegSize } from './media.mjs'
 
 const system = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
-const powershell = win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+export const powershell = win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const FRAME_MS = 45_000
 const SHELL_LIMIT = 32_000
 export const DESKTOP_PROBE_EDGE = 32
+export const USER_QUIET_MS = 1500 // No user input for this long before Glidebridge sends input again.
+export const userActiveError = () => Object.assign(Error('You are using the mouse or keyboard. Glidebridge paused and sent nothing for this step.'),
+  { code:'user-active', effect:'none' })
 
 // Fixed hosts: neither command text nor desktop payloads are in the command line.
 // Use the inherited token and PowerShell policy; never prompt for elevation.
@@ -54,7 +60,21 @@ try {
     }
     $id = $q.displayId
     if ($q.probe -eq $true) { $id = $null } # Probe the current primary, not a display that recently lost that role.
-    $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format)
+    if ($q.elements -eq $true) {
+      if ($q.probe -eq $true) { throw 'Desktop check must use the small display test area.' }
+      $elements = $null
+      try {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+        $refs = @([System.Windows.Automation.AutomationElement].Assembly.Location,
+                  [System.Windows.Automation.AutomationProperty].Assembly.Location,
+                  [System.Windows.Point].Assembly.Location)
+        Add-Type -LiteralPath $q.elementsSource -ReferencedAssemblies $refs
+        $elements = [GlideElements]::Open()
+      } catch { $elements = $null } # The image then comes with elementsError.
+      $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format, $true, $elements)
+    } else {
+      $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format)
+    }
     if ($q.probe -eq $true) {
       if (-not $v.display.primary -or $v.display.id -ne $q.displayId) { throw 'The primary display changed; try again.' }
       if ($v.excludedRegions.Length -ne 0) { throw 'The desktop test area is covered by Glidebridge.' }
@@ -91,7 +111,7 @@ try {
                   [System.Windows.Automation.AutomationProperty].Assembly.Location,
                   [System.Windows.Point].Assembly.Location)
         Add-Type -LiteralPath $q.editableSource -ReferencedAssemblies $refs
-        [GlideDesktop]::EditableReader = [GlideEditable]::Open()
+        $context.EditableReader = [GlideEditable]::Open()
         $context.EditableStamp = $q.expectedEdit
       } catch { throw 'Windows accessibility checks are unavailable. No guarded text was entered.' }
     }
@@ -127,9 +147,9 @@ const restoreCursorScript = `Add-Type -Namespace Glidebridge -Name Pointer -Memb
 if (-not $?) { exit 1 }
 if (-not [Glidebridge.Pointer]::SystemParametersInfo(0x57, 0, [IntPtr]::Zero, 0)) { exit 1 }
 `
-const hostArgs = ['-NoLogo','-NoProfile','-NonInteractive']
+export const hostArgs = ['-NoLogo','-NoProfile','-NonInteractive']
 
-function childEnv() {
+export function childEnv() {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
     if (/^(GLIDEBRIDGE_|ELECTRON_RUN_AS_NODE$)|(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|SECRET_KEY)$/i.test(key)) delete env[key]
@@ -261,10 +281,56 @@ function motionGrid(raw, frames, intervalMs) {
   return { frames:frames-1, intervalMs, width, height, dataUrl:'data:image/jpeg;base64,' + image }
 }
 
+// #10: controls of the front window (native/Elements.cs), read with a single capture on request.
+// Native gives raw physical screen rectangles; here they become pixels of the returned image
+// (the reverse of normalize), clipped to the region. A control whose center Glidebridge hid is
+// dropped. Names are untrusted screen text; a field that is or may be a password field has none.
+// risk is a hint for the model's ask rule (app/tools.mjs), never a guard. The list never authorizes input.
+export const ELEMENT_LIMIT = 60
+const elementRoles = new Map(Object.entries({ Button:'button', SplitButton:'splitbutton', MenuItem:'menuitem', TabItem:'tab',
+  Hyperlink:'link', Edit:'edit', ComboBox:'combobox', CheckBox:'checkbox', RadioButton:'radio', ListItem:'listitem',
+  TreeItem:'treeitem', Slider:'slider', Spinner:'spinner', DataItem:'cell', Document:'document' }))
+const riskyName = /\b(?:delete|remove|send|pay|buy|purchase|check ?out|submit|publish|install|uninstall|format|erase|wipe|reset|discard|transfer|sign ?out|log ?out)\b|ارسال|پرداخت|حذف|خرید/iu
+const noRisk = new Set(['edit','document','slider','spinner'])
+export function elementList(raw, frame) {
+  const error = raw?.elementsError
+  if (typeof error === 'string' && error) return { elementsNote:error.replace(/[\x00-\x1f\x7f]+/g,' ').slice(0, 200) }
+  const items = raw?.elements?.items
+  if (!Array.isArray(items)) return { elementsNote:'No control list came back. Use the image.' }
+  const { display:d, region:r, width, height, excludedRegions } = frame
+  const sx = width / r.width, sy = height / r.height, seen = new Set(), list = []
+  let capped = raw.elements.capped === true || items.length > 200
+  for (const item of items.slice(0, 200)) {
+    if (!Array.isArray(item) || item.length !== 8) continue
+    const [type, text, left, top, right, bottom, enabled, password] = item
+    const role = elementRoles.get(type)
+    if (!role || typeof text !== 'string' || ![left,top,right,bottom].every(n => within(n,-131072,131072)) ||
+      typeof enabled !== 'boolean' || typeof password !== 'boolean') continue
+    // Display-local physical pixels clipped to the region, then image pixels.
+    const l = Math.max(0, left-d.left-r.x), t = Math.max(0, top-d.top-r.y)
+    const rr = Math.min(r.width, right-d.left-r.x), b = Math.min(r.height, bottom-d.top-r.y)
+    if (rr <= l || b <= t) continue
+    const x0 = Math.floor(l*sx), y0 = Math.floor(t*sy), x1 = Math.min(width, Math.ceil(rr*sx)), y1 = Math.min(height, Math.ceil(b*sy))
+    const x = Math.min(width-1, Math.floor((l+rr)/2*sx)), y = Math.min(height-1, Math.floor((t+b)/2*sy))
+    if (excludedRegions.some(e => x>=e.x && x<e.x+e.width && y>=e.y && y<e.y+e.height)) continue
+    const key = role+' '+x0+' '+y0+' '+x1+' '+y1
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (list.length >= ELEMENT_LIMIT) { capped = true; break }
+    const name = password ? '' : text.replace(/[\x00-\x1f\x7f\s]+/g,' ').trim().slice(0, 80)
+    list.push({ role, ...(name ? {name} : {}), x, y, w:x1-x0, h:y1-y0, ...(enabled ? {} : {disabled:true}),
+      ...(password ? {masked:true} : {}), ...(!noRisk.has(role) && riskyName.test(name) ? {risk:true} : {}) })
+  }
+  // Reading order: rows of 16 image pixels, then left to right.
+  list.sort((a, b) => Math.floor(a.y/16) - Math.floor(b.y/16) || a.x - b.x)
+  return { elements:list, ...(capped ? {elementsCapped:true} : {}),
+    ...(list.length ? {} : {elementsNote:'No listed control of the front window is in this view. Use the image.'}) }
+}
+
 // Never infer delivery from localized/free-form error text, timeouts, or exit
 // status alone. The native boundary certifies these specific code/effect pairs.
-const noEffectCodes = new Set(['cursor-stale','focus-stale','frame-stale'])
-function nativeError(raw, code, isAct) {
+const noEffectCodes = new Set(['cursor-stale','focus-stale','frame-stale','user-active'])
+export function nativeError(raw, code, isAct) {
   const err = Error(String(raw?.error || 'Desktop operation failed.').slice(0, 300))
   if (isAct && code === 1 && typeof raw?.error === 'string' &&
       (noEffectCodes.has(raw?.code) && raw.effect === 'none' ||
@@ -275,7 +341,7 @@ function nativeError(raw, code, isAct) {
   return err
 }
 
-function abortError() {
+export function abortError() {
   return Object.assign(Error('Stopped. Previously dispatched input or commands may already have taken effect.'), { name:'AbortError' })
 }
 
@@ -293,9 +359,13 @@ export class Windows {
   #cursor = false
   #restoring = null
   #execSync
+  #host // Shared DesktopHost or null (one process per request: tests, fallback).
+  #watch = null // Takeover watch of the running batch: {token, epoch, active, strictSince, pid, off}.
+  #unsettled = false // The last pause ended with the user still busy: the next watch starts paused.
   constructor({ nativeDir, platform = process.platform, spawnImpl = spawn, now = Date.now, shellTimeoutMs = 120_000,
-    cursorMarker = null, execFileSyncImpl = execFileSync }) {
+    cursorMarker = null, execFileSyncImpl = execFileSync, host = null }) {
     this.#source = win32.join(nativeDir, 'Desktop.cs')
+    this.#host = host
     this.#spawn = spawnImpl
     this.#marker = cursorMarker
     this.#execSync = execFileSyncImpl
@@ -388,10 +458,92 @@ export class Windows {
     if (this.#busy) throw Error('Another desktop operation is in progress.')
     this.#busy = true
     try {
-      const probe = request.editable ? {editableSource:win32.join(win32.dirname(this.#source),'Editable.cs')} : {}
+      const isAct = request.op === 'act'
+      if (this.#platform === 'win32' && this.#host?.usable) {
+        try {
+          const reply = await this.#host.request({ ownPid:process.pid, ...request }, { signal, isAct })
+          if (reply?.ok !== true) throw nativeError(reply, 1, isAct)
+          if (!reply.value || typeof reply.value !== 'object') throw Error('Windows desktop helper failed. Check PowerShell and .NET access.')
+          return reply.value
+        } catch (err) {
+          // Only a request that never reached the helper, or a read-only one, may run again in its own process.
+          if (err?.fallback !== true || signal?.aborted) throw err
+        }
+      }
+      const probe = request.editable ? {editableSource:win32.join(win32.dirname(this.#source),'Editable.cs')} :
+        request.elements ? {elementsSource:win32.join(win32.dirname(this.#source),'Elements.cs')} : {}
       return await this.#run({ input:JSON.stringify({ source:this.#source, ownPid:process.pid, ...request, ...probe }),
-        desktop:true, isAct:request.op === 'act', cwd:win32.dirname(this.#source), signal })
+        desktop:true, isAct, cwd:win32.dirname(this.#source), signal })
     } finally { this.#busy = false }
+  }
+
+  // Starts the shared helper early (hands-free). Never throws; no effect without a helper.
+  warm() { if (this.#platform === 'win32') try { this.#host?.warm() } catch { /* the first request starts it */ } }
+
+  // Helper-only request: never falls back to the one-shot process (it has no hooks).
+  async #hooks(request, signal) {
+    if (this.#busy) throw Error('Another desktop operation is in progress.')
+    this.#busy = true
+    try {
+      const reply = await this.#host.request({ op:'hooks', ...request }, { signal })
+      if (reply?.ok !== true || !reply.value || typeof reply.value !== 'object') throw Error('The input watch is unavailable.')
+      return reply.value
+    } finally { this.#busy = false }
+  }
+
+  // #11: arms the helper's input hooks for one batch. False without the helper (spawn
+  // fallback, tests, other platforms) or on any error: the batch then runs without takeover
+  // detection. A real user event since arming makes userActive() true and every later act
+  // of the batch fail before input with user-active / effect none.
+  async watchUser({ signal } = {}) {
+    if (this.#watch || this.#platform !== 'win32' || !this.#host?.usable) return false
+    let value
+    try { value = await this.#hooks({ on:true }, signal) } catch { return false }
+    // Hooks were off between batches: after an unsettled pause only quiet seen since now counts.
+    const watch = { token:value.token, epoch:value.count, active:this.#unsettled, strictSince:this.#unsettled ? this.#now() : null,
+      pid:this.#host.pid, off:null }
+    this.#watch = watch
+    if (!opaque(watch.token, 64) || !Number.isSafeInteger(watch.epoch)) { await this.unwatchUser(); return false }
+    watch.off = this.#host.subscribe?.(e => {
+      if (e?.event === 'user-input' && e.token === watch.token && e.count !== watch.epoch) watch.active = true
+    }) ?? null
+    return true
+  }
+
+  userActive() { return this.#watch?.active === true }
+
+  // Waits until no user input for quietMs. True: idle, and later acts count only newer events.
+  // False: no watch, lost hooks (helper restarted or safety timer) or still busy at timeoutMs.
+  async userIdle({ quietMs = USER_QUIET_MS, timeoutMs = 20_000, signal, delay = sleep } = {}) {
+    const watch = this.#watch
+    if (!watch) return false
+    const start = this.#now()
+    const busy = () => { this.#unsettled = true; return false }
+    for (;;) {
+      signal?.throwIfAborted()
+      // A new helper has no hooks: never start one just to ask.
+      if (!this.#host?.usable || !this.#host.running || this.#host.pid !== watch.pid) return busy()
+      let s
+      try { s = await this.#hooks({}, signal) } catch (err) { if (signal?.aborted) throw abortError(); return busy() }
+      if (s.armed !== true || s.token !== watch.token || !Number.isFinite(s.quietMs) || !Number.isSafeInteger(s.count)) return busy()
+      const quiet = watch.strictSince == null ? s.quietMs : Math.min(s.quietMs, this.#now() - watch.strictSince)
+      if (quiet >= quietMs) {
+        watch.epoch = s.count; watch.active = false; watch.strictSince = null; this.#unsettled = false
+        return true
+      }
+      if (this.#now() - start >= timeoutMs) return busy()
+      await delay(Math.min(250, Math.max(50, quietMs - quiet)), undefined, { signal })
+    }
+  }
+
+  // Never starts a new helper just to disarm: a lost helper took its hooks with it.
+  async unwatchUser() {
+    const watch = this.#watch
+    if (!watch) return
+    this.#watch = null
+    try { watch.off?.() } catch { /* listener already gone */ }
+    if (!this.#host?.usable || this.#host.pid !== watch.pid || !this.#host.running) return
+    try { await this.#hooks({ on:false }) } catch { /* the helper switches hooks off by itself (GlideHooks.AutoOffMs) */ }
   }
 
   async listDisplays({signal} = {}) {
@@ -403,10 +555,12 @@ export class Windows {
     return displays
   }
 
-  async capture({ displayId, region, format = 'jpeg', signal, confirmation, fps = 1, probe = false, frames, intervalMs:every } = {}) {
+  async capture({ displayId, region, format = 'jpeg', signal, confirmation, fps = 1, probe = false, frames, intervalMs:every, elements = false } = {}) {
     if (displayId != null && !validId(displayId)) throw Error('Invalid display ID.')
     if (format !== 'jpeg' && format !== 'png') throw Error('Invalid image format.')
     const series = frames != null || every != null
+    if (typeof elements !== 'boolean' || elements && (series || confirmation != null || probe === true))
+      throw Error('A control list comes only with a single new screenshot, not with a series or a check of a change.')
     if (series && (!within(frames,2,6) || !within(every,250,2000) || frames*every > 6000 || confirmation != null || probe === true))
       throw Error('A capture series needs frames 2-6 and intervalMs 250-2000, at most 6 seconds in total.')
     if (this.#busy) throw Error('Another desktop operation is in progress.')
@@ -414,7 +568,8 @@ export class Windows {
       const r = crop(region, DESKTOP_PROBE_EDGE)
       if (r.x || r.y || !validId(displayId) || confirmation != null) throw Error('Invalid desktop check area.')
       // Diagnostic evidence must never mint, replace, or consume an action anchor.
-      const result = await this.#desktop({op:'capture',displayId,region:r,probe:true},signal)
+      // format: PowerShell passes a missing string as "", which Desktop.cs refuses.
+      const result = await this.#desktop({op:'capture',displayId,region:r,probe:true,format:'jpeg'},signal)
       if (signal?.aborted) throw abortError()
       if (result.width!==r.width || result.height!==r.height) throw Error('Invalid desktop check dimensions.')
       return {width:r.width,height:r.height}
@@ -440,7 +595,7 @@ export class Windows {
     // Intermediate images never leave that process, even on Stop/steering.
     const result = await this.#desktop(baseline ?
       { op:'observe', ...requested, frame:baseline, maxAge:FRAME_MS, waitMs, intervalMs } :
-      series ? { op:'series', ...requested, frames, intervalMs:every } : { op:'capture', ...requested }, signal)
+      series ? { op:'series', ...requested, frames, intervalMs:every } : { op:'capture', ...requested, ...(elements ? {elements:true} : {}) }, signal)
     if (signal?.aborted) throw abortError()
     const raw = baseline ? result.snapshot : series ? result.frame : result
     if (!raw) throw Error('Missing Windows screenshot.')
@@ -448,6 +603,7 @@ export class Windows {
     // Earlier frames come back as one JPEG grid. It is evidence only: it has no
     // nonce and never becomes #latest, so it cannot authorize input.
     const grid = series ? motionGrid(result.grid, frames, every) : null
+    const listed = elements ? elementList(raw, next) : null
     let observation
     if (baseline) {
       const {samples,elapsedMs} = result
@@ -465,7 +621,7 @@ export class Windows {
     }
     this.#latest = next
     return { ...structuredClone(next), ...(observation?{observation}:{}), dataUrl:'data:' + raw.mime + ';base64,' + raw.data,
-      ...(within(raw.encodeMs,0,60_000)?{encodeMs:raw.encodeMs}:{}), ...(grid?{grid}:{}) }
+      ...(within(raw.encodeMs,0,60_000)?{encodeMs:raw.encodeMs}:{}), ...(grid?{grid}:{}), ...listed }
   }
 
   #frame(frame, signal) {
@@ -545,6 +701,9 @@ export class Windows {
       throw Error('Click the intended target before typing or pressing keys in a batch.')
     if (this.#busy) throw Error('Another desktop operation is in progress.')
     this.#latest = null
+    // #11: the helper re-checks the same watch right before every SendInput.
+    const watch = batch === true ? this.#watch : null
+    if (watch?.active) throw userActiveError()
     const keyboard = a.kind==='type' || a.kind==='key'
     const verify = keyboard && this.#edit ? {editable:true,expectedEdit:this.#edit} : {}
     if (!keyboard) this.#clicked = this.#edit = null
@@ -552,7 +711,7 @@ export class Windows {
     const agentCursor = batch === true && !this.#cursor && this.#mark()
     if (agentCursor) this.#cursor = true
     const result = await this.#desktop({ op:'act', frame:f, maxAge:FRAME_MS, batch:batch===true, action:a, ...verify,
-      ...(agentCursor ? {agentCursor:true} : {}) }, signal)
+      ...(agentCursor ? {agentCursor:true} : {}), ...(watch ? {watchToken:watch.token,userEpoch:watch.epoch} : {}) }, signal)
     if (signal?.aborted) throw abortError()
     if (result.sent !== true) throw Error('Windows did not confirm input; capture again before retrying.')
     const message = a.kind + ' sent to Windows.'

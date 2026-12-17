@@ -299,6 +299,8 @@ function renderVoiceLanguages() {
     lookedUpLanguages && !known.length ? 'Local language options are unavailable in this build.' : '';
   setText('voiceLanguageHint',hint);
   show('voiceLanguageHint',Boolean(hint));
+  $('spokenReplies').checked = state?.spokenReplies === true;
+  $('spokenReplies').disabled = pending.has('setSpokenReplies');
 }
 async function loadVoiceLanguages() {
   if (!state || state.voice !== 'off') return;
@@ -1635,6 +1637,10 @@ $('voiceLanguage').onchange = async () => {
   }
   rejectedSpeech = 0;
   renderVoice();
+};
+$('spokenReplies').onchange = async () => {
+  const on = $('spokenReplies').checked;
+  if (!(await call('setSpokenReplies',{on}))) $('spokenReplies').checked = state?.spokenReplies === true;
 };
 $('traceMode').onchange = () => {
   $('traceAcknowledge').checked = false;

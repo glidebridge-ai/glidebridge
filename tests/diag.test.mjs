@@ -59,12 +59,12 @@ test('capture diagnostics keep only bounded image size and encode time',t=>{
   assert.deepEqual(Object.keys(second),['at','stage']);
   assert.deepEqual(Object.keys(third),['at','stage']);
 });
-test('provider cache diagnostics contain only allowlisted metadata and field statuses',t=>{
+test('provider usage diagnostics contain only allowlisted metadata and field statuses',t=>{
   const dir=mkdtempSync(join(tmpdir(),'gb-usage-diag-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const diag=new Diagnostics({dir});
   diag.record({stage:'provider-usage',route:'siwc-http-v1',requestKind:'summary',
-    model:'gpt-6.3-astra',cacheKeySent:false,cacheRetentionSent:false,
+    model:'gpt-6.3-astra',
     usage:{input_tokens:123456,output_tokens:null,input_tokens_details:{cached_tokens:0,
       private:'secret-response'},private:'secret-body'},input:'secret-input',requestId:'secret-id'});
   diag.record({stage:'provider-usage',route:'secret-route',requestKind:'secret-kind',
@@ -77,8 +77,7 @@ test('provider cache diagnostics contain only allowlisted metadata and field sta
   assert.equal(first.route,'siwc-http-v1');
   assert.equal(first.requestKind,'summary');
   assert.equal(first.model,'gpt-6.3-astra');
-  assert.equal(first.cacheKeySent,false);
-  assert.equal(first.cacheRetentionSent,false);
+  assert.equal(Object.hasOwn(first,'cacheKeySent'),false);
   assert.deepEqual(Object.keys(second),['at','stage','fields']);
   assert.deepEqual(second.fields,{input:'invalid',output:'missing',cacheRead:'invalid',cacheWrite:'positive'});
 });

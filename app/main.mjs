@@ -13,7 +13,9 @@ import {SessionStore} from './sessions.mjs';
 import {UsageLedger} from './usage.mjs';
 import {RequestTrace} from './trace.mjs';
 import {Voice} from './voice.mjs';
+import {SpeechOut} from './speech-out.mjs';
 import {Windows} from './windows.mjs';
+import {DesktopHost} from './desktop-host.mjs';
 import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
 import {demoAdapter} from './demo.mjs';
@@ -40,6 +42,8 @@ app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
 let deviceCheck=null,deviceViewer=false,diagrams=null;
+// One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
+let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
 const defaultHotkey='Ctrl+Alt+Backspace';
 const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
@@ -152,7 +156,7 @@ function widgetState(a){
   const status=phase==='error'?'error':detail.code==='queue-full'?'queue-full':detail.code==='expired'?'expired':
     ['speech','queued','transcribing','rejected'].includes(phase)?phase:
     phase==='no-signal'||a?.state.voice==='off'?'paused':
-    a?.main?'acting':talk.ignored?'ignored':a?.state.voice==='starting'?'starting':'listening';
+    a?.state.speaking?'speaking':a?.main?'acting':talk.ignored?'ignored':a?.state.voice==='starting'?'starting':'listening';
   const detailText={
     error:'The local microphone stopped. Restore Glidebridge for details.',
     'queue-full':'Voice stopped. Pending phrases cleared. Restore and restart.',
@@ -161,6 +165,7 @@ function widgetState(a){
     queued:'Processing '+detail.depth+' phrases in order.',
     transcribing:'Converting speech to text on this device.',
     acting:'Working on the current instruction. You can steer or stop.',
+    speaking:'Reading the reply aloud. The mic waits until it ends. Stop cuts it.',
     rejected:detail.code==='too-long'?'Too long. Try a phrase under 20 seconds.':detail.code==='soft-tail'?'Unclear ending. Repeat the whole phrase.':'No text was sent. Try a shorter phrase.',
     ignored:'Not for me. Say "Glide" first if it was.',
     paused:phase==='no-signal'?'No microphone signal. Check the default input.':'Microphone stopped.',
@@ -245,7 +250,7 @@ function sessionMetadata(a) {
 function newAssistant(){
   const rootDir=store.activeRoot;
   const w=windowRef;
-  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker}),voice:new Voice({nativeDir})};
+  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir})};
   let next=null;
   const id=store.activeId;
   const mediaBase=join(rootDir,'media');
@@ -429,6 +434,7 @@ async function request(name,p={}) {
       return assistant.microphone(p.mode);
     case 'listVoiceLanguages':return assistant.listVoiceLanguages();
     case 'setVoiceLanguage':return assistant.setVoiceLanguage(p.culture);
+    case 'setSpokenReplies':return assistant.setSpokenReplies(p.on);
     case 'attachFiles': {
       canPick();
       if(smoke){await assistant.attachments.add([join(base,'sample-note.md')]);assistant.push();return;}
@@ -503,6 +509,7 @@ async function boot(){
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
   adapters=demo?demoAdapter():{provider:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace})};
+  if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});
   assistant=newAssistant();
   // Rehearsal never uses the assistant's native action anchor, selected
   // model, sign-in, draft or chat. The fixed probe has no output pixels.
@@ -565,6 +572,7 @@ app.on('before-quit',()=>{
   quitting=true;stop({restore:false});
   // Synchronous: the app may exit before an async restore finishes. Only runs when the marker exists.
   if(!demo)try{new Windows({nativeDir,cursorMarker}).restoreCursorSync();}catch{/* the marker stays; the next start retries */}
+  desktopHost?.close();
   diagrams?.close();trace?.clear('app-quit');
 });
 app.on('will-quit',()=>globalShortcut.unregisterAll());

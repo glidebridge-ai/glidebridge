@@ -162,7 +162,7 @@
           <p id="voiceHint" hidden></p>
           <p id="decoderStatus" hidden></p>
         </div>
-        <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. No live audio or spoken replies.</p>
+        <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. No live audio.</p>
         <div id="voiceLanguageSettings">
           <div class="row">
             <label for="voiceLanguage">Recognition language</label>
@@ -172,6 +172,10 @@
           </select>
           <p id="voiceLanguageHint" role="status"></p>
           <p id="voiceLanguageHelp">Automatic, English, or Persian. No Windows Speech language pack is required.</p>
+        </div>
+        <div id="spokenReplySettings">
+          <label class="row" for="spokenReplies">Read hands-free replies aloud <input type="checkbox" id="spokenReplies" aria-describedby="spokenRepliesHelp"></label>
+          <p id="spokenRepliesHelp">Off by default. Uses an English Windows voice on this PC; nothing is sent online. Reads up to about 250 characters of the final reply; other languages stay silent. The microphone ignores sound while it speaks. Stop or a new message cuts it. Headphones work best.</p>
         </div>
         <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
         <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { availableParallelism } from 'node:os'
 import { basename, dirname, join, win32 } from 'node:path'
 import { openDecoder, readTranscript } from './voice-worker.mjs'
 import { SpeechQueue } from './speech-queue.mjs'
@@ -33,6 +34,25 @@ const END = 8                   // end after 800 ms of relative silence
 const MAX = 200                 // cap individual local job at twenty seconds
 const FRAME = 3200              // 100 ms of mono signed PCM16 LE at 16 kHz
 const MAGIC = Buffer.from('GBMIC01\n')
+// #15 spoken replies: microphone frames are dropped while the app speaks and for this
+// tail after it stops (device buffer and room echo), so the app never hears itself.
+export const OUTPUT_TAIL_MS = 300
+// Speech latency switches (#13), each measured alone; anything unknown falls back
+// to these defaults. Only threads changed (4 -> 'auto'): it passed every gate in
+// the Windows bench (docs/TESTING.md). handsFreeEnd 6 and greedy did not.
+export const SPEECH_TUNING = Object.freeze({ handsFreeEnd: END, strategy: 'beam', threads: 'auto' })
+export function speechTuning(input) {
+  const out = {}
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out
+  if (Number.isInteger(input.handsFreeEnd) && input.handsFreeEnd >= 6 && input.handsFreeEnd <= END) out.handsFreeEnd = input.handsFreeEnd
+  if (['beam', 'greedy'].includes(input.strategy)) out.strategy = input.strategy
+  if (input.threads === 'auto' || Number.isInteger(input.threads) && input.threads >= 1 && input.threads <= 8) out.threads = input.threads
+  return out
+}
+// 'auto' = half the logical processors (about the physical cores), clamped to 4..8 (fewer than 4 threads was not measured).
+// Half the logical processors never exceeds the physical cores on 2-way SMT.
+export const speechThreads = (threads, cores = availableParallelism) =>
+  threads === 'auto' ? Math.max(4, Math.min(8, Math.floor(cores() / 2))) : threads
 const MIC_SCRIPT = `$ErrorActionPreference='Stop'
 try {
   Add-Type -LiteralPath $env:GLIDE_MIC_SOURCE
@@ -71,7 +91,7 @@ function level(frame) {
   return Math.sqrt(sum / (frame.length / 2))
 }
 export function segmenter({ onAudio, onSpeech, onUtterance, onTooShort = () => {}, onTooLong = () => {},
-  onCandidate = null, onResumed = () => {}, onUncertain = null }) {
+  onCandidate = null, onResumed = () => {}, onUncertain = null, end = END }) {
   let before = [], active = [], quiet = 0, loud = 0, floor = 55, discard = false
   let recent = [], peak = 0, attempted = false, quietPeak = 0, softLimit = null
   const wipe = list => { for(const item of list)item.fill(0) }
@@ -83,7 +103,7 @@ export function segmenter({ onAudio, onSpeech, onUtterance, onTooShort = () => {
     if (discard) {
       frame.fill(0)
       quiet = voiced ? 0 : quiet + 1
-      if (quiet >= END) { discard = false; quiet = 0 }
+      if (quiet >= end) { discard = false; quiet = 0 }
       return
     }
     if (!active.length) {
@@ -133,18 +153,19 @@ export function segmenter({ onAudio, onSpeech, onUtterance, onTooShort = () => {
       quiet++
       quietPeak=Math.max(quietPeak,rms)
     }
-    if (active.length >= MAX && quiet < END) {
+    if (active.length >= MAX && quiet < end) {
       wipe(active)
       active = []
       discard = true
       onTooLong()
       return
     }
-    if (quiet===4 && !attempted && softLimit===null && onCandidate && valid()) {
+    // The draft decode starts 400 ms before the end (at 400 ms quiet when end is 800 ms).
+    if (quiet===Math.max(2,end-4) && !attempted && softLimit===null && onCandidate && valid()) {
       attempted=true
       onCandidate(Buffer.concat(active))
     }
-    if (quiet >= END) {
+    if (quiet >= end) {
       const uncertain=softLimit!==null && !!onUncertain
       const pcm = !uncertain && valid() ? Buffer.concat(active) : null
       wipe(active)
@@ -158,12 +179,15 @@ export function segmenter({ onAudio, onSpeech, onUtterance, onTooShort = () => {
   return consume
 }
 
-export function transcribe({ launch = spawn, executable, model, vad, pcm, cwd, culture = 'auto', signal }) {
+// Voice passes the resolved strategy and thread count; these defaults match Decoder.cs Run(culture).
+export function transcribe({ launch = spawn, executable, model, vad, pcm, cwd, culture = 'auto', signal,
+  strategy = 'beam', threads = 4 }) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return resolve('')
     // '-f -' defaults the output basename to '-' upstream, disabling its normal
     // stdout callback. Override that basename without enabling any file format.
-    const args = ['-m', cwd ? basename(model) : model, '-f', '-', '-l', culture, '-ng', '-t', '4', '-np', '-nt',
+    // Greedy is beam size 1 in whisper-cli, the same as whisper_full_default_params(0) in native/Decoder.cs.
+    const args = ['-m', cwd ? basename(model) : model, '-f', '-', '-l', culture, '-ng', '-t', String(threads), ...strategy === 'greedy' ? ['-bs', '1'] : [], '-np', '-nt',
       '-nf', '-of', 'no-output-files', '--vad', '-vm', cwd ? basename(vad) : vad, '-vt', '0.55', '-vspd', '300', '-nth', '0.5']
     let child
     try { child = launch(executable, args, { cwd, env: process.platform === 'win32' ? windowsEnv : undefined, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }) }
@@ -211,8 +235,9 @@ export const VOICE_LIMIT_MS = 20 * 60 * 1000
 
 export class Voice {
   constructor({ nativeDir, launch = spawn, recognize = transcribe, check = access, verify = verifyRuntime,
-    resident = recognize === transcribe ? openDecoder : null, duration = VOICE_LIMIT_MS }) {
+    resident = recognize === transcribe ? openDecoder : null, duration = VOICE_LIMIT_MS, cores = availableParallelism }) {
     this.launch = launch
+    this.cores = cores
     this.recognize = recognize
     this.check = check
     this.verify = verify
@@ -223,16 +248,25 @@ export class Voice {
     this.executable = join(nativeDir, 'whisper', 'whisper-cli.exe')
     this.model = join(nativeDir, 'whisper', 'ggml-base.bin')
     this.vad = join(nativeDir, 'whisper', 'ggml-silero-v6.2.0.bin')
+    this.muted = false
+    this.mutedUntil = 0
+  }
+  // #15 microphone gate: on while a spoken reply plays; off starts the OUTPUT_TAIL_MS tail.
+  mute(on) {
+    if (on) this.muted = true
+    else if (this.muted) { this.muted = false; this.mutedUntil = Date.now() + OUTPUT_TAIL_MS }
   }
   async listLanguages({ signal } = {}) {
     if (signal?.aborted) throw Object.assign(new Error('Speech language lookup cancelled.'), { name: 'AbortError' })
     return { cultures: [...LANG], defaultCulture: 'auto' }
   }
-  async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false }) {
+  async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false, tuning }) {
     if (signal.aborted) return
     if (!LANG.includes(culture)) throw failure('language')
     if (this.active && !this.active.aborted) throw Error('Microphone already active.')
     this.active = signal
+    this.muted = false
+    this.mutedUntil = 0
     const start = Date.now(), local = new AbortController()
     const cancel = () => local.abort()
     signal.addEventListener('abort',cancel,{once:true})
@@ -240,8 +274,11 @@ export class Voice {
     const env = { ...windowsEnv, TEMP:process.env.TEMP, TMP:process.env.TMP }
     const cwd = dirname(this.executable)
     let backend='cli', expiresAt, warmupMs
+    // Only hands-free uses a shorter end of speech; dictation keeps END.
+    const tune = { ...SPEECH_TUNING, ...speechTuning(tuning) }, end = handsFree ? tune.handsFreeEnd : END
+    const strategy = tune.strategy, threads = speechThreads(tune.threads, this.cores), endpointMs = end*100
     const status = event => {
-      if (!signal.aborted) onStatus({backend,expiresAt,warmupMs,...event})
+      if (!signal.aborted) onStatus({backend,expiresAt,warmupMs,endpointMs,strategy,threads,...event})
     }
     try {
       onStatus({ status: 'starting' })
@@ -255,7 +292,7 @@ export class Voice {
       let worker, workerDied, rejectWorker
       if (this.resident) {
         try {
-          worker = await this.resident({launch:this.launch,host,source:this.decoder,cwd,culture,env,
+          worker = await this.resident({launch:this.launch,host,source:this.decoder,cwd,culture,env,strategy,threads,
             signal:local.signal,onFailure:error=>{ workerDied=error; rejectWorker?.(error) }})
           backend='resident'
         } catch (err) {
@@ -273,7 +310,7 @@ export class Voice {
           windowsHide: true, stdio: ['ignore','pipe','ignore'],
           cwd: dirname(this.source), env: { ...env, GLIDE_MIC_SOURCE: this.source }
         }) } catch { return reject(failure('microphone')) }
-        let ready = false, finished = false, pending = Buffer.alloc(0)
+        let ready = false, finished = false, pending = Buffer.alloc(0), gated = false
         let timer = setTimeout(() => stop(failure('microphone')), 30000)
         function stop(error, reason) {
           if (finished) return
@@ -290,11 +327,12 @@ export class Voice {
         }
         const abort = () => stop()
         rejectWorker = error => stop(failure(['runtime','cpu'].includes(error?.code) ? error.code : 'helper'))
-        const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,endpointMs:END*100,
+        const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,endpointMs,
           onOverflow:()=>stop(null,'queue-full'),
           decode:pcm=>worker ? worker.decode(pcm) : this.recognize({launch:this.launch,executable:this.executable,
-            model:this.model,vad:this.vad,cwd,pcm,culture,signal:local.signal})})
+            model:this.model,vad:this.vad,cwd,pcm,culture,strategy,threads,signal:local.signal})})
         const consume = segmenter({
+          end,
           onAudio: level => onStatus({ status: 'audio', level }),
           onSpeech: () => jobs.speech(),
           onCandidate: worker ? pcm=>jobs.speculate(pcm) : null,
@@ -329,6 +367,13 @@ export class Voice {
               const frame = Buffer.from(pending.subarray(0, FRAME))
               pending.fill(0,0,FRAME)
               pending = pending.subarray(FRAME)
+              // Gate: drop (zero) the frame; a phrase cut by the gate is discarded, not sent.
+              if (this.muted || Date.now() < this.mutedUntil) {
+                frame.fill(0)
+                if (!gated) { gated = true; consume.clear(); jobs.reject(); onStatus({ status: 'audio', level: 0 }) }
+                continue
+              }
+              gated = false
               consume(frame)
             }
           } catch { stop(failure('helper')) }

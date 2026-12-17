@@ -1,6 +1,7 @@
 // Dedicated process for one explicit microphone activation. No ports, audio
 // files, network access or model downloads. Whisper is the pinned CPU build.
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -65,22 +66,28 @@ public static class GlideDecoder
 
     // Main launches this helper from the verified payload folder. Resolve DLL
     // dependencies only from that folder and System32, never a user's PATH.
-    public static void Run(string culture) {
+    public static void Run(string culture) { Run(culture, "beam", "4"); }
+
+    // Allowlist: strategy "beam" (1, default) or "greedy" (0); 1 to 8 threads.
+    public static void Run(string culture, string strategy, string threads) {
+        int count;
         if (IntPtr.Size != 8 || (culture != "auto" && culture != "fa" && culture != "en") ||
+            (strategy != "beam" && strategy != "greedy") || threads == null ||
+            !int.TryParse(threads, NumberStyles.None, CultureInfo.InvariantCulture, out count) || count < 1 || count > 8 ||
             Marshal.SizeOf(typeof(ContextOptions)) != 48 || Marshal.SizeOf(typeof(Options)) != 304 ||
             (int)Marshal.OffsetOf(typeof(Options), "language") != 104 ||
             (int)Marshal.OffsetOf(typeof(Options), "threshold") != 280) throw new InvalidDataException();
         if (Environment.OSVersion.Platform == PlatformID.Win32NT &&
             LoadLibraryExW(Path.GetFullPath(Dll), IntPtr.Zero, 0x100 | 0x800) == IntPtr.Zero) throw new DllNotFoundException();
-        Decode(culture);
+        Decode(culture, strategy == "greedy" ? 0 : 1, count);
     }
 
-    private static void Decode(string culture) {
+    private static void Decode(string culture, int strategy, int threads) {
         if (Marshal.PtrToStringAnsi(whisper_version()) != "1.8.3") throw new InvalidDataException();
         ContextOptions context = whisper_context_default_params();
         context.useGpu = 0;
-        Options args = whisper_full_default_params(1); // beam search
-        args.threads = 4;
+        Options args = whisper_full_default_params(strategy); // 1 = beam search, 0 = greedy
+        args.threads = threads;
         args.noContext = args.noTimestamps = 1;
         args.maxContext = 0;
         args.special = args.progress = args.realtime = args.timestamps = 0;

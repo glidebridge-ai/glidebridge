@@ -2,6 +2,7 @@
 public static class DecoderTest
 {
     public static void Main(string[] args) {
-        GlideDecoder.Run(args[0]);
+        if (args.Length > 2) GlideDecoder.Run(args[0], args[1], args[2]);
+        else GlideDecoder.Run(args[0]);
     }
 }

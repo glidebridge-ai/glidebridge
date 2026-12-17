@@ -72,11 +72,22 @@ export function validateBatch(args,frame) {
   if(waiting>6500)throw Error('Batch may wait for at most 6.5 seconds.');
   return args.steps;
 }
-export const canReobserveAbsentEffect = err=>err?.effect==='none'&&['cursor-stale','focus-stale','frame-stale'].includes(err.code);
+export const canReobserveAbsentEffect = err=>err?.effect==='none'&&['cursor-stale','focus-stale','frame-stale','user-active'].includes(err.code);
 const resultError=e=>String(e?.message??e).slice(0,300);
+export const takeoverText={
+  resumed:'The user took over the mouse or keyboard, so the batch paused. Steps marked sent did happen: never send them again. The other steps were not sent. The user has now been idle for 1.5 seconds and this is a fresh view: look at it and continue only from what it shows. If the user seems to be doing the task, stop or ask.',
+  busy:'The user took over the mouse or keyboard and is still using it (or the input watch stopped), so the batch paused. Steps marked sent did happen: never send them again. The other steps were not sent. Send no more input now: wait, or ask the user whether to continue.'};
 
-export async function runBatch({args,frame,windows,signal,hardSignal=signal,observe,onStep=()=>{},delay=pause}){
-  const steps=validateBatch(args,frame);
+// #11 takeover watch around the batch. Only the resident helper can watch (input hooks);
+// without it (spawn fallback, tests, demo without the seam) the batch runs unwatched.
+export async function runBatch(o){
+  const steps=validateBatch(o.args,o.frame);
+  const watching=typeof o.windows.watchUser==='function'&&await Promise.resolve(o.windows.watchUser({signal:o.signal})).then(v=>v===true,()=>false);
+  try{return await runSteps({...o,steps,watching});}
+  finally{if(watching)await Promise.resolve(o.windows.unwatchUser?.()).catch(()=>{});}
+}
+
+async function runSteps({steps,watching,frame,windows,signal,hardSignal=signal,observe,onStep=()=>{},delay=pause}){
   const results=[];
   let fresh=frame,shot=null,blockedAnchor=null,status='complete';
   let keyboardAnchored=false,canCompare=true;
@@ -110,6 +121,12 @@ export async function runBatch({args,frame,windows,signal,hardSignal=signal,obse
     if(signal.aborted){status='interrupted';break;}
     if(Date.now()-started>22000){status='failed';break;}
     const kind=step.kind;
+    // Real user input since the watch started: stop before this step; nothing of it is sent.
+    if(watching&&windows.userActive()){
+      status='paused-by-user';
+      const held={index:index+1,kind,ok:false,message:'You are using the mouse or keyboard. Glidebridge paused and sent nothing for this step.',effect:'none',code:'user-active'};
+      results.push(held);onStep(held);break;
+    }
     let done, lostAnchor=false, dispatched=false;
     try{
       let message;
@@ -152,7 +169,8 @@ export async function runBatch({args,frame,windows,signal,hardSignal=signal,obse
       }
       done={index:index+1,kind,ok:true,message,...(dispatched?{dispatch:'sent',effect:'unverified'}:{})};
     }catch(err){
-      status=signal.aborted||hardSignal.aborted?'interrupted':'failed';
+      status=signal.aborted||hardSignal.aborted?'interrupted':
+        watching&&(err?.code==='user-active'||windows.userActive())?'paused-by-user':'failed';
       const stale=canReobserveAbsentEffect(err);
       if(stale&&err.code==='cursor-stale'){
         const {displayId,display,region,foreground,displayState,desktopState}=fresh??{};
@@ -184,7 +202,21 @@ export async function runBatch({args,frame,windows,signal,hardSignal=signal,obse
       if(!signal.aborted&&!hardSignal.aborted)autoView={change:null,message:'Automatic view failed: '+resultError(err)+' Capture before more input.'};
     }
   }
+  // Paused by the user: wait for 1.5 s without user input (bounded), then one passive view
+  // that is never compared with the old frame. Sent steps are never replayed.
+  let takeover;
+  if(status==='paused-by-user'&&!signal.aborted&&!hardSignal.aborted){
+    let resumed=false;
+    try{resumed=await windows.userIdle({signal})===true;}catch{/* Stop, or the watch is gone */}
+    canCompare=false;shot=null;
+    if(!signal.aborted&&!hardSignal.aborted){
+      let viewError='';
+      try{shot=(await finalView({})).view;}catch(err){if(!signal.aborted&&!hardSignal.aborted)viewError=' Fresh view failed: '+resultError(err)+' Capture before more input.';}
+      takeover={resumed,message:(resumed?takeoverText.resumed:takeoverText.busy)+viewError};
+    }
+  }
   if(signal.aborted||hardSignal.aborted)status='interrupted';
+  const withShot=status==='complete'||status==='paused-by-user';
   return {status,results,completed:results.filter(r=>r.ok).length,unstarted:steps.length-results.length,
-    shot:status==='complete'?shot:null,...(autoView&&status==='complete'?{autoView}:{}),blockedAnchor};
+    shot:withShot?shot:null,...(autoView&&status==='complete'?{autoView}:{}),...(takeover&&status==='paused-by-user'?{takeover}:{}),blockedAnchor};
 }

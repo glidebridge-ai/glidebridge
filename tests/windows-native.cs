@@ -54,7 +54,16 @@ static class WindowsNativeCheck
                 Equal(mouseType.GetField("Flags").GetValue(mouse),0xE001u);
                 Equal(nx*4800/65536-1920,x);
                 Equal(ny*2700/65536-1080,y);
+                // #11: every injected event carries "GLID", so the takeover hooks ignore it.
+                Equal(((UIntPtr)mouseType.GetField("Extra").GetValue(mouse)).ToUInt64(),0x474C4944UL);
             }
+        Type keyType = cls.GetNestedType("Key",Nested);
+        object keyInput = cls.GetMethod("Keyboard",StaticPrivate).Invoke(null,new object[] { 65,0,0u });
+        object keyValue = unionType.GetField("Key").GetValue(inputType.GetField("Value").GetValue(keyInput));
+        Equal(((UIntPtr)keyType.GetField("Extra").GetValue(keyValue)).ToUInt64(),(ulong)GlideDesktop.InputTag);
+        object click = cls.GetMethod("Pointer",StaticPrivate).Invoke(null,new object[] { 2u,0 });
+        object clickValue = unionType.GetField("Mouse").GetValue(inputType.GetField("Value").GetValue(click));
+        Equal(((UIntPtr)mouseType.GetField("Extra").GetValue(clickValue)).ToUInt64(),(ulong)GlideDesktop.InputTag);
 
         object display = Activator.CreateInstance(displayType);
         Field(rectType,rect,"Right",0); Field(rectType,rect,"Bottom",0);

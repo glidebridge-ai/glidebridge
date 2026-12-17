@@ -7,7 +7,6 @@ import {join} from 'node:path';
 import {Assistant} from '../app/engine.mjs';
 import {demoAdapter} from '../app/demo.mjs';
 import {MediaStore,MEDIA_LIMITS} from '../app/media.mjs';
-import {streamResponse} from '../vendor/siwc/responses.js';
 import {managedRoot} from '../app/managed-root.mjs';
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
@@ -21,10 +20,6 @@ function agent(root,{provider,windows,sessionId='chat-fixture',mediaStore}={}){
   const fake=demoAdapter();
   return new Assistant({root,sessionId,mediaStore,emit:()=>{},provider:{...fake.provider,...provider},windows:{...fake.windows,...windows}});
 }
-function sse(events){
-  return new Response(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
-}
-const done=text=>sse([{type:'response.output_text.delta',delta:text},{type:'response.completed',response:{output:[]}}]);
 
 test('23 screenshots in one turn drop only the oldest images in place, without a summary',async t=>{
   const root=temp(t),mediaStore=local(root),requests=[];
@@ -61,45 +56,4 @@ test('23 screenshots in one turn drop only the oldest images in place, without a
   assert.equal(readdirSync(chatDir).filter(n=>n.endsWith('.img')).length,MEDIA_LIMITS.count/2);
   assert.match(a.messages.at(-1).text,/Reviewed all screenshots/);
   assert.match(a.state.notice,/Older images were removed/);
-});
-
-test('prompt_cache_key is stable per chat, different across chats, and different for each worker',async t=>{
-  const keys=[];
-  const provider={async run({promptCacheKey,requestKind,input}){
-    keys.push({key:promptCacheKey,kind:requestKind});
-    if(requestKind==='worker')return {text:'Worker finished.'};
-    const last=input.at(-1);
-    if(last.role==='user'&&/delegate/.test(last.content))return {calls:[call('worker_create',{model:'demo-text',task:'List files.'},'w1')]};
-    return {text:'ok'};
-  }};
-  const a=agent(temp(t),{provider,sessionId:'chat-a'});await a.connect();
-  a.send('Hello.');await a.pending;a.send('Again.');await a.pending;
-  a.send('Please delegate this.');await a.pending;
-  for(let i=0;i<100&&!keys.some(k=>k.kind==='worker');i++)await new Promise(r=>setTimeout(r,5));
-  const b=agent(temp(t),{provider,sessionId:'chat-b'});await b.connect();
-  b.send('Hello.');await b.pending;
-  const chatA=keys.filter(k=>k.kind!=='worker').slice(0,-1).map(k=>k.key),chatB=keys.at(-1).key,worker=keys.find(k=>k.kind==='worker').key;
-  for(const key of [...chatA,chatB,worker])assert.match(key,/^gb-[a-f0-9]{40}$/);
-  assert.equal(new Set(chatA).size,1,'one key for every request in a chat');
-  assert.notEqual(chatB,chatA[0]);assert.notEqual(worker,chatA[0]);
-  assert.doesNotMatch(chatA[0]+worker,/chat-a|w-/,'no raw chat or worker ID is sent');
-});
-
-test('a route that rejects prompt_cache_key is retried once without it and not sent again in this chat',async t=>{
-  const bodies=[];
-  t.mock.method(globalThis,'fetch',async(got,req)=>{
-    const body=JSON.parse(req.body);bodies.push(body);
-    if(Object.hasOwn(body,'prompt_cache_key'))
-      return new Response(JSON.stringify({error:{message:"Unknown parameter: 'prompt_cache_key'.",type:'invalid_request_error',param:'prompt_cache_key',code:'unknown_parameter'}}),
-        {status:400,headers:{'content-type':'application/json'}});
-    return done('Answer.');
-  });
-  const fake=demoAdapter();
-  // demo-text has no web search, so only the cache key path is tested.
-  const a=new Assistant({root:temp(t),sessionId:'chat-fixture',emit:()=>{},windows:fake.windows,
-    provider:{...fake.provider,run:o=>streamResponse('offline-only',o,o.signal)}});
-  await a.connect();a.setModel('demo-text');
-  a.send('First.');await a.pending;a.send('Second.');await a.pending;
-  assert.deepEqual(bodies.map(b=>Object.hasOwn(b,'prompt_cache_key')),[true,false,false]);
-  assert.equal(a.messages.at(-1).text,'Answer.');
 });

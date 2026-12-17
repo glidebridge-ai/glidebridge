@@ -15,8 +15,10 @@ const {GLIDE_TEST_MONO:mono,GLIDE_TEST_DECODER:binary,GLIDE_TEST_ESPEAK:espeak,
   GLIDE_TEST_WHISPER:executable,GLIDE_TEST_MODEL:model,GLIDE_TEST_VAD:vad}=process.env
 const available=mono&&binary&&executable&&model&&vad
 const nativeDir=resolve('native'),cwd=resolve(nativeDir,'whisper')
+// #13 switches for a per-setting bench: GLIDE_SPEECH_STRATEGY=beam|greedy, GLIDE_SPEECH_THREADS=1-8 (defaults beam, 4).
+const tune={strategy:process.env.GLIDE_SPEECH_STRATEGY||'beam',threads:Number(process.env.GLIDE_SPEECH_THREADS||4)}
 function host(culture,options){
-  return spawn(mono,[binary,culture],{...options,env:process.env})
+  return spawn(mono,[binary,culture,options.env?.GLIDE_STRATEGY??tune.strategy,options.env?.GLIDE_THREADS??String(tune.threads)],{...options,env:process.env})
 }
 function fixture(language){
   const input=language==='fa'?execFileSync(espeak,['--stdout','-v','fa','-s','140','سلام، حال شما چطور است؟']):undefined
@@ -30,8 +32,8 @@ test('resident C# CPU decoder: repeat English, no stale transcripts on silence, 
   {skip:!available,timeout:180000},async t=>{
   const ctrl=new AbortController(),signal=ctrl.signal
   t.after(()=>ctrl.abort())
-  const pcm=fixture('en'),speech={executable,model,vad,signal,pcm,culture:'en'}
-  const startup=await time(()=>openDecoder({launch:(_h,_args,o)=>host('en',o),culture:'en',cwd,signal}))
+  const pcm=fixture('en'),speech={executable,model,vad,signal,pcm,culture:'en',...tune}
+  const startup=await time(()=>openDecoder({launch:(_h,_args,o)=>host('en',o),culture:'en',cwd,signal,...tune}))
   const worker=startup.value
   const first=await time(()=>worker.decode(pcm))
   assert.match(first.value,/library.*open/i)
@@ -51,17 +53,17 @@ test('resident C# CPU decoder: repeat English, no stale transcripts on silence, 
       cliMs.push(cold.ms)
     }
   }
-  t.diagnostic(JSON.stringify({synthetic:'en',clipMs:pcm.length/32,startupMs:startup.ms,firstDecodeMs:first.ms,
+  t.diagnostic(JSON.stringify({synthetic:'en',...tune,clipMs:pcm.length/32,startupMs:startup.ms,firstDecodeMs:first.ms,
     residentMs,medianMs:median(residentMs),cliMs,cliMedianMs:median(cliMs)}))
 })
 test('Persian synthesis passes UTF-8 through the CPU decoder; report exact text match separately',
   {skip:!available||!espeak,timeout:90000},async t=>{
   const ctrl=new AbortController()
   t.after(()=>ctrl.abort())
-  const decoder=await openDecoder({launch:(_h,_args,o)=>host('fa',o),culture:'fa',cwd,signal:ctrl.signal})
+  const decoder=await openDecoder({launch:(_h,_args,o)=>host('fa',o),culture:'fa',cwd,signal:ctrl.signal,...tune})
   const result=await decoder.decode(fixture('fa'))
   assert.match(result,/\p{Script=Arabic}/u)
-  t.diagnostic(JSON.stringify({synthetic:'fa',actual:result,expected:'سلام، حال شما چطور است؟',
+  t.diagnostic(JSON.stringify({synthetic:'fa',...tune,actual:result,expected:'سلام، حال شما چطور است؟',
     exactIgnoringPunctuation:scrub(result)===scrub('سلام، حال شما چطور است؟')}))
   assert.equal(await decoder.decode(Buffer.alloc(64000)),'')
 })
