@@ -317,5 +317,5 @@ test('the Models section builds provider DOM without innerHTML and never fills t
   assert.doesNotMatch(block,/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   assert.match(block,/providerInput\('password', '', 512\)/,'the key box starts empty');
   assert.doesNotMatch(block,/\.key\b[^;\n]*=\s*(current|provider)/);
-  for(const name of ['renderServerList','renderServerCard','renderServerModels','renderModelForm'])assert.match(block,new RegExp('function '+name+'\\('),name+' exists');
+  for(const name of ['renderProviders','renderGroupRows','renderServerSettings','renderModelForm'])assert.match(block,new RegExp('function '+name+'\\('),name+' exists');
 });

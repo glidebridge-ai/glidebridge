@@ -59,19 +59,19 @@ In Preferences → Voice, turn on **Read hands-free replies aloud** (off by defa
 
 ## Add a local model server
 
-Install Ollama or LM Studio and start it. In **Preferences → Models** choose **Add server**, set **Type** to **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) and Save. Choose **Test**: it lists the models and sends no chat. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, open the model in the server detail, turn on **images** and choose **Save model**. Choose the ChatGPT model again to go back.
+Install Ollama or LM Studio and start it. In **Preferences → Models** choose **＋ Add → New server…**, pick the **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) tile and choose **Next**. Choose **Test and continue**: it saves the server, lists the models and sends no chat. Choose **Skip for now** to keep all models, or tick some and choose **Save choice**. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, choose **⚙** on the model row, turn on **images** and choose **Save model**. Choose the ChatGPT model again to go back.
 
 ## Use an OpenAI or Anthropic key
 
-In **Preferences → Models → Add server** set **Type** to **OpenAI** or **Anthropic**, Save, paste the key in **Key text** and choose **Set key**. The box empties and the card says "A key is saved on this PC." The key is never shown again; **Clear key** removes it. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
+In **Preferences → Models** choose **＋ Add → New server…**, pick the **OpenAI** or **Anthropic** tile and choose **Next**. Paste the key in **Key text** and choose **Test and continue**. The box empties, the server group shows "Key saved" and **Server settings…** says "A key is saved." The key is never shown again; **Clear key** in **Server settings…** removes it. Tick the models you want and choose **Save choice**. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
 
 ## Add an Azure deployment and check it
 
-Add a server with **Type** **Azure (Microsoft Foundry)**, type the **Azure resource name**, set the key. Choose **Add by name**, type the deployment name and pick **Chat Completions** (a Claude deployment: **Anthropic Messages**). Choose **Check models**. **Works** means the deployment answers. **Not found on this server (not deployed?)** means the name is wrong or not deployed in Azure. It costs a few tokens. Or use **Add model by URL**, paste the full address and read the **API format** and **Host** before you choose **Add model**.
+Add a server with the **Azure (Microsoft Foundry)** tile, type the **Azure resource name**, paste the key and choose **Test and continue**. In **Choose models** type the **Deployment name**, pick **Chat Completions** (a Claude deployment: **Anthropic Messages**), choose **Add**, then **Save choice**. In the server's **⋯** menu choose **Check models**. **Works** means the deployment answers. **Not found on this server (not deployed?)** means the name is wrong or not deployed in Azure. It costs a few tokens. Or use **＋ Add → One model by URL…**, paste the full address and read the **API format** and **Host** before you choose **Add model**.
 
 ## Find a model fast
 
-Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there. **Recent** lists your last five models. Use arrow keys and Enter.
+Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there, or the switch on a model row in **Preferences → Models** to hide one model (the active model always stays). **Recent** lists your last five models. Use arrow keys and Enter.
 
 ## Use a speech server
 

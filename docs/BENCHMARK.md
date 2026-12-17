@@ -197,7 +197,7 @@ Use a disposable account and keys with a small spending limit. Never paste a key
 
 | Check | Expected result |
 | --- | --- |
-| Azure chat deployment (**Azure (Microsoft Foundry)**, resource name, key, **Add by name**, **Chat Completions**) then **Check models** | **Works**. A tool call and a screenshot task work. A wrong name gives **Not found on this server (not deployed?)**. |
+| Azure chat deployment (**Azure (Microsoft Foundry)**, resource name, key, deployment name + **Add** in **Choose models**, **Chat Completions**) then **Check models** | **Works**. A tool call and a screenshot task work. A wrong name gives **Not found on this server (not deployed?)**. |
 | Azure Claude deployment (**Anthropic Messages**) | Works at `https://<res>.services.ai.azure.com/anthropic/v1` with `x-api-key`. A tool call and a thinking level work. |
 | Azure realtime deployment (**OpenAI Realtime (Live)**) | Live starts with the `api-key` header. **Check** opens a session and closes it with no audio. |
 | Azure `gpt-live-1` and **Add model by URL** with `.../live/sessions` | The app shows the format and host, no request is sent before **Check** or use. |

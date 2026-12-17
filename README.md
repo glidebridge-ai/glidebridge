@@ -66,47 +66,49 @@ flowchart LR
 
 ## Add models
 
-Glidebridge works with ChatGPT sign-in alone. You can also add models from other places. All of it is in **Preferences → Models**.
+Glidebridge works with ChatGPT sign-in alone. You can also add models from other places. All of it is in **Preferences → Models**: one list, **Your models**, grouped by server (ChatGPT first). Every form opens in a popup above Preferences. **Esc** closes only the popup.
 
 Three ideas are enough:
 
-- A **server** is an **address plus a key**. You add it once with **Add server**.
+- A **server** is an **address plus a key**. You add it once with **＋ Add → New server…**.
 - Each **model** has an **API format**: Chat Completions, Responses, Anthropic Messages, OpenAI Realtime (Live) or Azure gpt-live (Live). The format says how Glidebridge talks to that model. Most servers use Chat Completions. Presets pick the format for you.
-- **Only the models you choose show** in the model picker. You can show all of a server's models, or only a few.
+- **Only the models you choose show** in the model picker. You can show all of a server's models, or only a few. The switch at the start of a model row hides or shows that one model in the picker only.
 
 Your messages and screenshots go to a server only when you pick one of its models. Use a model that accepts images for screen tasks.
 
 ### 1. Ollama, LM Studio, llama.cpp or vLLM on this PC
 
 1. Start the server.
-2. **Add server**. For **Type**, choose **Ollama**, **LM Studio**, **llama.cpp** or **vLLM**.
-3. The address is filled in: `http://127.0.0.1:11434/v1` (Ollama), `http://127.0.0.1:1234/v1` (LM Studio), `http://127.0.0.1:8080/v1` (llama.cpp), `http://127.0.0.1:8000/v1` (vLLM). Leave **Key** as it is (**No key**) unless your server needs one.
-4. Choose **Test**. It lists the models and sends no chat.
+2. **＋ Add → New server…**. Choose the **Ollama**, **LM Studio**, **llama.cpp** or **vLLM** tile, then **Next**.
+3. The **Server address** is filled in: `http://127.0.0.1:11434/v1` (Ollama), `http://127.0.0.1:1234/v1` (LM Studio), `http://127.0.0.1:8080/v1` (llama.cpp), `http://127.0.0.1:8000/v1` (vLLM). Leave **Key** as it is (**No key**) unless your server needs one.
+4. Choose **Test and continue**. It saves the server and lists the models. It sends no chat. Choose **Skip for now** to keep all models, or tick some and choose **Save choice**.
 5. Open the model picker and choose a model. Nothing leaves this PC.
 
-A model you did not set up is treated as text only. Open the model and turn on **images** if it can see (see "Settings for one model").
+A model you did not set up is treated as text only. Choose **⚙** on its row and turn on **images** if it can see (see "Settings for one model").
 
 ### 2. OpenAI API key
 
-1. **Add server**, **Type**: **OpenAI**. The address is fixed: `https://api.openai.com/v1`.
-2. Paste your key and choose **Set key**. Choose **Test**.
+1. **＋ Add → New server…**, tile **OpenAI**, **Next**. The address is fixed: `https://api.openai.com/v1`.
+2. Paste your key in **Key text** and choose **Test and continue**. Tick the models you want and choose **Save choice**.
 3. Pick a model in the picker. This is paid API use, billed by OpenAI, not by your ChatGPT plan.
 
 ### 3. Anthropic API key
 
-1. **Add server**, **Type**: **Anthropic**. The address is fixed: `https://api.anthropic.com/v1`.
-2. Paste your key and choose **Set key**. Choose **Test**.
+1. **＋ Add → New server…**, tile **Anthropic**, **Next**. The address is fixed: `https://api.anthropic.com/v1`.
+2. Paste your key in **Key text** and choose **Test and continue**. Tick the models you want and choose **Save choice**.
 3. Pick a model in the picker. Billed by Anthropic.
 
 ### 4. Azure (Microsoft Foundry)
 
 Azure keeps your models as **deployments**. Glidebridge can only use a deployment that you created in Azure.
 
-1. **Add server**, **Type**: **Azure (Microsoft Foundry)**.
+1. **＋ Add → New server…**, tile **Azure (Microsoft Foundry)**, **Next**.
 2. In **Azure resource name** type the first part of your address. For `contoso-ai.openai.azure.com` it is `contoso-ai`. (If you paste the whole address, Glidebridge accepts it.)
-3. Paste your key and choose **Set key**. Azure uses an API key only. Entra ID sign-in is not supported.
-4. Choose **Get models** or **Add by name**. Type the **deployment name** exactly as it is in Azure.
-5. Pick the **API format** for each deployment:
+3. Paste your key in **Key text**. Azure uses an API key only. Entra ID sign-in is not supported.
+4. Choose **Test and continue**. The **Choose models** popup opens. (Later: **Add deployment names** in the empty group, or **⋯ → Choose models…**.)
+5. Type the **Deployment name** exactly as it is in Azure, pick its **API format** (see the table) and choose **Add**. Do this for each deployment, then choose **Save choice**.
+
+The **API format** for each deployment:
 
 | The deployment is | API format |
 | --- | --- |
@@ -123,23 +125,23 @@ You can also add one deployment from its URL (recipe 7). The older form `.../ope
 
 ### 5. OpenRouter or Groq
 
-1. **Add server**, **Type**: **OpenRouter** (`https://openrouter.ai/api/v1`) or **Groq** (`https://api.groq.com/openai/v1`). The address is fixed.
-2. Paste your key and choose **Set key**.
-3. Choose **Get models**. These servers list many models, so pick only the ones you want (recipe 8).
+1. **＋ Add → New server…**, tile **OpenRouter** (`https://openrouter.ai/api/v1`) or **Groq** (`https://api.groq.com/openai/v1`), **Next**. The address is fixed.
+2. Paste your key in **Key text** and choose **Test and continue**.
+3. The list of models opens. These servers list many models, so pick only the ones you want (recipe 8), then choose **Save choice**.
 
 ### 6. LiteLLM or a company gateway
 
-1. **Add server**, **Type**: **LiteLLM / company gateway** (or **Other** if your gateway is not LiteLLM). The suggested address for LiteLLM is `http://127.0.0.1:4000/v1`. Type your own address instead if it is different.
+1. **＋ Add → New server…**, tile **LiteLLM / company gateway** (or **Other** if your gateway is not LiteLLM), **Next**. The suggested **Server address** for LiteLLM is `http://127.0.0.1:4000/v1`. Type your own address instead if it is different.
 2. Use the address up to `/v1`. Do not add `/chat/completions`. (Glidebridge removes it if you do.)
 3. If the gateway is on another computer, the address must start with `https://`. Tick **This server is on another computer. Text and screenshots will be sent to it. It must use https.**
-4. For an Anthropic-style gateway, set **Default API format** to **Anthropic Messages**. The key header changes to `x-api-key`. If your gateway wants a different header, set **Key header**.
-5. Paste the key, choose **Set key**, then **Get models** or **Add by name**.
+4. For an Anthropic-style gateway, open **Advanced** and set **Default API format** to **Anthropic Messages**. The key header changes to `x-api-key`. If your gateway wants a different header, set **Key header** (also in **Advanced**).
+5. Set **Key** to **Key**, paste the key in **Key text** and choose **Test and continue**. Then choose models. If the gateway does not answer with a list, choose **Add names instead** and type the model names.
 
 ### 7. One model by URL
 
-Use **Add model by URL** when someone gave you a full model address.
+Use **One model by URL…** when someone gave you a full model address.
 
-1. Choose **Add model by URL**.
+1. Choose **＋ Add → One model by URL…**. It opens in a popup.
 2. Paste the full address, for example `https://my-resource.openai.azure.com/openai/v1/chat/completions`.
 3. Choose **Check address**. The app shows the **API format** and the **Host** it found, and says whether the model joins one of your servers or makes a new one. **No request is sent.**
 4. Type the model or deployment name (and the key if it is a new server), then choose **Add model**.
@@ -148,11 +150,14 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 
 ### 8. Choose models, Check and settings
 
-- **Model list** on a server: **All from server** (the default on this PC) or **Only the models I choose** (the default for a remote server, or when a server lists more than 50 models).
-- **Get models** opens a list with **Search the list** and **Chat models only**. Tick the models you want, then **Save choice**. **Add by name** adds a name the list does not show (Azure deployments).
+- **Your models:** one group per server. ChatGPT is first ("from your ChatGPT plan"; it has no menu and no **Model settings**). Type in **Search your models**, or use the chips **All**, **Works**, **Not checked**, **Needs attention** and **Sees images**. A model row has a switch (show or hide the model in the chat model picker only; the active model always stays in the picker), a status dot, the name and abilities, the Check result and **⚙** (**Model settings**).
+- **⋯** on a server group: **Choose models…**, **Check models** (**Stop check** while it runs) and **Server settings…**. An empty group shows **No models yet.** with **Choose models** (Azure: **Add deployment names**).
+- **Model list** on a server (**Server settings… → Advanced**): **All from server** (the default on this PC) or **Only the models I choose** (the default for a remote server, or when a server lists more than 50 models).
+- **Choose models…** opens a popup. Nothing is sent until you choose **Get models**. The list has **Search the list** and **Chat models only**. Tick the models you want, then **Save choice** (this switches the server to **Only the models I choose**). To add a name the list does not show (Azure deployments), type it in **Model name** (**Deployment name** for Azure) and choose **Add**.
+- **Server settings…**: name, type (fixed), address or Azure resource name, key (**Set key** or **Replace key**, **Clear key**), **Show this server's models in the chat model picker**, **Advanced** (Model list, Default API format, Key header, the "another computer" tick, **Use this server**), **Test connection**, **Save**, and **Remove server** (then **Confirm remove**).
 - **Check models** sends **one very small request to each chosen model**. It can cost a few tokens. Live models open a session for about one second and send no audio. It tells you **Works**, **Not found on this server (not deployed?)** or **Works without tools only. Turn off tools for this model.** Results are kept in memory only, and only the first 50 models are checked. If a real request fails later, the model shows a warning, for example "The last request failed: not found. Press Check."
-- **The model picker:** type in **Search models, servers, images, tools, thinking, live**. Models are grouped by server, with a **Manage** link. Use the tick on a server to hide or show it in the picker only (**Use this server** in Preferences stays as it is). **Recent** shows your last 5 models. **Show more** opens a long group. You can use the keyboard.
-- **Settings for one model** (**Model settings**): label, API format, images, tools, context size, reply limit (with the parameter name: **Server default**, `max_tokens` or `max_completion_tokens`), thinking levels, and **hidden**. Choose **Save model**.
+- **The model picker:** type in **Search models, servers, images, tools, thinking, live**. Models are grouped by server, with a **Manage** link. Use the tick on a server to hide or show it in the picker only (the same setting as **Show this server's models in the chat model picker** in **Server settings…**; **Use this server** stays as it is). **Recent** shows your last 5 models. **Show more** opens a long group. You can use the keyboard.
+- **Settings for one model** (**⚙** → **Model settings**): label, API format, images, tools, context size, reply limit (with the parameter name: **Server default**, `max_tokens` or `max_completion_tokens`) and thinking levels. Choose **Save model**. **Check model** checks only this model. **Remove from list** (then **Confirm remove**) takes it off the server's list. To hide a model from the picker, use the switch on its row.
 
 ### 9. Live model and voice
 
@@ -167,7 +172,7 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 | You do this | What is sent | To where |
 | --- | --- | --- |
 | Pick a model from a server | Your messages, tool output and screenshots | That server only |
-| Get models, **Test** | A request for the model list, and your key | That server |
+| **Get models**, **Test and continue**, **Test connection** | A request for the model list, and your key | That server |
 | **Check** | One tiny request per chosen model (Live: a session, no audio) | That server |
 | **Check address** (URL form) | Nothing | Nowhere |
 | Use Live | Microphone audio and screenshots | The Live provider |
@@ -178,12 +183,12 @@ A server on this PC (`127.0.0.1`, `localhost`) stays on this PC. Another compute
 
 ### Common problems
 
-- **"Not found" or "model not deployed":** the name is not a deployment on that server. In Azure, create the deployment first, then **Add by name** with the exact deployment name. Press **Check**.
+- **"Not found" or "model not deployed":** the name is not a deployment on that server. In Azure, create the deployment first, then add the exact deployment name in **⋯ → Choose models…**. Press **Check**.
 - **"Not a chat model":** the model is an embedding, image or speech model. Turn on **Chat models only** in **Get models**.
-- **Address with `/chat/completions` or `?api-version=`:** for a server, type only the base address (up to `/v1`). Use **Add model by URL** if you have a full URL.
-- **The key is gone after I changed the address:** this is on purpose. Paste the key again and choose **Set key**.
+- **Address with `/chat/completions` or `?api-version=`:** for a server, type only the base address (up to `/v1`). Use **＋ Add → One model by URL…** if you have a full URL.
+- **The key is gone after I changed the address:** this is on purpose. Paste the key again in **Server settings…** and choose **Set key**.
 - **Entra ID (Microsoft sign-in) with Azure:** not supported. Use an API key.
-- **Azure lists models I did not deploy:** the list shows what the resource could offer, not what you deployed. Choose **Only the models I choose** and **Add by name**, then **Check**.
+- **Azure lists models I did not deploy:** the list shows what the resource could offer, not what you deployed. In **Choose models**, add only your deployment names (**Add**, then **Save choice**), then **Check models**.
 - **A screen task says the model cannot see:** turn on **images** in **Model settings** for that model, or pick an image model.
 
 More details are in the [Guide](docs/GUIDE.md).

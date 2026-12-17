@@ -245,9 +245,9 @@ export class Assistant {
     const livePref=pref.live&&typeof pref.live==='object'?pref.live:{};
     this.state.livePrefs={provider:typeof livePref.provider==='string'&&/^[a-z0-9-]{1,32}$/.test(livePref.provider)?livePref.provider:null,
       echo:livePref.echo==='headset'?'headset':'speakers',limitMin:LIVE_LIMITS.includes(livePref.limitMin)?livePref.limitMin:10};
-    // Model picker (E8): hidden servers (picker only) and the last used models. Known shapes only, de-duplicated and capped.
+    // Model picker (E8): hidden servers and hidden models (picker only) and the last used models. Known shapes only, de-duplicated and capped.
     const pickPref=pref.picker&&typeof pref.picker==='object'?pref.picker:{},pickIds=(list,max)=>[...new Set(Array.isArray(list)?list.filter(x=>typeof x==='string'&&/^[\x21-\x7e]{1,233}$/.test(x)):[])].slice(0,max);
-    this.state.picker={hidden:pickIds(pickPref.hidden,32).filter(x=>/^[a-z0-9-]{1,32}$/.test(x)),recent:pickIds(pickPref.recent,5)};
+    this.state.picker={hidden:pickIds(pickPref.hidden,32).filter(x=>/^[a-z0-9-]{1,32}$/.test(x)),models:pickIds(pickPref.models,500),recent:pickIds(pickPref.recent,5)};
     this.state.live=null;this.refreshLive();
     this.main=null;
     this.workerDir=join(root,'workers');
@@ -320,7 +320,7 @@ export class Assistant {
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined,livePrefs=this.state.livePrefs;
     atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
       live:livePrefs.provider||livePrefs.echo!=='speakers'||livePrefs.limitMin!==10?livePrefs:undefined,
-      picker:this.state.picker.hidden.length||this.state.picker.recent.length?this.state.picker:undefined});
+      picker:this.state.picker.hidden.length||this.state.picker.models.length||this.state.picker.recent.length?this.state.picker:undefined});
   }
   record(history,...events){
     history.append(...events);
@@ -336,10 +336,14 @@ export class Assistant {
     if(!canSee(this.model)){this.state.sendScreen=false;if(this.state.voice==='handsfree')this.micOff();}
     this.state.usage=null;this.persist();this.push();
   }
-  // Servers hidden in the model picker (the picker only; models stay usable and the server stays configured).
-  setPicker({hidden}={}){
-    requireThat(Array.isArray(hidden)&&hidden.length<=32&&hidden.every(x=>typeof x==='string'&&/^[a-z0-9-]{1,32}$/.test(x)),'Choose up to 32 servers to hide.');
-    this.state.picker.hidden=[...new Set(hidden)];this.persist();this.push();
+  // Servers and models hidden in the model picker (the picker only; models stay usable and the server stays configured). Only the given field changes.
+  setPicker({hidden,models}={}){
+    requireThat(hidden!==undefined||models!==undefined,'Choose up to 32 servers to hide.');
+    if(hidden!==undefined)requireThat(Array.isArray(hidden)&&hidden.length<=32&&hidden.every(x=>typeof x==='string'&&/^[a-z0-9-]{1,32}$/.test(x)),'Choose up to 32 servers to hide.');
+    if(models!==undefined)requireThat(Array.isArray(models)&&models.length<=500&&models.every(x=>typeof x==='string'&&/^[\x21-\x7e]{1,233}$/.test(x)),'Choose up to 500 models to hide.');
+    if(hidden!==undefined)this.state.picker.hidden=[...new Set(hidden)];
+    if(models!==undefined)this.state.picker.models=[...new Set(models)];
+    this.persist();this.push();
   }
   // Thinking level for one model: a level the model offers, or 'auto' (the model's default; nothing is sent).
   setReasoning(id,level){

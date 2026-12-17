@@ -158,46 +158,71 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await tab('models');
   assert.equal(await sections(),'sec-models');
   assert.equal(await run('document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")'),true);
-  // Model servers (#17): the demo server card shows up without a key; the key box is write-only; Test shows a result; the model then joins the list.
-  await until(()=>run('document.querySelectorAll("#providerList .providerCard").length===1&&document.querySelector("#providerList .providerCard").textContent.includes("Demo server")'),'demo server card');
-  assert.equal(await run('(()=>{const t=document.querySelector("#providerList .providerCard").textContent;return t.includes("Demo server")&&t.includes("127.0.0.1:11434")&&t.includes("Key needed")&&t.includes("No key saved yet")})()'),true);
+  // Model servers (#17), "Models first": one list grouped by server; every form opens in the #modelsDialog popup above Preferences. The key box is write-only.
+  const dialogOpen=()=>run('document.getElementById("modelsDialog").open');
+  await until(()=>run('!!document.querySelector("#providerList [data-group=demo-server] .groupHead")?.textContent.includes("Demo server")'),'demo server group');
+  assert.equal(await run('(()=>{const t=document.querySelector("#providerList [data-group=demo-server] .groupHead").textContent;return t.includes("Demo server")&&t.includes("127.0.0.1:11434")&&t.includes("Key needed")&&t.includes("No key saved yet")})()'),true);
   assert.equal(agent.state.models.some(m=>m.provider==='demo-server'),false,'no model from a server without its key');
-  await queryClick('#providerList .providerEditButton');
-  await until(()=>run('!!document.getElementById("providerKey")&&!document.getElementById("providerForm").hidden'),'edit form with key box');
-  assert.equal(await run('(()=>{const k=document.getElementById("providerKey");return k.type==="password"&&k.value===""&&document.getElementById("providerKeyClear").disabled})()'),true);
+  // Escape on an open ⋯ menu closes only the menu and puts the focus on its button; Preferences stays open.
+  await queryClick('#providerList [data-group=demo-server] [data-menu]');
+  assert.equal(await run('JSON.stringify([!document.querySelector("#providerList [data-group=demo-server] .menu").hidden,document.activeElement.getAttribute("role"),document.querySelector("#providerList [data-group=demo-server] [role=menu] .menuHint")===null])'),'[true,"menuitem",true]');
+  await run('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');
+  assert.equal(await run('JSON.stringify([document.querySelector("#providerList [data-group=demo-server] .menu").hidden,document.activeElement.dataset.key,document.getElementById("panel").open])'),'[true,"menu:demo-server",true]');
+  await queryClick('#providerList [data-group=demo-server] [data-action=settings]');
+  await until(()=>run('document.getElementById("modelsDialog").open&&document.getElementById("modelsDialog").contains(document.getElementById("providerKey"))&&!document.getElementById("providerForm").hidden'),'server settings popup with key box');
+  assert.equal(await run('(()=>{const k=document.getElementById("providerKey");return k.type==="password"&&k.value===""&&document.getElementById("providerKeyClear").disabled&&document.getElementById("modelsDialogTitle").textContent==="Server settings"})()'),true);
   await run('(()=>{const k=document.getElementById("providerKey");k.value="demo-key-12345";})()');
   await click('providerKeySet');
-  await until(()=>run('document.getElementById("providerKey").value===""&&document.getElementById("providerList").textContent.includes("A key is saved on this PC.")'),'key saved and box emptied');
-  assert.doesNotMatch(await run('document.getElementById("panel").innerText'),/demo-key-12345/);
+  await until(()=>run('document.getElementById("providerKey").value===""&&document.getElementById("modelsDialog").textContent.includes("A key is saved. It is kept on this PC")'),'key saved and box emptied');
+  assert.doesNotMatch(await run('document.getElementById("panel").innerText+document.getElementById("modelsDialog").innerText'),/demo-key-12345/);
   assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v).includes("demo-key")||v.providers[0].hasKey===true?JSON.stringify([JSON.stringify(v).includes("demo-key"),v.providers[0].hasKey]):"")'),'[false,true]','the key never comes back to the page');
   await until(()=>agent.state.connected&&!agent.state.authBusy&&agent.state.models.some(m=>m.id==='demo-server/demo-chat'),'model list refreshed after the key');
-  await until(()=>run('document.querySelector("#providerList .providerPill").textContent.startsWith("Ready")'),'server ready');
-  await queryClick('#providerList .providerTest');
-  await until(()=>run('document.querySelector("#providerList .providerResult")?.textContent.includes("1 model found")'),'test result');
+  await until(()=>run('document.querySelector("#providerList [data-group=demo-server] .providerPill").textContent.startsWith("Ready")'),'server ready');
+  await queryClick('#modelsDialog .providerTest');
+  await until(()=>run('document.querySelector("#modelsDialog .providerResult")?.textContent.includes("1 model found")'),'test result');
   assert.equal(await run('document.getElementById("providerKey").placeholder.includes("saved")&&document.getElementById("providerKey").value===""'),true);
   await screen('prefs-models-servers');
-  // Two panes (P1): the server list on the left, the chosen server and its models on the right; ChatGPT is a read-only row.
-  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#serverList [role=option]")].map(b=>b.querySelector(".serverName").textContent.split(" ")[0]+":"+b.getAttribute("aria-selected")),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["ChatGPT:false","Demo:true","Demo:false"],true]');
-  await queryClick('#serverList [data-server=chatgpt]');
-  await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("You sign in with ChatGPT")&&!document.querySelector("#serverModels .modelEditButton")'),'ChatGPT row selected, no model edit');
-  await queryClick('#serverList [data-server=demo-server]');
-  await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("Demo server")&&document.querySelectorAll("#serverModels .modelRow").length===1'),'demo server selected with one model row');
-  // The per-model form (P1): only a changed value is saved; the new name shows in the picker after the refresh.
-  await queryClick('#serverModels .modelEditButton');
-  await until(()=>run('!document.getElementById("modelForm").hidden&&document.getElementById("modelLabel").value==="Demo Chat"&&document.getElementById("modelContext").value==="32768"'),'model form open with the saved values');
-  assert.equal(await run('JSON.stringify([document.getElementById("modelTools").checked,document.getElementById("modelLevel-low").checked,document.getElementById("modelHidden").checked,document.getElementById("modelForm").previousElementSibling.classList.contains("modelRow")])'),'[true,false,false,true]');
+  await click('modelsDialogClose');
+  await until(async()=>!await dialogOpen()&&await run('document.getElementById("providerForm").hidden&&document.getElementById("panel").open'),'popup closed, Preferences still open');
+  assert.equal(await run('document.activeElement.dataset.key'),'menu:demo-server','focus goes back to the server menu button');
+  // One column (C+): ChatGPT first, then the servers; no second pane. ChatGPT has no menu and no Model settings.
+  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group),!!document.getElementById("serverPane"),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["chatgpt","demo-server","demo-catalog"],false,true]');
+  assert.equal(await run('(()=>{const g=document.querySelector("#providerList [data-group=chatgpt]");return JSON.stringify([!!g.querySelector(".modelEditButton"),!!g.querySelector("[data-menu]"),g.querySelector(".groupHead").textContent.includes("from your ChatGPT plan"),document.querySelectorAll("#providerList [data-group=demo-server] .modelRow").length])})()'),'[false,false,true,1]');
+  // Model settings (P1) in the popup: only a changed value is saved; the new name shows in the picker after the refresh.
+  await queryClick('#providerList [data-group=demo-server] .modelEditButton');
+  await until(()=>run('document.getElementById("modelsDialog").open&&!document.getElementById("modelForm").hidden&&document.getElementById("modelLabel").value==="Demo Chat"&&document.getElementById("modelContext").value==="32768"'),'model settings popup with the saved values');
+  assert.equal(await run('JSON.stringify([document.getElementById("modelTools").checked,document.getElementById("modelLevel-low").checked,!!document.getElementById("modelHidden"),!!document.getElementById("modelCheck"),!!document.getElementById("modelRemove")])'),'[true,false,false,true,true]');
+  // Check model locks the popup (one server request at a time) and shows its own Stop check; both are set before the request goes out.
+  assert.equal(await run('(()=>{document.getElementById("modelCheck").click();const b=document.querySelector("#modelForm .busyHint");return JSON.stringify([document.getElementById("modelSave").disabled,document.getElementById("modelCheck").disabled,!b.hidden,!b.querySelector(".busyStop").hidden])})()'),'[true,true,true,true]');
+  await until(()=>run('!document.getElementById("modelSave").disabled&&document.querySelector("#modelForm .busyHint").hidden&&document.getElementById("modelsDialogStatus").textContent.startsWith("Checked 1 model")'),'check model done, popup unlocked');
   await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Renamed";})()');
   await click('modelSave');
   await until(()=>agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Renamed'),'renamed model listed');
   // The model panel draws only while it is open, so draw it by hand here.
-  await until(()=>run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'new name in the picker');
+  await until(async()=>!await dialogOpen()&&await run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'popup closed, new name in the picker');
   assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v.providers[0].models["demo-chat"]))'),'{"label":"Demo Chat Renamed","context":32768}','only the changed value is added');
-  // Choose models (P3): the catalog server lists 1,000 models. Nothing is saved until Save choice, and a chosen server makes no listing call.
+  // The row switch hides one model from the chat model picker only (preferences.json); the server keeps it. The active model is always shown.
+  await queryClick('[data-switch="demo-server/demo-chat"]');
+  await until(()=>agent.state.picker.models.join()==='demo-server/demo-chat','the switch hides the model');
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'preferences.json'),'utf8')).picker.models,['demo-server/demo-chat'],'the hidden model is saved');
+  await until(()=>run('document.querySelector("[data-switch=\'demo-server/demo-chat\']").getAttribute("aria-checked")==="false"&&(renderModels(),!document.querySelector("#models button[data-model=\'demo-server/demo-chat\']"))'),'the picker hides the model');
+  assert.equal(await run('window.bridge.call("providers").then(v=>!!v.providers[0].models["demo-chat"]&&!v.providers[0].models["demo-chat"].hidden)'),true,'the server entry is not changed');
+  await queryClick('[data-switch="demo-server/demo-chat"]');
+  await until(()=>agent.state.picker.models.length===0,'the switch shows the model again');
+  const active=JSON.stringify(agent.state.model);
+  await run('window.bridge.call("setPicker",{models:['+active+']})');
+  await until(()=>agent.state.picker.models.length===1,'the active model is in the hidden list');
+  assert.equal(await run('(renderModels(),!!document.querySelector("#models button[data-model="+JSON.stringify('+active+')+"]"))'),true,'the active model is always kept in the picker');
+  await run('window.bridge.call("setPicker",{models:[]})');
+  await until(()=>agent.state.picker.models.length===0,'hidden list cleared');
+  // Choose models (P3): the catalog server lists 1,000 models. "Get models" is pressed by hand; nothing is saved until Save choice, and a chosen server makes no listing call.
   const setValue=(id,v)=>run('(()=>{const e=document.getElementById('+JSON.stringify(id)+');e.value='+JSON.stringify(v)+';e.dispatchEvent(new Event("input",{bubbles:true}));})()');
   const catalogCalls=()=>demoRequests.filter(x=>x.includes(':11436/')).length;
-  await queryClick('#serverList [data-server=demo-catalog]');
-  await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("Demo catalog")&&!!document.getElementById("getModels")&&document.getElementById("serverMode").value==="chosen"'),'catalog server selected, chosen mode');
-  assert.equal(catalogCalls(),0,'a chosen server made no listing call');
+  assert.equal(await run('document.querySelector("#providerList [data-group=demo-catalog] .groupEmpty")?.textContent.includes("No models yet.")'),true,'an empty group offers Choose models');
+  await queryClick('#providerList [data-group=demo-catalog] [data-action=choose]');
+  await until(()=>run('document.getElementById("modelsDialog").open&&!document.getElementById("modelChecklist").hidden&&!!document.getElementById("getModels")&&document.getElementById("modelsDialogTitle").textContent==="Choose models"'),'choose models popup');
+  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers.find(p=>p.id==="demo-catalog").modelMode)'),'chosen');
+  assert.equal(catalogCalls(),0,'a chosen server made no listing call, and opening Choose models sent nothing');
   await click('getModels');
   await until(()=>run('!!document.getElementById("checklistCounts")&&document.getElementById("checklistCounts").textContent.startsWith("1000 found")'),'checklist with 1000 models');
   assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 0 chosen")&&document.getElementById("checklistRows").querySelectorAll("input").length===200&&!!document.getElementById("checklistMore")'),true);
@@ -217,15 +242,17 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await click('checklistSave');
   await until(()=>agent.state.models.some(m=>m.id==='demo-catalog/demo-chat')&&agent.state.models.some(m=>m.id==='demo-catalog/demo-model-0001')&&!agent.state.authBusy,'the picker shows the chosen models');
   assert.equal(agent.state.models.filter(m=>m.provider==='demo-catalog').length,3);
+  await until(async()=>!await dialogOpen()&&await run('document.getElementById("modelChecklist").hidden'),'popup closed after Save choice');
   const calls=catalogCalls();
   await run('window.bridge.call("refresh")');
   assert.equal(catalogCalls(),calls,'Refresh made no listing call for the chosen server');
-  // Check (P4): one model works, one is not deployed, one does not take this API format. Only our own labels are shown.
-  await click('checkModels');
-  await until(()=>run('document.querySelectorAll("#serverModels .checkPill").length===3'),'three check results');
-  assert.equal(await run('JSON.stringify([...document.querySelectorAll("#serverModels .modelRow")].map(r=>[r.querySelector(".modelName").firstChild.textContent,r.querySelector(".checkPill").textContent]).sort())'),JSON.stringify([['Demo Chat','Works'],['demo-model-0001','Not found on this server (not deployed?)'],['demo-model-0002','This model does not take this API format']].map(([a,b])=>[a==='Demo Chat'?'demo-chat':a,b]).sort()));
-  assert.equal(await run('document.getElementById("providerList").textContent.includes("Checked 3 models: 1 works, 2 need attention.")'),true);
-  assert.doesNotMatch(await run('document.getElementById("serverModels").innerText'),/DeploymentNotFound|does not exist|chatCompletion/);
+  // Check (P4) from the group menu: one model works, one is not deployed, one does not take this API format. Only our own labels are shown.
+  await queryClick('#providerList [data-group=demo-catalog] [data-action=check]');
+  await until(()=>run('document.querySelectorAll("#providerList [data-group=demo-catalog] .checkPill:not(.none)").length===3'),'three check results');
+  assert.equal(await run('JSON.stringify([...document.querySelectorAll("#providerList [data-group=demo-catalog] .modelRow")].map(r=>[r.querySelector(".modelName").firstChild.textContent,r.querySelector(".checkPill").textContent]).sort())'),JSON.stringify([['Demo Chat','Works'],['demo-model-0001','Not found on this server (not deployed?)'],['demo-model-0002','This model does not take this API format']].map(([a,b])=>[a==='Demo Chat'?'demo-chat':a,b]).sort()));
+  await until(()=>run('document.querySelector("#providerList [data-group=demo-catalog] .providerResult")?.textContent.includes("Checked 3 models: 1 works, 2 need attention.")'),'check summary in the group');
+  assert.equal(await run('JSON.stringify([document.activeElement.dataset.key,document.querySelector("#providerList [data-group=demo-catalog] .menu").hidden,document.getElementById("providerStatus").textContent.startsWith("Demo catalog: Checked 3 models")])'),'["menu:demo-catalog",true,true]','Check closes the menu, keeps the focus on its button and is announced once');
+  assert.doesNotMatch(await run('document.querySelector("#providerList [data-group=demo-catalog]").innerText'),/DeploymentNotFound|does not exist|chatCompletion/);
   // Model picker, second part with a server that has models: hide it, then Manage opens Preferences, Models, on that server.
   await click('close');
   await click('model');
@@ -239,10 +266,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await run('document.querySelector("#models details.pickHidden [data-tick=demo-catalog]").click()');
   await until(async()=>agent.state.picker.hidden.length===0&&(await groupIds())==='recent,chatgpt,demo-server,demo-catalog','the server is shown again');
   await run('document.querySelector("#models [data-manage=demo-catalog]").click()');
-  await until(()=>run('document.querySelector("#panel").open&&document.querySelector("#panel").dataset.view==="settings"&&!document.querySelector("#sec-models").hidden&&document.querySelector("#serverList [aria-selected=true]")?.dataset.server==="demo-catalog"&&!document.getElementById("checkModels")?.hidden'),'Manage opens Preferences, Models, on that server');
-  // Add model by URL: the format and the host are shown before anything is saved; an unknown path is refused; no request is sent.
+  await until(()=>run('document.querySelector("#panel").open&&document.querySelector("#panel").dataset.view==="settings"&&!document.querySelector("#sec-models").hidden&&document.activeElement?.closest("[data-group]")?.dataset.group==="demo-catalog"'),'Manage opens Preferences, Models, on that server');
+  // Add model by URL: it opens in the popup (never inside a server group); the format and the host are shown before anything is saved; an unknown path is refused; no request is sent.
   await click('addByURL');
-  await until(()=>run('!document.getElementById("urlForm").hidden'),'URL form');
+  await until(async()=>await dialogOpen()&&await run('!document.getElementById("urlForm").hidden'),'URL form');
+  assert.equal(await run('JSON.stringify([document.getElementById("modelsDialog").contains(document.getElementById("urlForm")),!!document.querySelector("#providerSettings form"),document.getElementById("modelsDialogTitle").textContent])'),'[true,false,"One model by URL"]','the URL form is in the popup, not in the list');
   await setValue('urlAddress','https://r-smoke.openai.azure.com/openai/v1/embeddings');
   await click('urlCheck');
   await until(()=>run('document.getElementById("urlPreview").textContent.includes("known API path")&&document.getElementById("urlAdd").disabled'),'unknown path refused');
@@ -254,14 +282,20 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('window.bridge.call("providers").then(v=>v.providers.some(p=>p.resource==="r-smoke"&&p.models["dep-1"]&&p.modelMode==="chosen"))'),'model added to a new Azure server');
   assert.equal(demoRequests.some(x=>x.includes('azure')),false,'adding by URL sent no request to the new host');
   for(const id of ['r-smoke-openai-azure-com','demo-catalog'])await run('window.bridge.call("removeProvider",{id:'+JSON.stringify(id)+'})');
-  await run('(async()=>{await loadProviders();selectServer("demo-server");})()');
-  await until(()=>run('document.querySelector("#providerList .providerCard")?.textContent.includes("Demo server")&&document.getElementById("urlForm").hidden&&document.getElementById("modelChecklist").hidden'),'back to the demo server');
-  // Adding a server offers the two key-only cloud types with a fixed address.
-  await run('document.getElementById("addProvider").click()');
-  assert.equal(await run('[...document.getElementById("providerKind").options].map(o=>o.value).join()'),'openai,anthropic,gemini,azure,openrouter,groq,ollama,lmstudio,llamacpp,vllm,litellm,other');
-  await run('(()=>{const k=document.getElementById("providerKind");k.value="anthropic";k.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await run('loadProviders()');
+  await until(async()=>!await dialogOpen()&&await run('document.getElementById("urlForm").hidden&&document.getElementById("modelChecklist").hidden&&[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group).join()==="chatgpt,demo-server"'),'back to the list');
+  // New server: type tiles first; the two key-only cloud types have a fixed address. Closing the popup saves nothing.
+  await click('addProvider');
+  await until(async()=>await dialogOpen()&&await run('!!document.getElementById("providerKind")'),'new server popup');
+  assert.equal(await run('[...document.querySelectorAll("#providerKind [data-preset]")].map(t=>t.dataset.preset).join()'),'openai,anthropic,gemini,azure,openrouter,groq,ollama,lmstudio,llamacpp,vllm,litellm,other');
+  await queryClick('#providerKind [data-preset=anthropic]');
+  await click('providerNext');
+  await until(()=>run('!!document.getElementById("providerURL")'),'new server, step 2');
   assert.equal(await run('JSON.stringify([document.getElementById("providerURL").parentElement.hidden,document.getElementById("providerLabel").value,document.querySelector("#providerForm .providerNote").textContent.includes("api.anthropic.com")])'),'[true,"Anthropic",true]');
-  await run('[...document.querySelectorAll("#providerForm button")].find(b=>b.textContent==="Cancel").click()');
+  await screen('prefs-models-new-server');
+  await click('modelsDialogClose');
+  await until(async()=>!await dialogOpen()&&await run('document.getElementById("providerForm").hidden'),'new server popup closed');
+  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers.map(p=>p.id).join())'),'demo-server','closing the new server popup saved nothing');
   await screen('prefs-models');
   const threshold=await run('document.querySelector("#threshold").value');
   await run('(()=>{const t=document.querySelector("#threshold");t.value="5000";t.dispatchEvent(new Event("input",{bubbles:true}));})()');
