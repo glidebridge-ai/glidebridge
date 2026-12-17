@@ -202,8 +202,14 @@ function publishWidget(a){
   if(widgetRef.getSize()[1]!==height)widgetRef.setSize(widgetWidth,height);
   widgetRef.webContents.send('gb:event',{type:'state',state});
 }
-function secureWindow(w){
-  if(process.platform==='win32')w.setContentProtection(true);
+// Content protection keeps Glidebridge out of screenshots, recordings, screen sharing and its own desktop captures,
+// unless the user allows capture (preference allowCapture, General). `always` keeps a hidden helper window protected.
+const captureAllowed=()=>assistant?.state.allowCapture===true;
+function protectWindows(){
+  for(const w of [windowRef,widgetRef])if(process.platform==='win32'&&w&&!w.isDestroyed())w.setContentProtection(!captureAllowed());
+}
+function secureWindow(w,always=false){
+  if(process.platform==='win32')w.setContentProtection(always||!captureAllowed());
   w.setMenu(null);
   w.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   w.webContents.on('will-navigate',ev=>ev.preventDefault());
@@ -282,6 +288,7 @@ function newAssistant(){
   }:safeStorage});
   next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,live:liveFactory,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
     onVoiceStop:()=>{if(next===assistant)stop();},
+    onAllowCapture:()=>{if(next===assistant)protectWindows();},
     onFirstMessage:line=>{
       if(assistant===next&&store.activeId===id&&store.nameFromFirstMessage(id,line)){
         sessionMetadata(next);next.push();
@@ -397,7 +404,7 @@ async function request(name,p={}) {
     }
     case 'renderDiagram':
       if(quitting)throw Error('Glidebridge is closing.');
-      diagrams??=new DiagramRenderer({BrowserWindow,page:diagramPage,secure:secureWindow});
+      diagrams??=new DiagramRenderer({BrowserWindow,page:diagramPage,secure:w=>secureWindow(w,true)});
       return diagrams.render(p.source,p.dark===true);
     case 'previewAttachment': {
       const owner=assistant;
@@ -511,6 +518,7 @@ async function request(name,p={}) {
     case 'setVoiceLanguage':return assistant.setVoiceLanguage(p.culture);
     case 'setSpokenReplies':return assistant.setSpokenReplies(p.on);
     case 'setStreamSteps':return assistant.setStreamSteps(p.on);
+    case 'setAllowCapture':return assistant.setAllowCapture(p.on);
     case 'attachFiles': {
       canPick();
       if(smoke){await assistant.attachments.add([join(base,'sample-note.md')]);assistant.push();return;}
@@ -614,6 +622,8 @@ async function boot(){
   }
   if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});
   assistant=newAssistant();
+  // The main window was protected before the preferences were read; apply the saved choice now.
+  protectWindows();
   // Rehearsal never uses the assistant's native action anchor, selected
   // model, sign-in, draft or chat. The fixed probe has no output pixels.
   const probeWindows=demo?null:new Windows({nativeDir});

@@ -330,6 +330,8 @@ function renderVoiceLanguages() {
   $('spokenReplies').disabled = pending.has('setSpokenReplies');
   $('streamSteps').checked = state?.streamSteps === true;
   $('streamSteps').disabled = pending.has('setStreamSteps');
+  $('allowCapture').checked = state?.allowCapture === true;
+  $('allowCapture').disabled = pending.has('setAllowCapture');
 }
 async function loadVoiceLanguages() {
   if (!state || state.voice !== 'off') return;
@@ -3073,6 +3075,10 @@ $('spokenReplies').onchange = async () => {
 $('streamSteps').onchange = async () => {
   const on = $('streamSteps').checked;
   if (!(await call('setStreamSteps',{on}))) $('streamSteps').checked = state?.streamSteps === true;
+};
+$('allowCapture').onchange = async () => {
+  const on = $('allowCapture').checked;
+  if (!(await call('setAllowCapture',{on}))) $('allowCapture').checked = state?.allowCapture === true;
 };
 $('traceMode').onchange = () => {
   $('traceAcknowledge').checked = false;

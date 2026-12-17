@@ -166,7 +166,14 @@ h3,.row {font-weight:600; font-size:14px}
 .setting {margin-top:17px; padding-top:17px; border-top:1px solid var(--line)}
 #demoRisk {padding:7px 10px; border-radius:8px}
 #settingsPages .setting>label.row {margin-bottom:10px}
-select,input[type=number] {width:112px; padding:6px 8px; font-variant-numeric:tabular-nums}
+/* A select is as wide as its longest option (never cut under the arrow), at least 112px, and never wider than its page. */
+select {width:auto; min-width:112px; max-width:100%; padding:6px 8px; font-variant-numeric:tabular-nums}
+input[type=number] {width:112px; padding:6px 8px; font-variant-numeric:tabular-nums}
+/* A Preferences field: the label on top, then the control, its Other… box and its help. */
+#settingsPages .field {display:flex; flex-direction:column; gap:4px; margin-top:10px}
+#settingsPages .field>label {font-size:13px; font-weight:600; color:var(--text)}
+#settingsPages .field select {align-self:flex-start}
+#settingsPages .field>p {margin-top:0}
 #save {margin-top:16px; padding:9px 15px}
 #modelSettings .row button {flex:none}
 #models {margin-top:13px}
@@ -565,17 +572,15 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #voiceMiniMeter::-webkit-progress-bar {background:var(--line);border-radius:8px}
 #voiceMiniMeter::-webkit-progress-value {background:var(--ok);border-radius:8px}
 
-#voiceLanguageSettings .row {margin-bottom:8px}
 #voiceLanguage {width:100%; min-width:0; padding:8px 10px}
 #voiceLanguageHelp,#voiceLanguageHint,#voiceCulture {font-size:12px}
 #voiceLanguageHint {color:var(--alert)}
 #spokenReplySettings,#liveSettings {margin-top:12px}
-#liveSettings select,#liveSettings input[type=text] {margin-bottom:4px}
 #liveHelp,#liveEchoHelp,#liveModel,#liveStatus,#liveBackendHelp,#liveTranscribeHelp {font-size:12px}
 #spokenReplies {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
 #spokenRepliesHelp {font-size:12px}
-#streamSteps {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
-#streamStepsHelp {font-size:12px}
+#streamSteps,#allowCapture {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
+#streamStepsHelp,#allowCaptureHelp {font-size:12px}
 
 #requestTrace label {font-size:13px; font-weight:600; color:var(--text)}
 #traceStatus {border-radius:100px; background:var(--subtle); color:var(--text); padding:5px 9px; text-align:center; font-size:12px}
@@ -594,7 +599,7 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #voiceSetup>h3 {margin-bottom:10px}
 #voiceLanguageSettings {margin-top:12px}
 #shortcutSettings label,#renameForm label {font-size:13px; font-weight:600}
-#stopHotkey {width:min(160px,58%); text-overflow:ellipsis}
+#stopHotkey {text-overflow:ellipsis}
 #traceEnded {font-variant-numeric:tabular-nums}
 #renameForm {margin-top:10px}
 #sessionTitle {display:block; width:100%; margin-top:5px}

@@ -168,8 +168,8 @@ function createObserver({assistant,view,signal,worker,model,wantInitial,live=fal
   };
 }
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
-    this.onVoiceStop=onVoiceStop;
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,onAllowCapture=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
+    this.onVoiceStop=onVoiceStop;this.onAllowCapture=onAllowCapture;
     // #19 Live mode: the provider factory (app/live.mjs createLive) and the speaker adapter; the running LiveSession is this.live.
     this.liveFactory=live;this.speaker=speaker;this.live=null;
     // #25 optional speech servers (app/stt.mjs createStt); null = on-device Whisper only.
@@ -239,6 +239,8 @@ export class Assistant {
     this.state.spokenReplies=pref.spokenReplies===true;this.state.speaking=false;
     // #18: off unless preferences.json says exactly true.
     this.state.streamSteps=pref.streamSteps===true;
+    // Screenshots of Glidebridge (General): off unless preferences.json says exactly true. Main applies it to its windows.
+    this.state.allowCapture=pref.allowCapture===true;
     // The chosen speech engine: 'whisper' (on this PC, the default) or the ID of a configured speech server.
     this.state.sttProvider=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
     // #19 Live choices: only known values from preferences.json, else today's defaults (speakers, 10 minutes, no provider).
@@ -318,7 +320,7 @@ export class Assistant {
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined,livePrefs=this.state.livePrefs;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,allowCapture:this.state.allowCapture||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
       live:livePrefs.provider||livePrefs.echo!=='speakers'||livePrefs.limitMin!==10?livePrefs:undefined,
       picker:this.state.picker.hidden.length||this.state.picker.models.length||this.state.picker.recent.length?this.state.picker:undefined});
   }
@@ -443,6 +445,13 @@ export class Assistant {
   setStreamSteps(on){
     requireThat(typeof on==='boolean','Invalid toggle.');
     this.state.streamSteps=on;this.persist();this.push();
+  }
+  // Allow screenshots of Glidebridge (Preferences → General); stored only when on. `onAllowCapture` (main) turns window content protection off or on at once.
+  setAllowCapture(on){
+    requireThat(typeof on==='boolean','Invalid toggle.');
+    this.state.allowCapture=on;this.persist();
+    this.onAllowCapture?.(on);
+    this.push();
   }
   // Starts the speech helper early so the first reply has no PowerShell start delay. Never throws.
   openSpeech(){

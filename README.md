@@ -61,6 +61,7 @@ flowchart LR
 - **Do I need an API key?** No. Sign in with ChatGPT. A key is only needed for the optional OpenAI or Anthropic models, a cloud speech server, or Live voice.
 - **Does it hear me all the time?** Only when you turn on the microphone, Hands-free or Live. With the default engine, audio is decoded on your PC and is not saved. With a speech server or Live, audio goes online while it is on.
 - **Does it watch my screen?** No. It takes a screenshot only for a desktop task you asked for, and once for your first Hands-free request. There is no video or continuous capture.
+- **Why is Glidebridge black in my screenshots or screen sharing?** Windows hides it from screen capture by default. To allow it, turn on **Preferences → General → Allow screenshots of Glidebridge**. Then the screenshots Glidebridge sends to the model can also show its own window.
 - **Can it undo a mistake?** No. There is no rollback.
 - **Can I use it at work or for a product?** No. The bundled DevKit is for noncommercial use only.
 
