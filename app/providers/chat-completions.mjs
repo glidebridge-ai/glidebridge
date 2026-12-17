@@ -66,11 +66,13 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
     const override=config.models?.[model]??{};
     const offered=override.tools===false?[]:toTools(tools);
     const effort=reasoning&&override.reasoning?.levels?.includes(reasoning)?reasoning:undefined;
+    // The per-model reply limit wins over the server default; the parameter name stays the server's (the per-model name comes with the API format step).
+    const limit=override.maxOutput??options.maxTokens,limitParam=options.maxTokensParam??(override.maxOutput!==undefined?'max_tokens':undefined);
     const body={model,messages:toMessages(input,instructions,options),stream:true,
       ...(offered.length?{tools:offered}:{}),
       ...(options.streamUsage!==false?{stream_options:{include_usage:true}}:{}),
       ...(effort?{reasoning_effort:effort}:{}),
-      ...(options.maxTokensParam&&Number.isSafeInteger(options.maxTokens)?{[options.maxTokensParam]:options.maxTokens}:{})};
+      ...(limitParam&&Number.isSafeInteger(limit)?{[limitParam]:limit}:{})};
     const url=endpoint(config,'/chat/completions'),headers={accept:'text/event-stream',...auth()};
     let traceFinish,guard;
     try{traceFinish=onTraceRequest?.({model,input,tools,...(instructions!==undefined?{instructions}:{}),stream:true,...(effort?{reasoning:{effort}}:{})});}catch{}

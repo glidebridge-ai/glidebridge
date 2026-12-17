@@ -166,11 +166,21 @@
                 <p>Pick the model used for new messages. Capabilities are listed in the model panel.</p>
               </div>
               <div class="setting" id="providerSettings">
-                <div class="row"><h3 id="providerTitle">Other model servers</h3><button id="addProvider" type="button">Add server</button></div>
+                <h3 id="providerTitle">Model servers</h3>
                 <p id="providerHelp">Use a model server on this PC (for example Ollama or LM Studio) or another Chat Completions server. Messages and screenshots go to the server you add.</p>
-                <p id="providerStatus" role="status"></p>
-                <div id="providerList"></div>
-                <div id="providerForm" hidden></div>
+                <div id="serverPane">
+                  <div id="serverSide">
+                    <div id="serverList" role="listbox" aria-label="Model servers"></div>
+                    <button id="addProvider" type="button">Add server</button>
+                  </div>
+                  <div id="serverDetail">
+                    <p id="providerStatus" role="status"></p>
+                    <div id="providerList"></div>
+                    <div id="providerForm" hidden></div>
+                    <div id="serverModels"></div>
+                    <div id="modelForm" hidden></div>
+                  </div>
+                </div>
               </div>
               <div class="setting" id="thinkingDefaults"><p>Choose the thinking level next to the model button in the chat. Hands-free and workers use low when the model offers it.</p></div>
               <div class="setting" id="contextSetting">

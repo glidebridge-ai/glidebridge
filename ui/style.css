@@ -181,6 +181,7 @@ dl div {padding:10px; background:var(--subtle); border-radius:9px; overflow-wrap
 dt {color:var(--muted); font-size:12px}
 dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #workers .row {margin-top:7px; padding-top:7px; border-top:1px solid var(--line); font-size:13px; font-weight:400; overflow-wrap:anywhere}
+@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   .starters {gap:6px}
   .starters button {padding:8px 10px; font-size:12px}
@@ -262,6 +263,7 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 .choiceList button span {flex:1; min-width:0; overflow-wrap:anywhere}
 .choiceList small {display:block; color:var(--muted); font-size:12px; font-weight:400; margin-top:4px}
 #panelBody #voiceFallback {margin-top:14px; padding:10px 12px; border-radius:9px; background:var(--subtle)}
+@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   #model {padding-inline:5px; flex:0 1 auto}
   .actions>.spacer {min-width:0}
@@ -288,7 +290,7 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #sessionQuery:focus {background:var(--surface)}
 #sessionQuery::placeholder {color:var(--muted)}
 #sessionEmpty {padding:12px 0}
-#panel[data-view=settings] {width:min(760px,100% - 26px); height:min(600px,100dvh - 32px)}
+#panel[data-view=settings] {width:min(1040px,100% - 26px); height:min(780px,100dvh - 32px)}
 #panel[data-view=settings] #panelBody {display:flex; flex-direction:column; flex:1; min-height:0; padding:0; overflow:hidden}
 #settingsPanel:not([hidden]) {display:flex; flex:1; min-height:0}
 #settingsLayout {display:grid; flex:1; min-width:0; min-height:0; grid-template-columns:184px minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto}
@@ -305,7 +307,27 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #settingsFooter {grid-column:2; display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:10px 22px; border-top:1px solid var(--line)}
 #saveStatus {flex:1; min-width:0; font-size:13px; color:var(--muted); overflow-wrap:anywhere}
 #settingsFooter #save {margin:0}
-#providerList:empty,#sttList:empty {display:none}
+#providerList:empty,#sttList:empty,#serverModels:empty {display:none}
+#serverPane {display:grid; grid-template-columns:260px minmax(0,1fr); gap:16px; margin-top:10px; align-items:start}
+#serverSide {display:flex; flex-direction:column; gap:8px; min-width:0}
+#serverDetail {min-width:0}
+#serverList {display:flex; flex-direction:column; gap:4px}
+#serverList button {display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; text-align:left; padding:8px 10px; border:1px solid transparent; background:transparent}
+#serverList button[aria-selected=true] {background:var(--blue); color:var(--bright); border-color:var(--line)}
+#serverList .serverName {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#serverDetail #providerList .providerCard {margin-top:0}
+#serverModels {margin-top:10px; display:flex; flex-direction:column; gap:6px}
+.modelRow {display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--surface)}
+.modelRow .modelName {min-width:0; overflow-wrap:anywhere; font-size:13px}
+.modelRow .modelName small {display:block; color:var(--muted)}
+#modelForm {margin-top:6px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
+#modelForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
+#modelForm input[type=text],#modelForm input[type=number] {width:100%}
+#modelForm select {width:auto; align-self:flex-start}
+#modelForm .check {display:flex; align-items:flex-start; gap:8px; margin-top:10px; font-size:13px}
+#modelForm .levels {display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:6px}
+#modelForm .levels .check {margin-top:0}
+#modelForm .providerNote {margin-top:8px; font-size:12px; color:var(--muted)}
 #providerSettings .row {margin-top:0}
 .providerCard {margin-top:10px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface)}
 .providerCard p {margin-top:3px; overflow-wrap:anywhere}
@@ -330,6 +352,7 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #sttForm .keyRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:12px}
 #providerForm .keyRow .field,
 #sttForm .keyRow .field {flex:1 1 220px; margin-top:0}
+@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   #settingsLayout {grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto}
   #settingsNav {grid-row:1; flex-direction:row; border-right:0; border-bottom:1px solid var(--line); padding:8px 12px}
@@ -493,6 +516,7 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
   #handsfreeLabel,#liveLabel {display:inline}
   #microphone {width:38px}
 }
+@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   #composeHint {display:none}
 }
