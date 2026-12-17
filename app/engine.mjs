@@ -246,7 +246,7 @@ export class Assistant {
     this.state.livePrefs={provider:typeof livePref.provider==='string'&&/^[a-z0-9-]{1,32}$/.test(livePref.provider)?livePref.provider:null,
       echo:livePref.echo==='headset'?'headset':'speakers',limitMin:LIVE_LIMITS.includes(livePref.limitMin)?livePref.limitMin:10};
     // Model picker (E8): hidden servers (picker only) and the last used models. Known shapes only, de-duplicated and capped.
-    const pickPref=pref.picker&&typeof pref.picker==='object'?pref.picker:{},pickIds=(list,max)=>[...new Set(Array.isArray(list)?list.filter(x=>typeof x==='string'&&/^[A-Za-z0-9._:\/-]{1,160}$/.test(x)):[])].slice(0,max);
+    const pickPref=pref.picker&&typeof pref.picker==='object'?pref.picker:{},pickIds=(list,max)=>[...new Set(Array.isArray(list)?list.filter(x=>typeof x==='string'&&/^[\x21-\x7e]{1,233}$/.test(x)):[])].slice(0,max);
     this.state.picker={hidden:pickIds(pickPref.hidden,32).filter(x=>/^[a-z0-9-]{1,32}$/.test(x)),recent:pickIds(pickPref.recent,5)};
     this.state.live=null;this.refreshLive();
     this.main=null;
@@ -629,7 +629,7 @@ export class Assistant {
         this.state.voice='off';this.state.voiceDetail={status:bad?'error':'stopped',code,level:0,live:true};
         if(bad)this.note(reason==='dropped'?'Live lost its connection to '+info.label+'.':'Live stopped: '+info.label+' reported a problem.','error','Live uses '+info.label+'. Glidebridge does not reconnect or switch to another engine by itself. Start Live again when you are ready.');
         else if(reason==='closing')this.note('Live ended: '+info.label+' is closing the session. Start it again to continue.');
-        else if(reason==='limit')this.note('Live ended: the time limit was reached. Start it again to continue.');
+        else if(reason==='limit')this.note(code==='step-limit'?'Live ended: the model kept asking for actions after the step limit. Start it again to continue.':'Live ended: the time limit was reached. Start it again to continue.');
         else if(reason==='idle')this.note('Live ended after 2 minutes without activity.');
         else this.push();
       }

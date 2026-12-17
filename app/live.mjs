@@ -22,7 +22,7 @@ export const LIVE_LIMITS=[5,10,15];
 const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000;
 const REASONS={closing:'the provider is closing the session',stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
 const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',
-  'go-away':'go-away',cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
+  'go-away':'go-away','step-limit':'step-limit',cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
 const END_CODES={stopped:'aborted',limit:'expired',idle:'idle',dropped:'network'};
 const diagCode=(reason,code)=>CODES[code]??END_CODES[reason]??(reason==='error'?'unexpected':undefined);
 const refusal=why=>'Not run: '+why;
@@ -40,7 +40,7 @@ export class LiveSession{
     Object.assign(this,{provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,prompt,tools,echo,limitMs,idleMs});
     this.hard=new AbortController();this.soft=null;this.mic=new AbortController();
     this.conn=null;this.began=false;this.ended=false;this.startedAt=0;this.last=0;
-    this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;
+    this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;this.overLimit=false;
     this.reply='';this.pending=[];this.cut=new Set();this.itemId=null;this.responding=false;this.working=false;this.chain=Promise.resolve();
     this.startEventId=undefined;this.idleTimer=null;this.capTimer=null;this.unsubIdle=null;
   }
@@ -108,7 +108,7 @@ export class LiveSession{
       case 'closing':if(!this.ended)this.end('closing','go-away');break;
       case 'speech-stop':this.touch();if(!this.working)this.status('thinking');break;
       case 'user-text':
-        if(e.final&&typeof e.text==='string'&&e.text.trim()){this.touch();this.steps=0;this.host.record('user',e.text.trim(),{origin:'live'});}
+        if(e.final&&typeof e.text==='string'&&e.text.trim()){this.touch();this.steps=0;this.overLimit=false;this.host.record('user',e.text.trim(),{origin:'live'});}
         break;
       case 'audio':this.onAudio(e);break;
       case 'reply-text':this.responding=true;this.touch();if(this.reply.length<MAX_REPLY)this.reply+=e.delta;break;
@@ -165,7 +165,13 @@ export class LiveSession{
     if(calls.length>MAX_CALLS)return refuse('at most '+MAX_CALLS+' tool calls are allowed in one response.');
     if(calls.length>1&&calls.some(c=>visualTools.has(c.name)||questionTools.has(c.name)))return refuse('a desktop or question call must run alone. Send it again by itself.');
     this.steps+=calls.length;
-    if(this.steps>MAX_STEPS){used();return this.finishCalls(calls,calls.map(c=>({callId:c.call_id,name:c.name,output:'Stopped at the '+MAX_STEPS+'-step limit for one request.'})),{respond:false});}
+    if(this.steps>MAX_STEPS){
+      used();
+      // More calls after the refusal end the session: a model that always continues (Gemini, gpt-live) would otherwise loop until the time limit.
+      if(this.overLimit)return this.end('limit','step-limit');
+      this.overLimit=true;
+      return this.finishCalls(calls,calls.map(c=>({callId:c.call_id,name:c.name,output:'Stopped at the '+MAX_STEPS+'-step limit for one request.'})),{respond:false});
+    }
     // Pass 1: every call must decode and be new. One bad call refuses the response. IDs are saved before anything runs.
     const plan=[];let bad=null;
     for(const call of calls){
@@ -217,7 +223,7 @@ export class LiveSession{
     try{this.host.restoreCursor?.();}catch{/* the profile marker repairs it */}
     this.diagEnd(reason,diagCode(reason,code),durationSec);
     if(this.began){
-      this.host.record('system','Live session ended: '+(REASONS[reason]??reason)+', '+clock(durationSec*1000)+'.');
+      this.host.record('system','Live session ended: '+(code==='step-limit'?'step limit reached':REASONS[reason]??reason)+', '+clock(durationSec*1000)+'.');
       this.host.ended?.({reason,code:diagCode(reason,code),durationSec});
     }
   }

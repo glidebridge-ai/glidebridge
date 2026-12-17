@@ -136,11 +136,12 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
     warmedAt=now;
     try{await models();return true;}catch{return false;}
   }
-  // Check: one short, non-streamed request with one unused tool.
+  // Check: one short, non-streamed request with one unused tool. A reply limit is sent only when run() would send one (same name rule), so a model that refuses max_tokens is not reported wrongly.
   async function check({model,signal}){
     const override=config.models?.[model]??{},tools=override.tools===false?[]:toTools([PROBE]);
+    const limitParam=override.maxOutputParam??options.maxTokensParam??(override.maxOutput!==undefined?'max_tokens':undefined);
     return probe({fetch,url:endpoint(config,'/chat/completions'),headers:auth(),signal,
-      body:{model,messages:[{role:'user',content:'Reply with OK.'}],[override.maxOutputParam??options.maxTokensParam??'max_tokens']:16,stream:false,...(tools.length?{tools,tool_choice:'auto'}:{})}});
+      body:{model,messages:[{role:'user',content:'Reply with OK.'}],...(limitParam?{[limitParam]:16}:{}),stream:false,...(tools.length?{tools,tool_choice:'auto'}:{})}});
   }
   return {run,models,warm,check};
 }

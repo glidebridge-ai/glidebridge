@@ -41,6 +41,9 @@ test('picker: preferences.json is read with known values only',async t=>{
   assert.equal(a.state.picker.hidden.length,32);assert.equal(a.state.picker.hidden[0],'ok-1');assert.ok(!a.state.picker.hidden.includes('BAD ID'));
   assert.equal(a.state.picker.recent.length,5);assert.deepEqual(a.state.picker.recent.slice(0,2),['a/b','m0']);
   const b=await make(t,temp(t),{picker:'nope'});assert.deepEqual(b.state.picker,{hidden:[],recent:[]});
+  // Recent takes the same ids as the model list: a bare ChatGPT id or serverId/remoteId with any printable model-name characters.
+  const w=await make(t,temp(t),{picker:{recent:['gw/meta-llama/Llama-3@latest+q4=x~1','gpt-5','bad id','x'.repeat(234),'gw/'+'m'.repeat(200)]}});
+  assert.deepEqual(w.state.picker.recent,['gw/meta-llama/Llama-3@latest+q4=x~1','gpt-5','gw/'+'m'.repeat(200)]);
   const c=temp(t);await make(t,c);assert.ok(!existsSync(join(c,'preferences.json'))||saved(c).picker===undefined,'empty picker is not written');
 });
 

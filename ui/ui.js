@@ -1723,6 +1723,11 @@ function renderServerTools(provider) {
   const check = node('button', checking.has(provider.id) ? 'Checking…' : 'Check models'); check.type = 'button'; check.id = 'checkModels'; check.disabled = checking.has(provider.id);
   check.onclick = () => checkModels(provider);
   holder.append(get, add, check);
+  if (checking.has(provider.id)) {
+    const stopCheck = node('button', 'Stop check'); stopCheck.type = 'button'; stopCheck.id = 'stopCheck';
+    stopCheck.onclick = () => { stopCheck.disabled = true; void app.call('stopCheck').catch(() => {}); };
+    holder.append(stopCheck);
+  }
   if (!preset.azure) {
     const mode = document.createElement('select'); mode.id = 'serverMode'; mode.setAttribute('aria-label', 'Model list');
     mode.append(new Option('All from server', 'all'), new Option('Only the ones I choose', 'chosen'));
@@ -1745,7 +1750,8 @@ async function checkModels(provider) {
   renderProviders();
   try {
     const result = await app.call('checkModels', {id: provider.id, models: names});
-    providerResults[provider.id] = {text: 'Checked ' + result.count + (result.count === 1 ? ' model: ' : ' models: ') + result.works + ' work' + (result.works === 1 ? 's' : '') + ', ' + result.failed + ' need attention.' + (result.truncated ? ' Only the first 50 were checked.' : ''), error: result.failed > 0};
+    const stoppedText = {cancelled: ' The check was stopped.', deadline: ' The check took too long and was stopped.', changed: ' The server changed during the check, so it was stopped.'}[result.stopped] ?? '';
+    providerResults[provider.id] = {text: 'Checked ' + result.count + (result.count === 1 ? ' model: ' : ' models: ') + result.works + ' work' + (result.works === 1 ? 's' : '') + ', ' + result.failed + ' need attention.' + (result.truncated ? ' Only the first 50 were checked.' : '') + stoppedText + (result.notChecked ? ' Not checked: ' + result.notChecked + '.' : ''), error: result.failed > 0 || Boolean(result.stopped)};
   } catch (error) {
     providerResults[provider.id] = {text: error.message || 'The check failed.', error: true};
   } finally {
@@ -2578,6 +2584,8 @@ $('settingsNav').onkeydown = event => {
 $('chooseModel').onclick = () => { panel.close(); openPanel('models'); };
 panel.onclose = () => {
   if (!panel.open) {
+    // Closing Preferences stops a running Check (main also stops it at its deadline, on Stop and on quit).
+    if (checking.size) void app.call('stopCheck').catch(() => {});
     activePanel = null;
     clearInterval(usageTimer);
     clearInterval(traceTimer);
