@@ -95,6 +95,7 @@ h1 {font:630 clamp(25px,4.2vw,37px)/1.2 'Segoe UI Variable Display','Segoe UI',s
 .message {min-width:0; max-width:100%; position:relative; overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.65}
 .message[hidden] {display:none}
 .message.user.ignored {opacity:.55}
+.message .liveTag {display:block; font-size:11px; margin-top:4px; text-align:end; opacity:.8}
 .message.user .ignoredTag {display:block; font-size:11px; margin-top:4px; text-align:end}
 .message.user {max-width:85%; align-self:flex-end; background:var(--blue); border-radius:18px 18px 5px 18px; padding:10px 16px}
 .message.system {color:var(--muted); font-size:13px; padding:8px 12px; border-left:3px solid var(--line)}
@@ -345,16 +346,24 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #cacheBar::-webkit-progress-value {background:var(--bright); border-radius:6px}
 #panelBody #cacheCounts {color:var(--text); font-size:12px}
 #handsfreePanel .feature {display:flex; align-items:flex-start; gap:14px; margin-bottom:18px}
+#livePanel .feature {display:flex; align-items:flex-start; gap:14px; margin-bottom:18px}
 #handsfreePanel .feature>svg {box-sizing:content-box; background:var(--blue); color:var(--bright); padding:9px; border-radius:12px}
+#livePanel .feature>svg {box-sizing:content-box; background:var(--blue); color:var(--bright); padding:9px; border-radius:12px}
 #handsfreePanel .feature:has(+.buttonGroup)>svg {background:var(--caution); color:var(--alert)}
+#livePanel .feature:has(+.buttonGroup)>svg {background:var(--caution); color:var(--alert)}
 #panelBody #handsfreePanel p {margin-top:4px; color:var(--text)}
+#panelBody #livePanel p {margin-top:4px; color:var(--text)}
 #handsfreePanel .buttonGroup {border-top:1px solid var(--line); padding-top:18px}
+#livePanel .buttonGroup {border-top:1px solid var(--line); padding-top:18px}
 #handsfreePanel .buttonGroup button {padding-block:10px}
+#livePanel .buttonGroup button {padding-block:10px}
 #handsfreePanel .buttonGroup #confirmHandsfree {flex:1}
+#livePanel .buttonGroup #confirmLive {flex:1}
 @media(max-width:420px) {
   #settingsNav {padding:6px 8px; gap:3px}
   #settingsNav button {padding:6px 8px; font-size:12px}
   #handsfreePanel .feature {gap:9px; margin-bottom:12px}
+  #livePanel .feature {gap:9px; margin-bottom:12px}
 }
 #clearSession {margin-top:12px}
 button.danger {color:var(--alert)}
@@ -474,14 +483,14 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #noticeDetailText {max-height:20vh; overflow:auto; white-space:pre-line; padding-top:4px}
 #primaryAction {display:flex; flex:none; gap:4px; align-items:center}
 #model {min-width:0; max-width:48%; justify-content:flex-start; white-space:nowrap}
-#skills,#attachFiles,#microphone,#handsfreeEntry {width:35px; padding:0; border-radius:10px}
-#handsfreeEntry[aria-pressed=true] {background:var(--blue); color:var(--bright)}
-#handsfreeLabel {display:none}
+#skills,#attachFiles,#microphone,#handsfreeEntry,#liveEntry {width:35px; padding:0; border-radius:10px}
+#liveEntry[aria-pressed=true],#handsfreeEntry[aria-pressed=true] {background:var(--blue); color:var(--bright)}
+#handsfreeLabel,#liveLabel {display:none}
 @media(min-width:700px) {
-  #handsfreeEntry {width:auto; gap:7px; padding-inline:11px; margin-inline:2px 5px; border-radius:16px; background:var(--blue);
+  #handsfreeEntry,#liveEntry {width:auto; gap:7px; padding-inline:11px; margin-inline:2px 5px; border-radius:16px; background:var(--blue);
     color:var(--bright); font-size:13px; font-weight:600; white-space:nowrap}
-  #handsfreeEntry:not(:disabled):hover {background:var(--hover)}
-  #handsfreeLabel {display:inline}
+  #liveEntry:not(:disabled):hover,#handsfreeEntry:not(:disabled):hover {background:var(--hover)}
+  #handsfreeLabel,#liveLabel {display:inline}
   #microphone {width:38px}
 }
 @media(max-width:610px) {
@@ -525,13 +534,13 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 .usageGrid dd {font-size:13px; line-height:1.4}
 #activity {flex-shrink:0}
 @media(max-width:470px) {
-  #skills,#attachFiles,#microphone,#handsfreeEntry {width:29px}
+  #skills,#attachFiles,#microphone,#handsfreeEntry,#liveEntry {width:29px}
   #send,#stop {width:35px; height:35px}
   #primaryAction {gap:3px}
   #model {flex:0 1 auto; max-width:48%}
 }
 @media(max-width:370px) {
-  #skills,#attachFiles,#microphone,#handsfreeEntry {width:28px}
+  #skills,#attachFiles,#microphone,#handsfreeEntry,#liveEntry {width:28px}
   #model {max-width:43%}
 }
 
@@ -543,7 +552,9 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #voiceLanguage {width:100%; min-width:0; padding:8px 10px}
 #voiceLanguageHelp,#voiceLanguageHint,#voiceCulture {font-size:12px}
 #voiceLanguageHint {color:var(--alert)}
-#spokenReplySettings {margin-top:12px}
+#spokenReplySettings,#liveSettings {margin-top:12px}
+#liveSettings select {margin-bottom:4px}
+#liveHelp,#liveEchoHelp,#liveModel,#liveStatus {font-size:12px}
 #spokenReplies {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
 #spokenRepliesHelp {font-size:12px}
 #streamSteps {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}

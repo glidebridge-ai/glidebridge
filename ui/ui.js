@@ -7,7 +7,7 @@ const composer = $('composer');
 const chat = $('conversation');
 const panel = $('panel');
 const previewDialog = $('previewDialog');
-const titles = {settings: 'Preferences', models: 'Choose a model', sessions: 'Chats', activity: 'Activity', handsfree: 'Hands-free', skills: 'Skills'};
+const titles = {settings: 'Preferences', models: 'Choose a model', sessions: 'Chats', activity: 'Activity', handsfree: 'Hands-free', live: 'Live voice', skills: 'Skills'};
 const pending = new Set();
 const displayed = new Map();
 let state;
@@ -33,7 +33,10 @@ const sessionOps = ['newSession','switchSession','clearSession','renameSession']
 const defaultHotkey = 'Ctrl+Alt+Backspace';
 let voiceModeRequested;
 let handsfreeDisclosed = false;
-const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on'};
+let liveDisclosed = false;
+let liveSignature = '';
+const liveAutoTried = new Set();
+const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on', live:'Live on'};
 let lastNotice = '';
 let lastVoiceStatus = '';
 let voiceCulture = '';
@@ -52,7 +55,7 @@ const devices = mountDeviceCheck({
   appState:() => state,
   appIdle:() => Boolean(state) && !state.authBusy && !pending.has('signIn') &&
     !pending.has('disconnect') && !pending.has('send') && !active() && !state.steering &&
-    !state.desktop && !handsfreeActive() && state.voice === 'off'
+    !state.desktop && !handsfreeActive() && !liveActive() && state.voice === 'off'
 });
 
 function node(tag, text, cls) {
@@ -110,8 +113,11 @@ function modelTitle(model) {
 function currentModel() {
   return state.models.find(model => model.id === state.model);
 }
-function handsfreeActive() { return state?.voice === 'handsfree' || state?.widget?.active === true ||
-  (state?.voice === 'starting' && voiceModeRequested === 'handsfree'); }
+function liveActive() { return state?.voice === 'live' || Boolean(state?.live) ||
+  (state?.voice === 'starting' && voiceModeRequested === 'live'); }
+function handsfreeActive() { return !liveActive() && (state?.voice === 'handsfree' || state?.widget?.active === true ||
+  (state?.voice === 'starting' && voiceModeRequested === 'handsfree')); }
+function liveProvider() { return state?.liveOptions?.find(option => option.id === state?.livePrefs?.provider); }
 function hotkeyMatch(event) {
   const shortcut = state?.stopHotkey?.effective ?? (!state?.stopHotkey ? defaultHotkey : null);
   if (!shortcut) return false;
@@ -142,7 +148,7 @@ function renderHotkey() {
   $('stop').setAttribute('aria-keyshortcuts',registered ? 'Escape ' + effective.replace('Ctrl','Control') : 'Escape');
 }
 function active() { return state?.busy || state?.workers.some(w => w.status === 'running'); }
-function canStop() { return state && (active() || state.desktop || state.voice !== 'off' || handsfreeActive()); }
+function canStop() { return state && (active() || state.desktop || state.voice !== 'off' || handsfreeActive() || liveActive()); }
 function sessionLock() {
   if (sessionOps.some(key => pending.has(key))) return 'Updating chats…';
   if (state.authBusy || pending.has('signIn') || pending.has('disconnect')) return 'Finish the account change first.';
@@ -171,7 +177,7 @@ const voiceTrouble = {
   engine:'Local recognition stopped unexpectedly. Try again, or open the log in Preferences.'
 };
 function showMicTime() {
-  const expiresAt = state?.voiceDetail?.expiresAt;
+  const expiresAt = state?.live?.expiresAt ?? state?.voiceDetail?.expiresAt;
   const seconds = Number.isFinite(expiresAt) ? Math.max(0,Math.ceil((expiresAt-Date.now())/1000)) : 0;
   const running = state && state.voice !== 'off' && seconds > 0;
   show('voiceTimer', running);
@@ -198,6 +204,13 @@ function renderVoice() {
   const depth = Number.isInteger(detail?.depth) && detail.depth > 0 ? detail.depth : 0;
   const noSignal = listening && !demo && status === 'no-signal';
   const mode = voiceLabels[voice] || voiceLabels.off;
+  const live = detail?.live === true || voice === 'live';
+  const liveName = state.live?.provider?.label || liveProvider()?.label || 'the provider';
+  const liveStep = state.live?.status;
+  const liveLabel = failed ? 'Live stopped' : expired ? 'Live time limit · ended' : stopped ? 'Microphone off' :
+    voice === 'starting' || liveStep === 'starting' ? 'Connecting to ' + liveName + '…' :
+    liveStep === 'speaking' ? 'Live · speaking' : liveStep === 'thinking' || liveStep === 'acting' ? 'Live · working' :
+    'Live · ' + liveName;
   const isLiveAudio = !stopped && (status==='audio'||detail?.levelObserved===true) && Number.isFinite(detail?.level);
   const level = isLiveAudio ? Math.max(0,Math.min(100,detail.level)) : 0;
   if (stopped) {
@@ -219,7 +232,7 @@ function renderVoice() {
   const heard = held === 'recognized';
   const rejected = held === 'rejected';
   const tooLong = rejected && feedbackCode === 'too-long';
-  const label =
+  const label = live ? liveLabel :
     full ? 'Voice queue full · mic off' :
     expired ? '20-minute limit · mic off' :
     failed ? 'Local microphone unavailable' :
@@ -233,7 +246,8 @@ function renderVoice() {
     status === 'speech' ? 'Speech detected' :
     noSignal ? 'No microphone signal' :
     level > 0 ? 'Audio detected' : 'Ready · waiting for speech';
-  const hint = full ? 'Decoding fell behind. Check which messages arrived, then restart the microphone and repeat only missing phrases.' :
+  const hint = live ? (stopped ? (failed || expired ? 'Live ended. Start it again when you are ready.' : '') : 'Your voice goes to ' + liveName + ' while Live is on.') :
+    full ? 'Decoding fell behind. Check which messages arrived, then restart the microphone and repeat only missing phrases.' :
     expired ? 'The microphone turns off after 20 minutes. Start it again when you’re ready.' :
     queued ? 'Speech is waiting for local transcription. Pause until the queue clears.' :
     failed ? voiceTrouble[detail?.code] || 'Try restarting the microphone. You can still type in chat.' :
@@ -443,10 +457,27 @@ function controls() {
   $('handsfreeEntry').title = handsfreeTitle;
   $('handsfreeEntry').setAttribute('aria-label',handsfreeTitle);
   $('confirmHandsfree').disabled = voiceBusy || blockedByTask || voice !== 'off' || !canHandsfree;
+  const inLive = liveActive();
+  // One usable Live provider and no choice yet: choose it once. The user can change it in Preferences → Voice.
+  const onlyLive = state.liveOptions?.length === 1 && !liveProvider() ? state.liveOptions[0].id : '';
+  if (onlyLive && state.voice === 'off' && !pending.has('setLive') && !liveAutoTried.has(onlyLive)) { liveAutoTried.add(onlyLive); void call('setLive',{provider:onlyLive}); }
+  const liveBusy = voiceBusy || pending.has('setLive');
+  const liveBlocked = !inLive && (active() || locked);
+  const liveReason = inLive ? 'Stop Live' : liveBlocked ? 'Finish the current task before starting Live' :
+    voice !== 'off' ? 'Turn off the microphone first' : !liveProvider() ?
+    (state.liveOptions?.length ? 'Choose a Live provider in Preferences → Voice' : 'Live needs an OpenAI or Google Gemini key. Add one under Models.') :
+    'Start Live voice · talk to ' + liveProvider().label + ' · your audio is sent online';
+  $('liveEntry').disabled = liveBusy || (!inLive && (liveBlocked || voice !== 'off' || !liveProvider()));
+  $('liveEntry').setAttribute('aria-pressed',String(inLive));
+  setText('liveLabel',inLive ? 'End Live' : 'Live');
+  $('liveEntry').title = liveReason;
+  $('liveEntry').setAttribute('aria-label',liveReason);
+  $('confirmLive').disabled = liveBusy || liveBlocked || voice !== 'off' || !liveProvider() || inLive;
   $('renameSession').disabled = Boolean(lock);
   $('saveSessionTitle').disabled = Boolean(lock);
   if (activePanel === 'settings') {
     renderVoiceLanguages();
+    renderLive();
     renderTrace();
   }
   renderHotkey();
@@ -1026,7 +1057,7 @@ function renderMessages(messages) {
   for (const [id, entry] of displayed) {
     if (!ids.has(id)) { entry.line.remove(); displayed.delete(id); }
   }
-  messages.forEach(({id, text, role, attachments = [], citations = [], ignored}, index) => {
+  messages.forEach(({id, text, role, attachments = [], citations = [], ignored, live}, index) => {
     let item = displayed.get(id);
     if (!item) {
       item = lineFor(messages[index]);
@@ -1044,6 +1075,7 @@ function renderMessages(messages) {
       }
       return;
     }
+    if (live === true && !item.line.querySelector('.liveTag')) item.line.append(node('small', 'Live', 'liveTag'));
     const signature = JSON.stringify(attachments);
     if (signature !== item.attachmentSignature) {
       item.attachmentSignature = signature;
@@ -1891,7 +1923,7 @@ function renderPanel() {
     renderVoiceLanguages();
     if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
     else if (state.sttProvider && state.sttProvider !== 'whisper') setText('voiceNote','A speech server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
-    else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. No live audio or spoken replies.');
+    else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. Live voice, if you turn it on, is separate and sends audio online.');
   } else if (activePanel === 'models') renderModels();
   else if (activePanel === 'skills') renderSkills();
   else if (activePanel === 'sessions') renderSessions();
@@ -2056,6 +2088,49 @@ $('handsfreeEntry').onclick = () => {
   openPanel('handsfree');
 };
 $('confirmHandsfree').onclick = startHandsfree;
+async function startLive() {
+  if (!state || $('liveEntry').disabled) return;
+  voiceModeRequested = 'live';
+  if (await call('microphone',{mode:'live',acknowledged:true})) {
+    liveDisclosed = true;
+    if (activePanel === 'live' && panel.open) panel.close();
+  } else voiceModeRequested = undefined;
+}
+$('liveEntry').onclick = () => {
+  if (liveActive()) return call('stopHandsfree');
+  if (liveDisclosed) return startLive();
+  const limit = state.livePrefs?.limitMin ?? 10;
+  setText('liveProviderName',liveProvider()?.label || 'the provider');
+  setText('liveLimitText',limit + ' minutes');
+  setText('liveStopHint',$('handsfreeStopHint').textContent);
+  openPanel('live');
+};
+$('confirmLive').onclick = startLive;
+$('cancelLive').onclick = () => panel.close();
+// Live choices in Preferences → Voice. Changes are only allowed while the microphone is off (the engine checks too).
+function renderLive() {
+  const options = state.liveOptions || [], chosen = liveProvider();
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice]),state.livePrefs,state.voice,pending.has('setLive')]);
+  if (signature === liveSignature) return;
+  liveSignature = signature;
+  const select = $('liveProvider');
+  select.replaceChildren(new Option(options.length ? 'Choose a provider' : 'No Live provider (add an OpenAI or Google Gemini key)',''));
+  for (const option of options) select.append(new Option(option.label,option.id));
+  select.value = chosen?.id || '';
+  $('liveEcho').value = state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
+  $('liveLimit').value = String(state.livePrefs?.limitMin ?? 10);
+  setText('liveModel',chosen ? 'Model: ' + chosen.model + ' · Voice: ' + chosen.voice + '. Change them in the provider card under Models.' : '');
+  show('liveModel',Boolean(chosen));
+  const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
+  for (const id of ['liveProvider','liveEcho','liveLimit']) $(id).disabled = !off;
+  setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
+}
+async function saveLive(change) {
+  if (!(await call('setLive',change))) { liveSignature = ''; renderLive(); }
+}
+$('liveProvider').onchange = () => saveLive({provider:$('liveProvider').value || null});
+$('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
+$('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});
 $('cancelHandsfree').onclick = () => panel.close();
 $('stopHotkey').onchange = async () => {
   await call('setStopHotkey',{accelerator:$('stopHotkey').value},result => {
@@ -2143,7 +2218,7 @@ $('dismiss').onclick = () => notice('');
 $('compact').onclick = () => call('compact', {on: !state.compact});
 for (const action of ['signIn','cancelSignIn','refresh'])
   $(action).onclick = () => call(action);
-function stopWork() { return call(handsfreeActive() ? 'stopHandsfree' : 'stop'); }
+function stopWork() { return call(handsfreeActive() || liveActive() ? 'stopHandsfree' : 'stop'); }
 $('stop').onclick = stopWork;
 $('disconnect').onclick = async () => {
   if (await call('disconnect') && activePanel === 'settings') panel.close();

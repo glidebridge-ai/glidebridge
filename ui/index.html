@@ -27,6 +27,7 @@
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="liveIcon" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></symbol>
     <symbol id="handsfreeIcon" viewBox="0 0 24 24"><path d="M4 14v-3a8 8 0 0 1 16 0v3M6 10H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h1v-6Zm12 0h1a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-1v-6Zm0 6v1a3 3 0 0 1-3 3h-3"/></symbol>
     <symbol id="globeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.2 4 5.7 4 9s-1 6.8-4 9c-3-2.2-4-5.7-4-9s1-6.8 4-9Z"/></symbol>
     <symbol id="linkIcon" viewBox="0 0 24 24"><path d="M13 6h5v5m0-5-8 8M10 7H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3"/></symbol>
@@ -104,6 +105,7 @@
         <button id="attachFiles" class="icon" title="Attach files" aria-label="Attach files"><svg><use href="#paperclip"/></svg></button>
         <button id="microphone" class="icon" title="Dictate and review" aria-label="Dictate and review" aria-pressed="false"><svg><use href="#micIcon"/></svg></button>
         <button id="handsfreeEntry" class="icon" title="Enter hands-free mode" aria-label="Enter hands-free mode" aria-pressed="false"><svg><use href="#handsfreeIcon"/></svg><span id="handsfreeLabel">Hands-free</span></button>
+        <button id="liveEntry" class="icon" title="Start Live voice" aria-label="Start Live voice" aria-pressed="false"><svg><use href="#liveIcon"/></svg><span id="liveLabel">Live</span></button>
         <div id="primaryAction">
           <button id="send" class="icon" title="Send (Enter)" aria-label="Send" disabled><svg><use href="#arrow"/></svg></button>
           <button id="stop" class="icon" hidden aria-label="Stop" aria-keyshortcuts="Escape" title="Stop (Esc)"><svg><use href="#stopIcon"/></svg></button>
@@ -191,7 +193,7 @@
               <p id="voiceHint" hidden></p>
               <p id="decoderStatus" hidden></p>
             </div>
-            <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. No live audio.</p>
+            <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. Live voice, if you turn it on, is separate and sends audio online.</p>
             <div id="voiceLanguageSettings">
               <div class="row">
                 <label for="voiceLanguage">Recognition language</label>
@@ -205,6 +207,19 @@
             <div id="spokenReplySettings">
               <label class="row" for="spokenReplies">Read hands-free replies aloud <input type="checkbox" id="spokenReplies" aria-describedby="spokenRepliesHelp"></label>
               <p id="spokenRepliesHelp">Off by default. Uses an English Windows voice on this PC; nothing is sent online. Reads up to about 250 characters of the final reply; other languages stay silent. The microphone ignores sound while it speaks. Stop or a new message cuts it. Headphones work best.</p>
+            </div>
+            <div id="liveSettings">
+              <div class="row"><h3>Live voice</h3></div>
+              <p id="liveHelp">Live sends your microphone audio and the screenshots it asks for to the provider you choose, while Live is on. Nothing is sent when Live is off.</p>
+              <label for="liveProvider">Provider</label>
+              <select id="liveProvider"></select>
+              <p id="liveModel" hidden></p>
+              <label for="liveEcho">Echo guard</label>
+              <select id="liveEcho" aria-describedby="liveEchoHelp"><option value="speakers">Speakers</option><option value="headset">Headset</option></select>
+              <p id="liveEchoHelp">With speakers, the microphone waits while the voice speaks, so you cannot interrupt by voice. With a headset, you can.</p>
+              <label for="liveLimit">Time limit</label>
+              <select id="liveLimit"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select>
+              <p id="liveStatus" role="status"></p>
             </div>
             <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
             <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
@@ -300,6 +315,15 @@
         <div class="row"><h3>Available models</h3><button id="refresh">Refresh</button></div>
         <p>Capabilities reported for each model. This app uses text and supported files and images. Microphone modes turn speech into text locally; they do not stream audio or video to the model.</p>
         <div id="models"></div>
+      </section>
+      <section id="livePanel" hidden>
+        <div class="feature"><svg><use href="#micIcon"/></svg><div><h3>Your voice goes online</h3><p>While Live is on, Glidebridge sends your microphone audio to <strong id="liveProviderName">the provider</strong>. The talk is saved in this chat as text. Nothing is sent when Live is off.</p></div></div>
+        <div class="feature"><svg><use href="#monitor"/></svg><div><h3>Screenshots and steps</h3><p>When the voice model asks for a screenshot, the image goes to the same provider. It can also do steps on this PC, with the usual guards.</p></div></div>
+        <div class="feature"><svg><use href="#stopIcon"/></svg><div><h3>Cost and time limit</h3><p>The provider charges per minute of audio. Check its price list. Live ends after <span id="liveLimitText">10 minutes</span>, or after 2 minutes with no activity. <span id="liveStopHint"></span></p></div></div>
+        <div class="buttonGroup">
+          <button id="confirmLive" class="primary"><svg><use href="#liveIcon"/></svg>Start Live</button>
+          <button id="cancelLive">Cancel</button>
+        </div>
       </section>
       <section id="handsfreePanel" hidden>
         <div class="feature"><svg><use href="#micIcon"/></svg><div><h3>Speak, then pause</h3><p>This PC transcribes speech and sends the text automatically. Nearby voices can give instructions. Use Dictate to review first.</p></div></div>

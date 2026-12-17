@@ -28,7 +28,7 @@ const isSafeLink=url=>{
 const isTrustedCitation=c=>typeof c?.title==='string'&&c.title.length<=240&&isSafeLink(c.url);
 const publicMessage=e=>({role:e.role,id:e.id,text:e.text.slice(0,64000),at:e.at,...(Array.isArray(e.attachments)?{
   attachments:e.attachments.map(({id,name,kind,bytes})=>({id,name,kind,bytes}))
-}:{}),...(Array.isArray(e.citations)?{citations:e.citations.slice(0,32).filter(isTrustedCitation)}:{}),...(e.ignored===true?{ignored:true}:{})});
+}:{}),...(Array.isArray(e.citations)?{citations:e.citations.slice(0,32).filter(isTrustedCitation)}:{}),...(e.ignored===true?{ignored:true}:{}),...(e.origin==='live'?{live:true}:{})});
 
 export function measured(usage) {
   if (!Number.isSafeInteger(usage?.input_tokens)||!Number.isSafeInteger(usage?.output_tokens)) return null;
