@@ -63,7 +63,52 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await click('deviceClose');
   await until(()=>run('!document.querySelector("#deviceDialog").open'),'back to chat after cancelled mic check');
   assert.equal(agent.messages.length,0);
-  await click('model');await screen('models');await click('close');
+  // Model picker (E8), first part with the two demo models: search, the active model stays visible in a hidden group, Recent, arrow keys. Servers with models are checked after the Check block.
+  await click('model');
+  await until(()=>run('document.activeElement.id==="modelSearch"&&document.querySelectorAll("#models button[data-model]").length===2'),'the picker opens with the search box focused');
+  const pickSearch=v=>run('(()=>{const e=document.getElementById("modelSearch");e.value='+JSON.stringify(v)+';e.dispatchEvent(new Event("input",{bubbles:true}));})()');
+  const groupIds=()=>run('[...document.querySelectorAll("#models .pickGroup")].map(g=>g.dataset.group).join()');
+  const pickButtons=()=>run('[...document.querySelectorAll("#models button[data-model]")].map(b=>b.dataset.model).join()');
+  assert.equal(await groupIds(),'chatgpt,demo-server,demo-catalog','ChatGPT first, then the servers');
+  assert.equal(await pickButtons(),'demo-vision,demo-text');
+  await screen('models');
+  await pickSearch('demo-text');
+  await until(async()=>(await pickButtons())==='demo-text','search finds a model by its name');
+  await pickSearch('chatgpt');
+  await until(async()=>(await pickButtons())==='demo-vision,demo-text','search finds models by their server');
+  await pickSearch('images');
+  await until(async()=>(await pickButtons())==='demo-vision','search finds a model by a capability word');
+  await pickSearch('thinking');
+  await until(async()=>(await pickButtons())==='demo-vision','search finds a model by thinking');
+  await pickSearch('nothing-like-this');
+  await until(()=>run('document.querySelector("#models p")?.textContent.includes("No model matches")&&!document.querySelector("#models button[data-model]")'),'an empty search says so');
+  await pickSearch('');
+  await until(async()=>(await pickButtons())==='demo-vision,demo-text','the full list is back');
+  await run('document.querySelector("#models [data-tick=chatgpt]").click()');
+  await until(()=>agent.state.picker.hidden.join()==='chatgpt','the tick hides the server');
+  await until(async()=>(await pickButtons())==='demo-vision','the active model stays visible; the other model of the hidden server is gone');
+  assert.equal(await run('document.querySelector("#models details.pickHidden summary").textContent'),'Hidden servers (1)');
+  assert.equal(await run('document.querySelector("#models details.pickHidden").open'),false);
+  assert.ok(JSON.parse(readFileSync(join(dir,'preferences.json'),'utf8')).picker.hidden.includes('chatgpt'),'the choice is saved');
+  await run('document.querySelector("#models [data-tick=chatgpt]").click()');
+  await until(async()=>agent.state.picker.hidden.length===0&&(await pickButtons())==='demo-vision,demo-text','the server is shown again');
+  // 2000 models: about 50 rows per group with "Show more"; a search is not cut at 50. The real list is put back after.
+  assert.deepEqual(await run('(()=>{const keep=state.models;state.models=[...keep,...Array.from({length:2000},(_,i)=>({id:"demo-catalog/bulk-"+i,label:"Bulk "+i,provider:"demo-catalog",providerLabel:"Demo catalog",stream:true}))];modelSignature="";renderModels();const rows=document.querySelectorAll("#models [data-group=demo-catalog] button[data-model]").length,more=document.querySelector("#models [data-more=demo-catalog]").textContent;'+
+    'document.querySelector("#models [data-more=demo-catalog]").click();const rows2=document.querySelectorAll("#models [data-group=demo-catalog] button[data-model]").length;'+
+    'const box=document.getElementById("modelSearch");box.value="bulk";box.dispatchEvent(new Event("input",{bubbles:true}));const found=document.querySelectorAll("#models button[data-model]").length,note=document.querySelector("#models p")?.textContent;'+
+    'box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));state.models=keep;modelSignature="";renderModels();return [rows,more,rows2,found,note,document.querySelectorAll("#models button[data-model]").length]})()'),[50,'Show more (1950)',100,200,'Showing the first 200 of 2000 matches. Type more to narrow the list.',2]);
+  // Recent shows the last used model first.
+  await run('document.querySelector("#models [data-model=\\"demo-text\\"]").click()');
+  await until(()=>agent.state.model==='demo-text'&&run('!document.querySelector("#panel").open'),'the model is chosen and the picker closes');
+  await run('window.bridge.call("model",{id:"demo-vision"})');
+  await until(()=>agent.state.model==='demo-vision','back to the first model');
+  await click('model');
+  await until(async()=>(await groupIds()).startsWith('recent,chatgpt'),'Recent is the first group');
+  assert.equal(await run('[...document.querySelectorAll("#models [data-group=recent] button[data-model]")].map(b=>b.dataset.model).join()'),'demo-vision,demo-text');
+  // Arrow keys move between models; Up from the first model returns to the search box.
+  assert.equal(await run('(()=>{const b=document.querySelector("#models button[data-model]");b.focus();b.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}));return document.activeElement.dataset.model+","+(document.activeElement!==b)})()'),'demo-text,true');
+  assert.equal(await run('(()=>{for(let i=0;i<2;i++)document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowUp",bubbles:true}));return document.activeElement.id})()'),'modelSearch');
+  await click('close');
   // Thinking level (#22): the picker shows for the demo model, is hidden for a model without levels, and the choice survives switching away and back.
   assert.equal(await run('(()=>{const s=document.getElementById("thinking");return !s.hidden&&s.value==="auto"&&[...s.options].map(o=>o.value).join()==="auto,low,medium,high"&&s.options[0].text==="Auto (model default: medium)"})()'),true);
   await run('(()=>{const s=document.getElementById("thinking");s.value="high";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
@@ -181,6 +226,20 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('JSON.stringify([...document.querySelectorAll("#serverModels .modelRow")].map(r=>[r.querySelector(".modelName").firstChild.textContent,r.querySelector(".checkPill").textContent]).sort())'),JSON.stringify([['Demo Chat','Works'],['demo-model-0001','Not found on this server (not deployed?)'],['demo-model-0002','This model does not take this API format']].map(([a,b])=>[a==='Demo Chat'?'demo-chat':a,b]).sort()));
   assert.equal(await run('document.getElementById("providerList").textContent.includes("Checked 3 models: 1 works, 2 need attention.")'),true);
   assert.doesNotMatch(await run('document.getElementById("serverModels").innerText'),/DeploymentNotFound|does not exist|chatCompletion/);
+  // Model picker, second part with a server that has models: hide it, then Manage opens Preferences, Models, on that server.
+  await click('close');
+  await click('model');
+  await until(async()=>(await groupIds())==='recent,chatgpt,demo-server,demo-catalog'&&await run('document.querySelectorAll("#models [data-group=demo-catalog] button[data-model]").length===3'),'the server group lists its three models');
+  await run('document.querySelector("#models [data-tick=demo-catalog]").click()');
+  await until(async()=>agent.state.picker.hidden.join()==='demo-catalog'&&(await groupIds())==='recent,chatgpt,demo-server','hiding a server hides its group');
+  await pickSearch('demo-chat');
+  await until(async()=>(await pickButtons())==='demo-server/demo-chat',"search skips a hidden server's models");
+  await pickSearch('');
+  await run('document.querySelector("#models details.pickHidden").open=true');
+  await run('document.querySelector("#models details.pickHidden [data-tick=demo-catalog]").click()');
+  await until(async()=>agent.state.picker.hidden.length===0&&(await groupIds())==='recent,chatgpt,demo-server,demo-catalog','the server is shown again');
+  await run('document.querySelector("#models [data-manage=demo-catalog]").click()');
+  await until(()=>run('document.querySelector("#panel").open&&document.querySelector("#panel").dataset.view==="settings"&&!document.querySelector("#sec-models").hidden&&document.querySelector("#serverList [aria-selected=true]")?.dataset.server==="demo-catalog"&&!document.getElementById("checkModels")?.hidden'),'Manage opens Preferences, Models, on that server');
   // Add model by URL: the format and the host are shown before anything is saved; an unknown path is refused; no request is sent.
   await click('addByURL');
   await until(()=>run('!document.getElementById("urlForm").hidden'),'URL form');

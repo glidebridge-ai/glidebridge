@@ -632,3 +632,14 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 .checkPill.ok {color:var(--ok, #2e7d32)}
 .checkPill.warn {color:var(--warn, #b26a00)}
 .checkPill.bad {color:var(--bad, #c62828)}
+
+#modelSearch {width:100%; margin-top:10px}
+.pickGroup, .pickHidden {margin-top:14px}
+.pickHead {display:flex; flex-wrap:wrap; align-items:center; gap:8px}
+.pickHead strong {font-size:13px}
+#models .pickHead small {margin-top:0}
+#models .pickManage, #models .pickMore {width:auto; margin-top:0; padding:3px 10px; font-size:12px; border-color:var(--line, #888)}
+#models .pickMore {margin-top:5px}
+.pickTick {display:inline-flex; align-items:center; gap:5px; font-size:12px; margin-left:auto}
+#models .pickTick span {flex:none}
+.pickHidden summary {cursor:pointer; font-size:13px}
