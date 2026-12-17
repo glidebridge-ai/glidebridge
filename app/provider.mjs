@@ -11,10 +11,10 @@ export function describe(model, config = catalog['chatgpt-plan']) {
   return result;
 }
 
-export function createProvider({storageDir, safeStorage, shell, trace}) {
+export function createProvider({storageDir, safeStorage, shell, trace, chatgpt = createChatGPT}) {
   function available() { return process.platform === 'win32' && safeStorage.isEncryptionAvailable(); }
   function check() { if (!available()) throw Error('Windows credential encryption is unavailable.'); }
-  const client = createChatGPT({
+  const client = chatgpt({
     appName:'Glidebridge', appId:'glidebridge', redirectPort:0, sendHostId:true, storageDir,
     credentialEncryption:{
       id:'glidebridge-dpapi-v1',isAvailable:available,
@@ -28,6 +28,7 @@ export function createProvider({storageDir, safeStorage, shell, trace}) {
       await shell.openExternal(parsed.href);
     }
   });
+  let warmedAt=-Infinity;
   return {
     async signIn() {
       check();
@@ -38,6 +39,8 @@ export function createProvider({storageDir, safeStorage, shell, trace}) {
     disconnect:()=>client.disconnect(),
     session:()=>client.getSession(),
     async models(){return (await client.listModels()).map(m=>describe(m));},
+    // Warms the connection only (token refresh, DNS, TLS): at most one model listing per 60 s, errors ignored, no tokens.
+    async warm(now=Date.now()){if(now-warmedAt<60000)return false;warmedAt=now;try{await client.listModels();return true;}catch{return false;}},
     run: options => client.streamResponse({...options, onTraceRequest: payload => trace?.begin(payload,{sessionId:options.traceSessionId, requestKind:options.requestKind,route:'siwc-http-v1'})})
   };
 }

@@ -39,7 +39,6 @@ function intercept(t,script){
     assert.equal(new URL(got).origin,'https://api.openai.com');
     const body=JSON.parse(req.body), previous=requests.length;requests.push(body);
     assert.equal(body.store,false);assert.equal(body.stream,true);
-    for(const k of ['prompt_cache_retention','prompt_cache_options'])assert.equal(Object.hasOwn(body,k),false);
     const row=script[previous];assert.ok(row,'unexpected request');
     return new Response(row.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
   });

@@ -10,6 +10,7 @@ export function demoAdapter(){
   const call=(name,args)=>({type:'function_call',name,namespace:'glidebridge',call_id:randomUUID(),arguments:JSON.stringify(args)});
   const provider={
     session, async models(){return [model,{...model,id:'demo-text',label:'Demo Text',images:false,webSearchPotential:false}];},
+    async warm(){},
     async signIn(){connected=true;return session();}, async disconnect(){connected=false;},cancelSignIn(){},
     async run({input,signal,onDelta,instructions,tools,webSearch}){
       const guidance=instructions??input[0]?.content??'';
@@ -55,14 +56,19 @@ export function demoAdapter(){
   const windows={
     async shell({signal,onChunk}){await sleep(680,undefined,{signal});onChunk?.('plan.md\nsrc');return 'Exit code: 0\nplan.md\nsrc';},
     async listDisplays(){return displays;},
-    async capture({displayId,region,format='jpeg',frames,intervalMs}={}){
+    async capture({displayId,region,format='jpeg',frames,intervalMs,elements=false}={}){
       const display=displays.find(i=>i.id===displayId)??displays[0];
       const jpeg='data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z';
       if((frames!=null||intervalMs!=null)&&!(frames>=2&&frames<=6&&intervalMs>=250&&intervalMs<=2000&&frames*intervalMs<=6000))
         throw Error('A capture series needs frames 2-6 and intervalMs 250-2000, at most 6 seconds in total.');
-      return {displayId:display.id,display,region,hash:'sample-'+counter,width:region?.width??display.width,
-        height:region?.height??display.height,dataUrl:format==='png'?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=':jpeg,
-        ...(frames?{grid:{frames:frames-1,intervalMs,width:1,height:1,dataUrl:jpeg}}:{})};
+      if(elements&&frames!=null)throw Error('A control list comes only with a single new screenshot, not with a series or a check of a change.');
+      const width=region?.width??display.width,height=region?.height??display.height;
+      // #10: a fixed sample list in the same shape as app/windows.mjs elementList.
+      return {displayId:display.id,display,region,hash:'sample-'+counter,width,height,
+        dataUrl:format==='png'?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=':jpeg,
+        ...(frames?{grid:{frames:frames-1,intervalMs,width:1,height:1,dataUrl:jpeg}}:{}),
+        ...(elements?{elements:[{role:'tab',name:'Sample page',x:Math.min(width-1,60),y:Math.min(height-1,20),w:Math.min(width,100),h:Math.min(height,28)},
+          {role:'button',name:'Delete sample',x:Math.max(0,width-60),y:Math.max(0,height-30),w:Math.min(width,90),h:Math.min(height,28),risk:true}]}:{})};
     },
     async inspect(){return {desktopStable:true,displayStable:true,windowStable:true,cursorStable:true,focusOutsideAssistant:true};},
     async act({frame}){counter++;return {message:'Simulated click.',frame};},
@@ -82,5 +88,18 @@ export function demoAdapter(){
       onStatus?.({status:'stopped',code:'expired'});
     }
   };
-  return {provider,windows,voice};
+  // #15: a silent stand-in; no process and no sound. About 60 ms per character, cut by cancel/close.
+  let speaking=null;
+  const speechOut={
+    async open(){return {langs:['en'],startMs:0};},
+    async speak(text,{lang='en'}={}){
+      speechOut.cancel();
+      if(lang!=='en')return 'no-voice';
+      const control=new AbortController();speaking=control;
+      try{await sleep(Math.min(6000,text.length*60),undefined,{signal:control.signal});return 'done';}
+      catch{return 'cancelled';}finally{if(speaking===control)speaking=null;}
+    },
+    cancel(){speaking?.abort();},close(){speaking?.abort();}
+  };
+  return {provider,windows,voice,speechOut};
 }

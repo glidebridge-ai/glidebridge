@@ -27,7 +27,7 @@ In a test chat attach a harmless picture, send it with an image-capable model, a
 
 ## Search for a public source
 
-Select a model offering **Search the web** and enable the composer button for the next message. Try a public question and open one of the cited sources deliberately. Provider or account policies can reject the request; Glidebridge shows the limitation without automatically switching providers.
+Select a model offering **Web search** (listed with its tools). Hosted search is on by default for the main assistant; there is no composer button. Try a public question and open one of the cited sources deliberately. If the provider or account refuses the search tool, Glidebridge repeats the request once without it, remembers the refusal for that chat and model, and does not switch providers.
 
 ## Switch between named chats
 
@@ -45,13 +45,25 @@ Before opening a new chat or switching chats, send or remove any staged file att
 
 Ask Glidebridge to make one move at a time in a disposable 2048 board, then move the mouse before the next input. Verify a stale action did not dispatch and doesn't look like a disconnect. It can make one read-only capture of the same physical display and exact crop or overview. If the foreground window or display layout differs from the last verified state, it discards the pixels instead of uploading them. Reframe or refocus before continuing. It should continue from the visible board, not replay moves that may have completed. No handling should bypass user preemption.
 
+## Take over the mouse during a batch
+
+Ask for a slow batch in the practice form, for example “Click Project, type Maple, wait 2 seconds, click City, type Moncton.” While it waits, move your mouse or press a key. Glidebridge stops before the next step and shows **Paused: you used the mouse or keyboard**. Steps already sent stay done and are not repeated; the rest are not sent. When you leave the mouse and keyboard alone for 1.5 seconds, it takes one fresh look and the model continues from what it sees (or asks you). If you keep working, it does not send more input. This needs the resident desktop helper; in one-shot fallback mode only the normal cursor and focus checks stop it.
+
+## Find small controls with the control list
+
+In a dense window, such as File Explorer with many rows or a browser toolbar, the model can ask for a screenshot with the control list (`capture` with `elements:true`). Next to the image it gets up to 60 controls of the front window, each with a role, a name and its center in image pixels, so it can aim at small buttons more exactly. It still checks the image: when the list and the image disagree, the image wins, and controls drawn without accessibility information are not in the list. A control such as **Delete**, **Send** or **Pay** is marked `risk`, and the model asks you before it clicks one, unless you clearly asked for exactly that. Password fields are listed without a name. The list is not available for Glidebridge's own window or with a capture series.
+
+## Hear the reply in Hands-free
+
+In Preferences → Voice, turn on **Read hands-free replies aloud** (off by default). Start Hands-free and say a short question, for example “What is open on my screen?” When the turn ends, the widget shows **Speaking…** and a Windows voice reads the start of the reply (up to about 250 characters, no code or links). The microphone ignores sound until the voice ends, plus 0.3 seconds, so speak after it. Press Stop or your global shortcut to cut it at once; this also ends Hands-free. A Persian reply is not read unless Windows has a Persian voice. Turn the box off to go back to silent replies.
+
 ## Check the speech meter and diagnostics
 
 With local speech enabled, speak briefly while watching the input meter. A signal indicates input, not successful recognition. Select English or Persian instead of Automatic if detection struggles, and confirm the correct Windows default recording device. Win+H can work even if the local Whisper path fails. Rejected speech is never sent. There is no automatic fallback to Microsoft’s online service. In Settings, open **Show log file**. Inspect the rotated diagnostic JSONL locally. Share only an excerpt you reviewed and redacted; Glidebridge does not upload it.
 
-## Compare cache behavior across requests
+## Compare consecutive requests
 
 1. Open **Preferences → Request trace**, keep **Metadata only** selected and choose **Start recording**. It is off by default and does not alter what goes to OpenAI.
 2. Start in a disposable chat and keep the same model. Ask two text-only follow-ups, then ask only to list the names in a disposable, empty workspace, with no desktop capture. Try a separate intentionally image-based step only if the screen has no sensitive material.
-3. Stop capture. Open the JSONL file. Find paired `request` and `completed` rows with the same `call`. Check `prefix.change`, `prefix.sharedItems` and `prefix.firstDifferentIndex` on follow-ups. Compare ordered input-item fingerprints and tool namespace fingerprints across consecutive requests, then compare reported `cached_tokens` and `cache_write_tokens`. Prefer request rows within the same kind and model; summaries and workers have separate contexts. A retained screenshot now keeps its exact input position and data until compaction. A changing model, offered tools, selected skill, or compaction can shorten the shared prefix. Zero cache use is a provider result, not evidence of why a server cached or missed.
+3. Stop capture. Open the JSONL file. Find paired `request` and `completed` rows with the same `call`. Check `prefix.change`, `prefix.sharedItems` and `prefix.firstDifferentIndex` on follow-ups. Compare ordered input-item fingerprints and tool namespace fingerprints across consecutive requests. Prefer request rows within the same kind and model; summaries and workers have separate contexts. A retained screenshot now keeps its exact input position and data until compaction. A changing model, offered tools, selected skill, or compaction can shorten the shared prefix.
 4. The trace file will expire. Select **Clear trace** and confirm when finished. Only select **Detailed text** when metadata cannot answer the question, and inspect/redact any locally copied excerpt before sharing.

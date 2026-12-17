@@ -56,6 +56,89 @@ Use a disposable account and the practice form from the first section.
 | Small text | Ask the model to read a small label. It should request PNG with a region. |
 | Capture series | Ask it to watch a short animation. It should return one grid and one final frame, and only the final frame can be clicked. |
 
+## Phase 2 manual checks: user takeover (#11, not yet done on a real PC)
+
+| Check | Expected result |
+| --- | --- |
+| Move the mouse during the wait step of a batch | No more steps are sent. Steps before it stay sent (no repeat). Notice **Paused: you used the mouse or keyboard**. One fresh view about 1.5 s after you stop. |
+| Press a key during a batch | Same as the mouse. A key pressed while text is being typed can give `dispatch-unverified` for that step: check the field. |
+| Keep moving the mouse for more than 20 s | The batch ends paused with the "still using it" message; the next batch does not send input until 1.5 s of quiet. |
+| Glidebridge's own input | A normal batch with clicks and typing completes without any pause (our input is tagged "GLID" and ignored). |
+| Remote desktop / remote control tool input | Counts as user activity (documented). Note whether this is acceptable. |
+| Latency | With an idle user, a batch is not noticeably slower (one hooks install per batch). |
+
+## Phase 2 manual checks: resident desktop helper (#9, not yet done on a real PC)
+
+Passive checks ran with `GLIDE_TEST_DESKTOP_HOST=1` (see [TESTING.md](TESTING.md)). Real input through the helper still needs a disposable account and the practice form.
+
+| Check | Expected result |
+| --- | --- |
+| Practice-form batch (first section) through the helper | Same result as before: both fields filled once, **Ready: Maple / Moncton**. Compare the batch time with the one-shot fallback. |
+| First action after start, and after 10 minutes idle | The helper starts early with Hands-free or speech; after the idle exit the next request starts it again, with only a short delay. |
+| Two chats acting one after the other | One `powershell.exe` helper for both; no mixed-up frames (a frame ID from one chat is refused in the other). |
+| Stop during a batch | Input stops, the helper is killed and restarted; the cursor returns to normal. |
+| End the app (also kill it in Task Manager) | The helper process ends too (no leftover `powershell.exe`). |
+| Kill the helper while it types | The step is `dispatch-unverified` and is not retried. |
+| Run as administrator or with the helper blocked | One-shot fallback works; no takeover detection. |
+
+## Phase 2: spoken replies (#15)
+
+Passive real-PC check (2026-12-16, Windows 11, PowerShell 5.1.26100, output to a WAV file only, no speakers):
+
+| Check | Result |
+| --- | --- |
+| `System.Speech` in PowerShell 5.1 | Loads (`Add-Type -AssemblyName System.Speech` 112 ms). |
+| Installed voices | Microsoft David Desktop (en-US), Microsoft Zira Desktop (en-US). No Persian voice. |
+| Helper start (PowerShell + `Add-Type` of `Speak.cs` until `GBTTS01 en`) | 841 / 996 ms (two runs). Started when Hands-free starts, so not on the reply path. |
+| Reply start after the helper runs | 12–190 ms to synthesize a short reply to WAV (first reply slower). A one-shot process per reply would add about 1.2 s. |
+| Cancel | Long text cancelled 161 ms after start; `X` confirmed in 5 ms; the next reply worked at once. |
+| Persian reply | `no-voice`, nothing spoken. |
+| WAV output | 2.9 MB WAV written; text shaping removed Markdown, the link URL and the code block. |
+
+**Decision: go** (optional, off by default). Manual checks still needed on a PC with speakers and a real microphone:
+
+| Check | Expected result |
+| --- | --- |
+| Hear a reply (setting on, Hands-free) | Widget **Speaking…**; the reply is read in English, short, without code or links. |
+| No self-triggered turns (speakers, no headset) | While and right after it speaks, no phrase is heard, no `rejected`/new message appears. Repeat 10 replies. |
+| Stop during speech | Stop button, widget Stop/Restore and the global shortcut cut the voice at once (under about 0.2 s). |
+| Click a widget answer during speech | The voice stops; the answer is sent. |
+| Speak right after the reply ends | The phrase is heard (lose at most the first 0.3 s). |
+| Persian reply | Silent; the widget still shows the text. |
+| Setting off | No `powershell.exe` child for Speak.cs (Task Manager), no **Speaking…**. |
+
+## Phase 2 Step 0: UI element list (#10), passive real-PC check (2026-12-16)
+
+`tests/windows-elements.cs` (compile and run commands in its header) read the front-window controls of open apps by window handle with UI Automation. It never activates, focuses, clicks or types, and never asks for field values. 5 runs per app, mode `hybridv` (the product design: visible children per node, leaves not expanded, 350 ms soft budget). PC: two 1920×1080 monitors at 96 DPI.
+
+| App | Controls listed | Median / max ms | Useful | Notes |
+| --- | --- | --- | --- | --- |
+| Chrome | 94 (85 named) | 315 / 355 | yes | Tabs, toolbar, bookmarks, page links and table cells. Hit test 11/12. |
+| Edge | 36–61 (capped) | 362 / 424 | yes | Page has about 2000 nodes; an unfiltered `FindAll` took 1.4–2.3 s, so the visible filter and the budget are needed. Max `WM_NULL` ping 158 ms (slower, no freeze). |
+| VS Code | 90–122 (capped) | 362 / 362 | yes | |
+| File Explorer | 74 | 334 / 357 | yes | File rows, headers, toolbar; **Delete** got `risk`. Navigation pane not listed. |
+| Settings | 0 | — | no | Minimized; cannot be tested without changing window state. |
+| Word, Outlook | — | — | not tested | Not open on the test PC. |
+| Paint (extra) | 107 | 217 / 260 | yes | |
+
+- Password self-check (an in-process test window shown without activation): the password box was found, its name dropped and the secret never printed; a **Delete account** button got `risk`. No real app showed a password field.
+- An unlabeled plain Edit exposes its own text as its name (the same text the screenshot shows). So `IsPassword` fails closed: unknown counts as password and the name is dropped.
+- Bounds are physical screen pixels and matched `GetWindowRect` in every app. Boxes drawn on `PrintWindow` images were pixel-accurate. Not verified above 100 % scaling.
+- Other walk modes: `TreeWalker` is bounded but costs about 1.2–1.5 ms per call (Explorer got only 18–27 items); `children` and `subtree` were unbounded in Edge (1.4–2.3 s).
+- **Decision: pass.** 4 of 5 real targets useful (4 of 4 that could be tested), overall median 343 ms, no hard timeout, foreground window unchanged. The feature was built (`capture` with `elements:true`).
+- Manual checks still needed: Word, Outlook and Settings (not opened or minimized above), and displays at 125 % / 150 % scaling or mixed DPI (boxes on the image match the controls; clicks land on the listed center). Also check that a real password field is listed without a name, and that **Delete** / **Send** / **Pay** buttons carry `risk` and make the model ask first.
+- Product check after the build (`tests/desktop-host.test.mjs`, opt-in): helper and one-shot capture each returned a list in image pixels. The first read in a new helper process is slower (UI Automation start-up), so it is usually capped (36 controls in another app's window); later reads gave 60.
+
+## Phase 2 manual checks: speech tuning (#13, not yet done with real voices)
+
+The bench in [TESTING.md](TESTING.md) used synthetic speech and a 36-thread PC. Still needed:
+
+| Check | Expected result |
+| --- | --- |
+| Real voices, English and Persian, with your microphone and accent, default `threads: 'auto'` | Same text as `"speechTuning":{"threads":4}`; the final text comes about 1 s sooner. Count wrong words and unintended sends. |
+| Small CPU (4–8 logical processors, or a laptop on battery) | `auto` uses 4 threads. Check that speech, the screen task and the UI stay responsive, and the time after the last word is not worse than with `threads: 1`-`4`. |
+| Phrase with a pause inside (hands-free) | Stays one phrase with the default `handsFreeEnd`. Do not lower it without repeating this check. |
+
 ## Compare builds fairly
 
 For a comparison, use the same PC, microphone distance, input, language setting, account, model, task, permissions, screen scale and initial window placement. Separate cold launches from warm turns. Alternate order and use at least ten repetitions per scenario for a useful first look. Record the build and test conditions. A missing feature or incompatible Windows version is **not comparable**, not a zero or a win.
@@ -69,7 +152,7 @@ Measure last spoken word → final text → first visible action → verified ou
 
 ## Before using live content
 
-- Try sign-in cancellation, refusal, successful sharing, model selection, a streamed answer and sign-out. Check hosted search opt-in and citations on an eligible account. Compare reported cache fields with [trace instructions](WORKFLOWS.md); missing does not mean zero.
+- Try sign-in cancellation, refusal, successful sharing, model selection, a streamed answer and sign-out. Check hosted search (on by default; a refusal is retried once without it and remembered for the chat and model) and citations on an eligible account. Compare reported usage fields with [trace instructions](WORKFLOWS.md); missing does not mean zero.
 - Check mixed-DPI displays, a crop and a moved window. The assistant and widget should be masked and non-actionable. Verify no broader frame is uploaded during recovery. Test a disposable local board without replaying moves.
 - Test new, renamed, switched, migrated and cleared chats. Verify attachments, worker results and encrypted image retention stay in the intended chat. Clearing a chat must not erase originals. Check log rotation and trace expiry/clearing before sharing any redacted excerpts.
 - Verify shortcut conflict reporting, application restart, disconnect, uninstall and reinstall. AppData remains after uninstall. Back it up first.

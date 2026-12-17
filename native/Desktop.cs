@@ -1,4 +1,6 @@
-// Per-request Windows 10 1703+/Windows 11 helper. No hooks, clipboard, or resident worker.
+// Windows 10 1703+/Windows 11 desktop helper. No clipboard. Runs in the resident helper
+// (native/Host.cs) or a one-shot process; no state is kept between requests. User takeover
+// hooks (#11) live in native/Hooks.cs; here every injected event carries InputTag.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,6 +16,8 @@ using System.Threading;
 
 public static class GlideDesktop
 {
+    // dwExtraInfo of every SendInput event ("GLID"), so GlideHooks can ignore our own input.
+    public const uint InputTag = 0x474C4944;
     [StructLayout(LayoutKind.Sequential)] struct Rect {
         public int Left, Top, Right, Bottom;
         public int Width { get { return Right - Left; } }
@@ -155,11 +159,18 @@ public static class GlideDesktop
         public long At;
         public uint OwnPid;
         public int MaxAge, RegionX, RegionY, RegionW, RegionH, CursorX, CursorY;
+        // Per request, set only on the opt-in accessibility check or guarded keyboard
+        // input. Never static: the resident helper serves many requests.
+        public Func<int,int,uint,string> EditableReader;
+        // Resident helper only (#11): true once real user input was seen since the batch
+        // started. Checked before every Send; null in the one-shot process.
+        public Func<bool> UserActive;
     }
 
-    // Set only on the opt-in accessibility check or guarded keyboard input.
-    // Keep Windows UI Automation dependencies out of all other requests.
-    public static Func<int,int,uint,string> EditableReader { get; set; }
+    static void RequireIdleUser(Context c) {
+        RequireFresh(c.UserActive == null || !c.UserActive(), "user-active",
+            "You are using the mouse or keyboard. Glidebridge paused and sent nothing for this step.");
+    }
 
     // Only Act can certify that an action was blocked before all input. In
     // particular a stale check during later Unicode chunks is NOT safe to retry.
@@ -212,6 +223,7 @@ public static class GlideDesktop
 
     sealed class WindowState {
         public string Id, Stamp;
+        public IntPtr Hwnd;
         public Rect Bounds;
         public bool FocusOutsideAssistant, AssistantForeground, AssistantPointerRoute;
     }
@@ -408,7 +420,7 @@ public static class GlideDesktop
         bool routed = IsAssistantWindow(info.Capture,ownPid) || IsAssistantWindow(info.MenuOwner,ownPid);
         bool outside = !owned && !routed && info.Focus != IntPtr.Zero &&
             GetWindowThreadProcessId(info.Focus,out focusPid) != 0 && !IsAssistantWindow(info.Focus,ownPid);
-        return new WindowState { Id = id, Bounds = rect, FocusOutsideAssistant = outside,
+        return new WindowState { Id = id, Hwnd = hwnd, Bounds = rect, FocusOutsideAssistant = outside,
             AssistantForeground = owned, AssistantPointerRoute = routed,
             Stamp = StampOf(id, info.Focus.ToInt64(), info.Capture.ToInt64(), info.MenuOwner.ToInt64(),
                 rect.Left, rect.Top, rect.Right, rect.Bottom, GetDpiForWindow(hwnd)) };
@@ -428,6 +440,16 @@ public static class GlideDesktop
 
     public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format) {
         return CaptureOnce(id,crop,x,y,w,h,ownPid,null,Png(format));
+    }
+
+    // #10: with elements, also lists the controls of the front window (native/Elements.cs). The
+    // reader is null when UI Automation could not be loaded; the screenshot then comes with
+    // elementsError instead of a list. The list never fails the capture.
+    public const int ElementsBudgetMs = 350;
+    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format,
+        bool elements, Func<IntPtr,int,Dictionary<string,object>> reader) {
+        byte[] encoded;
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,null,Png(format),out encoded,elements,reader);
     }
 
     // JPEG at a fixed quality unless PNG is requested; the model cannot choose the quality.
@@ -578,6 +600,11 @@ public static class GlideDesktop
 
     static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png,
         out byte[] encoded) {
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,watch,png,out encoded,false,null);
+    }
+
+    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png,
+        out byte[] encoded, bool elements, Func<IntPtr,int,Dictionary<string,object>> reader) {
         encoded = null;
         InitDpi();
         Layout layout = ReadLayout();
@@ -658,11 +685,30 @@ public static class GlideDesktop
                     "Display or overlay changed during observation.");
                 Check(watch.Anchor,d,false,false);
             }
+            object list = null;
+            string listError = null;
+            if (elements) ReadElements(fg,ownPid,reader,out list,out listError);
             return new { width = imageW, height = imageH, at = at, display = d.Public, desktopState = layout.Stamp,
                 displayState = d.Stamp, foreground = fg.Stamp, focusOutsideAssistant = fg.FocusOutsideAssistant,
                 region = new { x = x,y = y,width = w,height = h }, cursor = CursorObject(cursor),
                 excludedRegions = imageExclusions.ConvertAll(ClipObject).ToArray(), mime = mime, pixelHash = pixels,
-                encodeMs = encodeMs, data = Convert.ToBase64String(data) };
+                encodeMs = encodeMs, data = Convert.ToBase64String(data), elements = list, elementsError = listError };
+        }
+    }
+
+    // Reads the window that was in front for the screenshot, and only while it still is.
+    static void ReadElements(WindowState fg, uint ownPid, Func<IntPtr,int,Dictionary<string,object>> reader,
+        out object list, out string error) {
+        list = null; error = null;
+        if (reader == null) { error = "Windows accessibility is unavailable, so there is no control list. Use the image."; return; }
+        if (fg.AssistantForeground) { error = "Glidebridge is in front, so its controls are not listed."; return; }
+        try {
+            Dictionary<string,object> read = reader(fg.Hwnd,ElementsBudgetMs);
+            if (Foreground(ownPid).Stamp != fg.Stamp) error = "The front window changed while its controls were read. Capture again.";
+            else list = read;
+        } catch (Exception e) {
+            error = e is StaleCapture ? "The front window changed while its controls were read. Capture again." :
+                String.IsNullOrEmpty(e.Message) ? "Could not read the controls of the front window." : e.Message;
         }
     }
 
@@ -677,7 +723,7 @@ public static class GlideDesktop
         Layout layout = ReadLayout();
         Display d = layout.Find(c.DisplayId);
         string stamp = null;
-        if (EditableReader != null) {
+        if (c.EditableReader != null) {
             Require(d != null && d.Stamp == c.DisplayState && layout.Stamp == c.DesktopState,
                 "The display changed before checking the field.");
             stamp = ReadEditable(c,d);
@@ -690,6 +736,7 @@ public static class GlideDesktop
 
     static WindowState Check(Context c, Display d, bool keyboard, bool batch) {
         CheckAge(c);
+        RequireIdleUser(c);
         RequireInputDesktop();
         WindowState f = Foreground(c.OwnPid);
         RequireFresh(f.Stamp == c.WindowState, "focus-stale", "Foreground or focused control changed. Capture again.");
@@ -722,7 +769,7 @@ public static class GlideDesktop
 
     static string ReadEditable(Context c, Display d) {
         uint pid = ValidateFieldPoint(c,d);
-        string stamp = EditableReader(c.CursorX,c.CursorY,pid);
+        string stamp = c.EditableReader(c.CursorX,c.CursorY,pid);
         // A provider can block while the user moves focus. No input or positive
         // receipt until both the original window and exact point are valid again.
         RequireFresh(ReadLayout().Stamp == c.DesktopState && ValidateFieldPoint(c,d) == pid,
@@ -731,15 +778,17 @@ public static class GlideDesktop
     }
 
     static void VerifyEditable(Context c, Display d) {
-        if (EditableReader == null && String.IsNullOrEmpty(c.EditableStamp)) return;
-        RequireFresh(EditableReader != null && !String.IsNullOrEmpty(c.EditableStamp) &&
+        if (c.EditableReader == null && String.IsNullOrEmpty(c.EditableStamp)) return;
+        RequireFresh(c.EditableReader != null && !String.IsNullOrEmpty(c.EditableStamp) &&
             ReadEditable(c,d) == c.EditableStamp,"focus-stale",
             "The clicked field is no longer a verified editable control. Inspect the target before continuing.");
     }
 
-    static void Send(List<Input> inputs, DispatchState dispatch) {
+    static void Send(Context c, List<Input> inputs, DispatchState dispatch) {
         uint count = (uint)inputs.Count;
         Require(count > 0, "No Windows input queued.");
+        // Last look before input: a takeover here still means nothing of this call was sent.
+        RequireIdleUser(c);
         Input[] events = inputs.ToArray();
         int size = Marshal.SizeOf(typeof(Input));
         // Set before calling Win32, never clear within this action. A failure
@@ -754,6 +803,7 @@ public static class GlideDesktop
         i.Value.Key.VK = (ushort)vk;
         i.Value.Key.Scan = (ushort)scan;
         i.Value.Key.Flags = flags;
+        i.Value.Key.Extra = new UIntPtr(InputTag);
         return i;
     }
 
@@ -767,6 +817,7 @@ public static class GlideDesktop
         Input i = new Input();
         i.Value.Mouse.Flags = flags;
         i.Value.Mouse.Data = data;
+        i.Value.Mouse.Extra = new UIntPtr(InputTag);
         return i;
     }
 
@@ -852,7 +903,7 @@ public static class GlideDesktop
                     Check(c,d,keyboard,batch);
                     RequireFresh(ReadLayout().Stamp == c.DesktopState,"frame-stale","Displays changed while typing. Capture again.");
                     VerifyEditable(c,d);
-                    Send(events,dispatch); events.Clear();
+                    Send(c,events,dispatch); events.Clear();
                     if (j < text.Length-1) Thread.Sleep(12);
                 }
             }
@@ -902,7 +953,7 @@ public static class GlideDesktop
             RequireFresh(Hit(c,area,x,y) == hit,"focus-stale","Pointer target changed. Capture again.");
         }
         if (keyboard) VerifyEditable(c,d);
-        Send(events,dispatch);
+        Send(c,events,dispatch);
         return After(c,batch,kind,before,hit,intended);
     }
 }

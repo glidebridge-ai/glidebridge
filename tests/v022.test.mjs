@@ -119,7 +119,6 @@ test('provider logs only canonical cache receipt shape and actual route variant'
   assert.equal(entry.route,'offline');
   assert.equal(entry.fields.cacheRead,'zero');
   assert.equal(entry.fields.cacheWrite,'null');
-  assert.equal(entry.cacheRetentionSent,false);
   assert.doesNotMatch(raw,/Private fixture|42017/);
 });
 test('cursor recovery keeps a narrow crop and discards changed foreground before any refreshed pixels reach the provider',async()=>{

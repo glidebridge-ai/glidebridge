@@ -15,7 +15,7 @@ const labels = {
   waiting:'Listening', ready:'Listening', speech:'Speech detected', audio:'Listening',
   recognized:'Speech recognized', rejected:'Not recognized', queued:'Speech queued',
   expired:'20-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off',
-  ignored:'Not for me'
+  ignored:'Not for me', speaking:'Speaking…'
 };
 let busy = false;
 let revision = 0;

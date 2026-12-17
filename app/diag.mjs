@@ -6,35 +6,36 @@ import {usageFieldStatus} from './usage.mjs';
 const routes=new Set(['siwc-http-v1','offline']);
 const requestKinds=new Set(['chat','worker','summary','follow-up']);
 const models=new Set(Object.keys(catalog['chatgpt-plan'].models));
-function providerUsage({usage,model,route,requestKind,cacheKeySent,cacheRetentionSent}){
+function providerUsage({usage,model,route,requestKind}){
   const known=typeof model==='string'&&model.length<=64&&
     models.has(model.replace(/-\d{4}-\d{2}-\d{2}$/,''));
   return {fields:usageFieldStatus(usage),
     ...(known?{model}:{}),
     ...(routes.has(route)?{route}:{}),
-    ...(requestKinds.has(requestKind)?{requestKind}:{}),
-    ...(typeof cacheKeySent==='boolean'?{cacheKeySent}:{}),
-    ...(typeof cacheRetentionSent==='boolean'?{cacheRetentionSent}:{})};
+    ...(requestKinds.has(requestKind)?{requestKind}:{})};
 }
 
 const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','powershell','guard','voice','voice-turn','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-helper','speech-out','powershell','guard','voice','voice-turn','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
   'ENOTFOUND','EAI_AGAIN','ABORT_ERR','ERR_ABORTED','ERR_NETWORK','UND_ERR_CONNECT_TIMEOUT',
   'UND_ERR_SOCKET','auth','timeout','network','aborted','interrupted','rate-limit','low-confidence','no-match','too-long','language','microphone','model','runtime','cpu','asset-integrity','engine','helper','startup-timeout',
-  'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail'
+  'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail',
+  'start','restart','crash','fallback','user-active'
 ]);
 function voiceStat(input){
   const safe={};
   if(['resident','cli'].includes(input.backend))safe.backend=input.backend;
   if(['recognized','rejected','error','stopped'].includes(input.status))safe.event=input.status;
-  for(const key of ['decodeMs','queueMs','afterQuietMs','afterSpeechMs','warmupMs','depth'])
+  for(const key of ['decodeMs','queueMs','afterQuietMs','afterSpeechMs','warmupMs','depth','endpointMs'])
     if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=(key==='depth'?3:300000))safe[key]=input[key];
+  if(['beam','greedy'].includes(input.strategy))safe.strategy=input.strategy;
+  if(Number.isSafeInteger(input.threads)&&input.threads>=1&&input.threads<=8)safe.threads=input.threads;
   if(typeof input.overlapped==='boolean')safe.overlapped=input.overlapped;
   return safe;
 }
@@ -86,6 +87,7 @@ export class Diagnostics{
         ...(stage==='voice'?voiceStat(input):{}),
         ...(stage==='voice-turn'?voiceTurn(input):{}),
         ...(stage==='desktop-capture'?captureStat(input):{}),
+        ...((stage==='desktop-helper'||stage==='speech-out')&&Number.isSafeInteger(input.startMs)&&input.startMs>=0&&input.startMs<=120_000?{startMs:input.startMs}:{}),
         ...(codes.has(code)?{code}:{}),
         ...(typeof retryable==='boolean'?{retryable}:{}),
         ...(Number.isInteger(status)&&status>=100&&status<=599?{status}:{})
