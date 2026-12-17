@@ -20,7 +20,7 @@ import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
 import {ProviderSettings} from './providers/settings.mjs';
 import {createRouter} from './providers/router.mjs';
-import {demoAdapter} from './demo.mjs';
+import {demoAdapter,demoFetch,demoProvider,demoSafeStorage} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -390,7 +390,6 @@ async function request(name,p={}) {
     case 'signIn':case 'disconnect':case 'refresh':return assistant.connect(name);
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
     case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':{
-      if(!providerSettings)throw Error('Providers are not available in the offline demo.');
       if(name==='providers')return providerSettings.publicView();
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy)throw Error('Stop the current task before changing providers.');
       // Replies never contain a key; only hasKey.
@@ -522,12 +521,19 @@ async function boot(){
   if(cursorRepair)diagnostics.record({stage:'app-error'});
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
-  if(!demo){
-    // Provider settings and keys stay outside preferences.json; keys are write-only (never sent to the renderer).
+  // Provider settings and keys stay outside preferences.json; keys are write-only (never sent to the renderer).
+  // The demo uses the same settings and router with a fake server, a fake key store in a temporary folder and no network.
+  if(demo){
+    const fake=demoAdapter();
+    providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(mkdtempSync(join(managedRoot(tmpdir()),'gb-demo-keys-')),'provider-keys.json'),safeStorage:demoSafeStorage});
+    if(!providerSettings.list().length)providerSettings.save(demoProvider);
+    router=createRouter({chatgpt:fake.provider,settings:providerSettings,fetch:demoFetch(),trace});
+    adapters={...fake,provider:router};
+  }else{
     providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(base,'account','provider-keys.json'),safeStorage});
     router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace});
+    adapters={provider:router};
   }
-  adapters=demo?demoAdapter():{provider:router};
   if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});
   assistant=newAssistant();
   // Rehearsal never uses the assistant's native action anchor, selected

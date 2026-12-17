@@ -103,6 +103,10 @@ async function call(name, payload, onSuccess) {
     controls();
   }
 }
+// Models of another provider carry its name, so two servers with the same model name stay apart.
+function modelTitle(model) {
+  return model?.provider && model.provider !== 'chatgpt' && model.providerLabel ? model.label + ' · ' + model.providerLabel : model?.label;
+}
 function currentModel() {
   return state.models.find(model => model.id === state.model);
 }
@@ -548,7 +552,7 @@ function render(next) {
     !connected ? 'Sign in with ChatGPT to start a conversation.' :
     demo ? 'Try a simulated task. Nothing runs on your computer.' :
     'Type a message, dictate a draft or use hands-free on Windows.';
-  $('modelName').textContent = connected ? currentModel()?.label || state.model || 'Model' : 'Model';
+  $('modelName').textContent = connected ? modelTitle(currentModel()) || state.model || 'Model' : 'Model';
   $('model').title = currentModel() ? 'Choose a model · ' + state.model : 'Choose a model';
   renderThinking();
   const title = state.sessions.find(chat => chat.id === state.sessionId)?.label;
@@ -1314,7 +1318,7 @@ function renderModels() {
     button.setAttribute('aria-pressed', String(selected));
     button.title = model.id;
     const title = node('span', model.label || model.id);
-    const capabilities = [model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
+    const capabilities = [model.provider && model.provider !== 'chatgpt' && model.providerLabel, model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
       'Tools', model.webSearchPotential === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
       model.liveAudio && 'Live audio', model.liveVideo && 'Live video',
       model.context && formatNumber(model.context) + ' tokens'];
@@ -1330,6 +1334,196 @@ function renderModels() {
     list.append(button);
   }
 }
+// Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
+const kindNames = {'openai-chat': 'Chat Completions server'};
+const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio) or another Chat Completions server. Messages and screenshots go to the server you add.';
+let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '';
+const providerResults = {}, providerTesting = new Set();
+function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
+function isLoopback(url) { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return true; } }
+function providerMessage(text, error = false) {
+  $('providerStatus').textContent = text;
+  $('providerStatus').classList.toggle('error', error);
+}
+function providerState(provider) {
+  const item = (state.providers || []).find(entry => entry.id === provider.id);
+  if (!provider.enabled) return ['Off', ''];
+  if (!item) return ['Not checked yet', ''];
+  if (item.status === 'ok') return ['Ready · ' + item.count + (item.count === 1 ? ' model' : ' models'), 'ok'];
+  if (item.status === 'no-key') return ['Key needed', 'warn'];
+  return ['Not working', 'bad'];
+}
+function newProviderId(label) {
+  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'server';
+  const taken = new Set([...providerData.providers.map(p => p.id), 'chatgpt', 'demo']);
+  let id = base;
+  for (let i = 2; taken.has(id); i++) id = base + '-' + i;
+  return id;
+}
+async function loadProviders() {
+  try { providerData = await app.call('providers'); }
+  catch (error) { notice(error.message || String(error), true); return; }
+  renderProviders();
+}
+// After a change the model list needs a refresh. It is skipped while work or the microphone is running; the change itself is already saved.
+async function applyProviders(done) {
+  if (active() || state.voice !== 'off') { providerMessage(done + ' Press Refresh to use the change.'); return; }
+  providerMessage(done + ' Updating the model list…');
+  providerMessage(await call('refresh') ? done + ' The model list is updated.' : done + ' Press Refresh to use the change.');
+}
+async function testProvider(id) {
+  if (providerTesting.has(id)) return;
+  providerTesting.add(id);
+  providerResults[id] = {text: 'Testing…'};
+  renderProviders();
+  try {
+    const result = await app.call('testProvider', {id});
+    providerResults[id] = {text: 'The server answered. ' + result.count + (result.count === 1 ? ' model' : ' models') + ' found.'};
+  } catch (error) {
+    providerResults[id] = {text: error.message || 'The test failed.', error: true};
+  } finally {
+    providerTesting.delete(id);
+    renderProviders();
+  }
+}
+function renderProviders() {
+  setText('providerHelp', state.demo ? 'Demo only. The server is simulated and nothing is sent anywhere. Use any text as a key.' : providerHelpText);
+  const signature = JSON.stringify([providerData, state.providers, providerEdit, providerConfirm, providerResults]);
+  if (signature === providerSignature) return;
+  providerSignature = signature;
+  const list = $('providerList');
+  list.replaceChildren();
+  if (providerData.error) list.append(node('p', providerData.error, 'providerError'));
+  for (const provider of providerData.providers) {
+    const card = node('div', null, 'providerCard');
+    const [label, tone] = providerState(provider);
+    const head = node('div', null, 'row');
+    head.append(node('strong', provider.label), node('span', label, 'providerPill ' + tone));
+    card.append(head, node('p', (kindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
+    card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
+    const status = (state.providers || []).find(entry => entry.id === provider.id);
+    if (status?.error) card.append(node('p', status.error, 'providerError'));
+    const result = providerResults[provider.id];
+    if (result) { const line = node('p', result.text, 'providerResult' + (result.error ? ' error' : '')); line.setAttribute('role', 'status'); card.append(line); }
+    const actions = node('div', null, 'providerActions');
+    const test = node('button', providerTesting.has(provider.id) ? 'Testing…' : 'Test', 'providerTest');
+    test.type = 'button'; test.disabled = providerTesting.has(provider.id);
+    test.onclick = () => testProvider(provider.id);
+    const edit = node('button', providerEdit === provider.id ? 'Close' : 'Edit', 'providerEditButton');
+    edit.type = 'button';
+    edit.onclick = () => { providerConfirm = null; providerEdit = providerEdit === provider.id ? null : provider.id; renderProviderForm(); renderProviders(); };
+    actions.append(test, edit);
+    if (providerConfirm === provider.id) {
+      const sure = node('button', 'Confirm remove', 'providerRemoveConfirm');
+      sure.type = 'button';
+      sure.onclick = async () => {
+        providerConfirm = null;
+        if (await call('removeProvider', {id: provider.id}, result => { providerData = result; })) {
+          if (providerEdit === provider.id) providerEdit = null;
+          delete providerResults[provider.id];
+          renderProviderForm(); renderProviders();
+          await applyProviders('Server removed.');
+        } else renderProviders();
+      };
+      const keep = node('button', 'Keep');
+      keep.type = 'button';
+      keep.onclick = () => { providerConfirm = null; renderProviders(); };
+      actions.append(sure, keep);
+    } else {
+      const remove = node('button', 'Remove', 'providerRemove');
+      remove.type = 'button';
+      remove.onclick = () => { providerConfirm = provider.id; renderProviders(); };
+      actions.append(remove);
+    }
+    card.append(actions);
+    list.append(card);
+  }
+}
+function providerField(text, control, id) {
+  const row = node('div', null, 'field');
+  const label = node('label', text);
+  control.id = id; label.htmlFor = id;
+  row.append(label, control);
+  return row;
+}
+function providerInput(type, value, max) {
+  const el = document.createElement('input');
+  el.type = type; el.value = value; el.maxLength = max; el.autocomplete = 'off'; el.spellcheck = false;
+  return el;
+}
+function renderProviderForm() {
+  const holder = $('providerForm');
+  holder.replaceChildren();
+  holder.hidden = providerEdit == null;
+  if (providerEdit == null) return;
+  const current = providerData.providers.find(p => p.id === providerEdit);
+  const form = document.createElement('form');
+  form.noValidate = true;
+  const label = providerInput('text', current?.label ?? '', 60);
+  const url = providerInput('text', current?.baseURL ?? 'http://127.0.0.1:11434/v1', 200);
+  const auth = document.createElement('select');
+  auth.append(new Option('No key', 'none'), new Option('Key', 'key'));
+  auth.value = current?.auth ?? 'none';
+  const remote = document.createElement('input');
+  remote.type = 'checkbox'; remote.checked = current?.remote === true;
+  const remoteRow = node('label', null, 'check');
+  remoteRow.append(remote, node('span', 'This server is on another computer. Text and screenshots will be sent to it. It must use https.'));
+  const enabled = document.createElement('input');
+  enabled.type = 'checkbox'; enabled.checked = current?.enabled !== false;
+  const enabledRow = node('label', null, 'check');
+  enabledRow.append(enabled, node('span', 'Use this server'));
+  const sync = () => { remoteRow.hidden = isLoopback(url.value.trim()); };
+  url.oninput = sync; sync();
+  const buttons = node('div', null, 'providerActions');
+  const save = node('button', 'Save', 'primary'); save.type = 'submit';
+  const cancel = node('button', 'Cancel'); cancel.type = 'button';
+  cancel.onclick = () => { providerEdit = null; renderProviderForm(); renderProviders(); };
+  buttons.append(save, cancel);
+  form.append(node('h3', current ? 'Edit server' : 'Add server'),
+    providerField('Name', label, 'providerLabel'), providerField('Server address', url, 'providerURL'),
+    providerField('Key', auth, 'providerAuth'), remoteRow, enabledRow, buttons);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const address = url.value.trim();
+    if (!isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); return; }
+    const {hasKey, ...saved} = current ?? {kind: 'openai-chat', options: {}, models: {}};
+    const name = label.value.trim() || hostOf(address) || 'Server';
+    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, baseURL: address, auth: auth.value, remote: !isLoopback(address) && remote.checked, enabled: enabled.checked};
+    if (await call('saveProvider', payload, result => { providerData = result; })) {
+      providerEdit = payload.auth === 'key' ? payload.id : null;
+      renderProviderForm(); renderProviders();
+      await applyProviders('Saved.');
+    }
+  };
+  // The key box is write-only: it is always empty, and cleared as soon as the key is sent.
+  if (current?.auth === 'key') {
+    const key = providerInput('password', '', 512);
+    key.placeholder = current.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Paste the key';
+    const set = node('button', 'Set key'); set.type = 'button'; set.id = 'providerKeySet';
+    const clear = node('button', 'Clear key'); clear.type = 'button'; clear.id = 'providerKeyClear';
+    clear.disabled = !current.hasKey;
+    set.onclick = async () => {
+      const value = key.value.trim();
+      key.value = '';
+      if (!value) { providerMessage('Paste a key first.', true); return; }
+      if (await call('setProviderKey', {id: current.id, key: value}, result => { providerData = result; })) {
+        renderProviderForm(); renderProviders();
+        await applyProviders('Key saved.');
+      }
+    };
+    clear.onclick = async () => {
+      if (await call('clearProviderKey', {id: current.id}, result => { providerData = result; })) {
+        renderProviderForm(); renderProviders();
+        await applyProviders('Key removed.');
+      }
+    };
+    const keyRow = node('div', null, 'keyRow');
+    keyRow.append(providerField('Key text', key, 'providerKey'), set, clear);
+    form.append(keyRow, node('p', 'The key is kept on this PC, encrypted by Windows, and is never shown again.'));
+  }
+  holder.append(form);
+}
+$('addProvider').onclick = () => { providerConfirm = null; providerEdit = ''; renderProviderForm(); renderProviders(); $('providerLabel').focus(); };
 function renderSessions() {
   const signature = JSON.stringify([state.sessions, state.sessionId]);
   if (signature === sessionSignature) return;
@@ -1484,6 +1678,7 @@ function renderPanel() {
       state.connected ? 'Connected' : 'Not signed in';
     show('demoRisk', state.demo);
     renderTrace();
+    renderProviders();
     renderVoiceLanguages();
     if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
     else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. No live audio or spoken replies.');
@@ -1526,6 +1721,7 @@ function showSection(id, focus) {
   }
   $('settingsPages').scrollTop = 0;
   if (id === 'voice') void loadVoiceLanguages();
+  if (id === 'models') void loadProviders();
   if (focus === 'panel') $('sec-' + id).focus({preventScroll:true});
   else if (focus === 'tab') $('tab-' + id).focus();
 }
