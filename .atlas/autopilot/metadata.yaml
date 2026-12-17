@@ -5,7 +5,10 @@ project:
   has_submodules: false
   root_path: .
   checkpoint_mode: per-batch       # per-batch | per-unit | per-phase
+completed_at: 2026-12-17
 unavailable_units: []
+revisions:
+  - note: "Phase 4 refresh (user-approved scope): model-providers covers formats.mjs presets, v2 settings + migration, Check, picker; live-mode adds azure-gpt-live.mjs and Azure realtime; renderer-ipc adds app/diagram.mjs. Drafts by read-only workers, files written serially by the planner."
 units:
   - id: main
     path: .
@@ -37,7 +40,7 @@ units:
       description: Slim the root to a ~3k-token map; move area detail (table cells, Conventions details) into the scoped files below; fill the Instruction Index; keep the PR-review note.
       depends_on: [native-helpers, telemetry-privacy, testing-demo, desktop-actions, model-providers, voice-speech, agent-loop, live-mode, renderer-ipc, release-packaging]
       action: update
-      progress: not-started
+      progress: done
       write_mode: planner
       last_worker: null
     instructions:
@@ -52,9 +55,9 @@ units:
         depends_on: []
         relationship: {consumed_by: [desktop-actions, voice-speech, live-mode]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 28
       - id: telemetry-privacy
         name: Diagnostics, Trace and Local Data
         path: .github/instructions/telemetry-privacy.instructions.md
@@ -65,9 +68,9 @@ units:
         depends_on: []
         relationship: {consumed_by: [model-providers, voice-speech, live-mode, agent-loop]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 29
       - id: testing-demo
         name: Tests, Demo Adapters and Smoke
         path: .github/instructions/testing-demo.instructions.md
@@ -78,9 +81,9 @@ units:
         depends_on: []
         relationship: {consumed_by: [all]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 30
       # ---- Batch 2: feature areas ----
       - id: desktop-actions
         name: Desktop Actions and Guards
@@ -92,22 +95,22 @@ units:
         depends_on: [native-helpers, telemetry-privacy, testing-demo]
         relationship: {consumed_by: [agent-loop, live-mode]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 31
       - id: model-providers
         name: Model Providers and Routing
         path: .github/instructions/model-providers.instructions.md
         apply_to: "app/provider.mjs,app/providers/**,app/capabilities.json,app/reasoning.mjs,vendor/siwc/**"
         includes: [app, app/providers, vendor/siwc]
-        description: createProvider + vendor/siwc (license, MODIFIED BY GLIDEBRIDGE), router and id scheme, ProviderSettings and write-only keys, endpoint rules, adapter contract (run/onToolDelta/carry), kinds and capabilities.json, thinking levels, error mapping without server text.
+        description: createProvider + vendor/siwc (license, MODIFIED BY GLIDEBRIDGE), router and id scheme, ProviderSettings v2 (servers by API format, PRESETS incl. Azure, migration + v1 backup) and write-only keys, address rules, listing/add-by-URL/Check/picker, adapter contract (run/onToolDelta/carry), capabilities.json, thinking levels, error mapping without server text.
         priority: 2
         depends_on: [telemetry-privacy, testing-demo]
         relationship: {consumed_by: [agent-loop, live-mode, voice-speech]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 32
       - id: voice-speech
         name: Voice, Speech Servers and Spoken Replies
         path: .github/instructions/voice-speech.instructions.md
@@ -118,9 +121,9 @@ units:
         depends_on: [native-helpers, model-providers, telemetry-privacy, testing-demo]
         relationship: {consumed_by: [live-mode, agent-loop]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 33
       # ---- Batch 3: integrators ----
       - id: agent-loop
         name: Agent Loop, Tools and Context
@@ -132,35 +135,35 @@ units:
         depends_on: [desktop-actions, model-providers, voice-speech, telemetry-privacy]
         relationship: {consumed_by: [renderer-ipc, live-mode]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 34
       - id: live-mode
         name: Live Voice Mode
         path: .github/instructions/live-mode.instructions.md
-        apply_to: "app/{live,live-audio,speaker}.mjs,app/providers/{openai-realtime,gemini-live}.mjs"
+        apply_to: "app/{live,live-audio,speaker}.mjs,app/providers/{openai-realtime,gemini-live,azure-gpt-live}.mjs"
         includes: [app, app/providers]
-        description: LiveSession lifecycle and limits, OpenAI Realtime and Gemini Live event mapping, speaker/Play.cs, barge-in, tool calls through decode/runBatch, stop order, no reconnect/replay/fallback, unverified real-key points.
+        description: LiveSession lifecycle and limits, OpenAI Realtime (incl. Azure api-key), Gemini Live and Azure gpt-live (Responses delegation) event mapping, Live model/voice choice, speaker/Play.cs, barge-in, tool calls through decode/runBatch, stop order, no reconnect/replay/fallback, unverified real-key points.
         priority: 3
         depends_on: [voice-speech, model-providers, desktop-actions, native-helpers]
         relationship: {extends: [agent-loop]}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 35
       - id: renderer-ipc
         name: Renderer, Widget and IPC
         path: .github/instructions/renderer-ipc.instructions.md
-        apply_to: "ui/**,app/preload.cjs,app/main.mjs"
+        apply_to: "ui/**,app/preload.cjs,app/main.mjs,app/diagram.mjs"
         includes: [ui, app]
         description: request() switch and sender checks, adding a renderer call, busy guards, widget allowlist, Preferences sections, textContent-only DOM, write-only key inputs, state push, global Stop shortcut, window/permission hardening.
         priority: 3
         depends_on: [agent-loop, testing-demo]
         relationship: {}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 36
       # ---- Batch 4: release ----
       - id: release-packaging
         name: Build, Release and CI
@@ -172,22 +175,22 @@ units:
         depends_on: [native-helpers, testing-demo]
         relationship: {}
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 37
     entrypoints:
       - id: codex-entry
         path: AGENTS.md
         depends_on: [project-root]
         action: keep
-        progress: not-started
+        progress: done
         write_mode: planner
         last_worker: null
       - id: claude-entry
         path: CLAUDE.md
         depends_on: [project-root]
         action: keep
-        progress: not-started
+        progress: done
         write_mode: planner
         last_worker: null
     skills:
@@ -199,9 +202,9 @@ units:
         description: "Use when: a code change is ready to check. Produces: the right validation ladder for the touched areas (node version, npm test, test:ui fresh and --migrated with the flake rule, C# 5 compile, Python guard tests) and a result table."
         depends_on: [testing-demo, native-helpers, release-packaging]
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 42
       - id: add-renderer-request
         name: add-renderer-request
         path: .github/skills/add-renderer-request/SKILL.md
@@ -209,9 +212,9 @@ units:
         description: "Use when: the UI needs a new main-process action or setting. Produces: request() case with busy/sender guards, bridge.call in ui.js, persisted preference, demo support, smoke check and tests."
         depends_on: [renderer-ipc, agent-loop, testing-demo]
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 42
       - id: add-provider-kind
         name: add-provider-kind
         path: .github/skills/add-provider-kind/SKILL.md
@@ -219,15 +222,15 @@ units:
         description: "Use when: adding a model, speech or Live provider kind. Produces: validation and KINDS entries, adapter on the shared contract with injected fetch/WebSocket, capabilities section, diag/trace allowlists, Models/Voice UI option, demo fake and tests."
         depends_on: [model-providers, telemetry-privacy, renderer-ipc, testing-demo]
         action: new
-        progress: not-started
+        progress: done
         write_mode: worker
-        last_worker: null
+        last_worker: 42
     indexes:
       - id: root-instruction-index
         path: .github/copilot-instructions.md#instruction-index
         depends_on: [native-helpers, telemetry-privacy, testing-demo, desktop-actions, model-providers, voice-speech, agent-loop, live-mode, renderer-ipc, release-packaging]
         action: update
-        progress: not-started
+        progress: done
         write_mode: planner
         last_worker: null
     scripts: []

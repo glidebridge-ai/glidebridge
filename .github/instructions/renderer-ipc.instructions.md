@@ -1,0 +1,110 @@
+---
+applyTo: "ui/**,app/preload.cjs,app/main.mjs,app/diagram.mjs"
+---
+
+# Renderer, Widget and IPC
+
+## TL;DR
+The one IPC route between Electron main and the renderer pages (chat, hands-free widget, hidden diagram window).
+- Pages reach main only via `bridge.call`/`bridge.listen` (`gb:request`, `gb:event`).
+- Main-window calls land in `request()` in `app/main.mjs`; widget calls stay in the handler's widget branch. Add no IPC channels.
+- Windows are hardened. The widget has a short fixed allowlist (`fromWidget`). The DOM uses `textContent`, never `innerHTML`. Keys are write-only.
+- **Open the full file when:** you add a renderer call, change a window, the widget, Preferences or the diagram window.
+
+## Overview
+- `app/main.mjs` creates the main window and, on demand, the widget and diagram windows. It owns the `ipcMain.handle('gb:request')` handler.
+- `app/preload.cjs` exposes `bridge` to the pages (`contextBridge`).
+- `ui/` holds the pages: chat (`ui/index.html`, `ui/ui.js`, `ui/style.css`), Device check (`ui/device.js`, `ui/device.css`), widget (`ui/widget.html`, `ui/widget.js`, `ui/widget.css`) and diagram (`ui/diagram.html`, `ui/diagram.js`).
+- Out of scope, see the siblings: agent loop, providers, voice and Live.
+
+## Where to Look
+| Question / task | Start here |
+|---|---|
+| Add a renderer call | `app/main.mjs` (`request`) and `ui/ui.js` (`app.call`) |
+| Who may call, sender check | `app/main.mjs` (`ipcMain.handle`, `fromWidget`) |
+| Bridge shape | `app/preload.cjs` (`bridge`) |
+| Window hardening | `app/main.mjs` (`secureWindow`) |
+| Widget window and state | `app/main.mjs` (`startWidget`, `publishWidget`, `widgetState`); `ui/widget.js` |
+| Busy guards | `app/main.mjs` (`providerBusy`, `checkControl`, `deviceAllowedWhileChecking`) |
+| Global Stop shortcut | `app/main.mjs` (`registerStop`, `hotkeyChoices`, `defaultHotkey`) |
+| Preferences and Models page | `ui/index.html` (`settingsPanel`, `sec-models`); `ui/ui.js` (`renderModels`, `renderServerCard`, `renderServerTools`, `checkModels`, `openChecklist`) |
+| Diagram drawing | `app/diagram.mjs` (`DiagramRenderer`); `ui/diagram.js` (`renderDiagram`) |
+| Device check page | `ui/device.js` (`mountDeviceCheck`) |
+
+**Search scope:** `app/main.mjs` and `ui/ui.js` are very large. Search by `case '` name or symbol, and read ranges. Do not read them whole.
+
+## Architecture
+**Call path.**
+- `app/preload.cjs` (`bridge.call`) runs `ipcRenderer.invoke('gb:request',name,payload)`. A reply `{ok:false,message}` is thrown as `Error`.
+- `ipcMain.handle('gb:request')` first checks whether the sender is the widget. If not, it requires the main window's `webContents`, its main frame and the exact `ui/index.html` file URL. Otherwise it returns `Unexpected caller.`
+- Then it calls `request(name,payload)`. Errors become `{ok:false,message}` through `safeText`, capped at 400 characters.
+
+**Push.** The main process calls `webContents.send('gb:event',…)`. The chat page listens with `app.listen(onEvent)`; the widget uses `window.bridge.listen`.
+- Chat: the Assistant's `emit` events (`state`, `voice`, `dictation`, `delta`) plus a `device-check` event (only while the Device check page is open).
+- Widget: `publishWidget` sends `{type:'state',state}` and resizes the window to fit a phrase, reply or question.
+
+**Gates at the top of `request()`.**
+- After a fatal chat-index error, or during a chat change, only `state` and `stop` are allowed.
+- While a Device check is active, only `deviceAllowedWhileChecking` names are allowed (`state`, `readDeviceCheck`, `stopDeviceCheck`, `stop`). A new name needs a deliberate decision here.
+
+**Widget allowlist.** `fromWidget` accepts `state` (returns `widgetState`), `restoreMain`, `stopHandsfree` and `answerAsk`. Anything else returns "The widget only controls Stop, Restore and its question."
+- The list was widened once by owner decision (D1) for `answerAsk`. Never widen it again without an owner decision.
+- The widget has no other path to main. `ui/widget.js` calls only these four names. Live mode reuses the widget unchanged (see [live-mode](live-mode.instructions.md)).
+
+**Window hardening.**
+- All three windows use `sandbox:true`, `contextIsolation:true`, `nodeIntegration:false`, `webviewTag:false`, `webSecurity:true`.
+- `secureWindow` also sets content protection (Windows), removes the menu, and denies window open, navigation, `<webview>` and all permission requests and checks.
+- Each page has a CSP `<meta>` with `default-src 'none'`, `connect-src 'none'` and `script-src 'self'`. `ui/diagram.html` allows inline styles and `data:` images (Mermaid); the chat page does not allow inline styles.
+- Keep every new page and script local. Do not loosen the CSP to fix a style or script problem.
+
+**Diagram window.**
+- `renderDiagram` (a `request` case) creates one `DiagramRenderer` on first use.
+- It draws in a hidden window with no preload and `ui/diagram.html`, which loads the vendored Mermaid (`securityLevel:'strict'`).
+- It returns the SVG only as a `data:image/svg+xml` URL. The chat shows it as `<img>`, so no diagram script runs there.
+- Limits are in `diagramLimits`: source size, SVG size, cache size and a timeout. One drawing runs at a time. A timeout closes the window; the next drawing opens a new one. `before-quit` closes it.
+
+**Global Stop shortcut.**
+- `registerStop` registers the accelerator (only values in `hotkeyChoices`, default `defaultHotkey`; saved choice in shortcut.json).
+- If registering fails, the user gets a note and the Stop button remains. The shortcut is unregistered in `will-quit`.
+- The `setStopHotkey` request case changes it. Stopping behaviour is in [agent-loop](agent-loop.instructions.md).
+
+## Patterns & Conventions
+- **New renderer call:** add a `case` in `request()` and call `bridge.call('name',payload)` in `ui/ui.js` (the file uses `app.call`). Throw `Error` with our own text; do not return a thrown server message. Do not add `ipcMain` channels or expose new preload functions.
+- **Validate in main.** The renderer is not trusted. Check types, lengths and state in the `case`, as `send` and `renameSession` do.
+- **Busy guards.** Provider changes are refused while a task, worker, sign-in or Live runs. Server edits (`saveProvider`, `removeProvider`, `setProviderKey`, `clearProviderKey`) are refused while a list, add or Check runs (`providerBusy`). Only one list, add or Check runs at a time.
+- **Check.** `stopCheck` aborts the `checkControl` of a running Check. It is not under the provider busy guards (only the gates at the top of `request()` apply). Closing Preferences calls it. Check rules and the settings data model: [model-providers](model-providers.instructions.md).
+- **Speech servers.** Changes are refused while the microphone or a Device check is on.
+- **DOM rule.** Build the DOM with `textContent`, `node(...)` helpers and `replaceChildren`. No `innerHTML`, `outerHTML` or `insertAdjacentHTML` appear in `ui/`. Tests in `tests/providers.test.mjs` check this for the Models section. Provider, model, chat and diagram data are untrusted text.
+- **Write-only keys.** No request returns a key; state carries only `hasKey`. Key inputs are never prefilled. `setProviderKey` and `setSttKey` take a key from the page. They and `clearProviderKey`/`clearSttKey` return only a public view (`publicView`).
+- **Preferences.** `settingsPanel` has five tabs: General, Models, Voice, Desktop, Privacy & diagnostics (`sec-*` sections). The settings panel is sized by the `#panel[data-view=settings]` rule in `ui/style.css`.
+- **Models page.**
+  - It is two panes: a server list, and a per-server card with its model form.
+  - The server model checklist has search and a Check button. A running Check shows "Stop check".
+  - The picker (`renderModels`) has search, groups, and a show/hide tick per model or group.
+  - Live model and voice selects list the format's names, then "Other…" with a text box (`ui/index.html` `liveModelOther`, `liveVoiceOther`).
+- **State-driven redraw.** `ui/ui.js` rebuilds a part only when its signature (a `JSON.stringify` of its inputs) changes. Add every new input to the signature.
+
+## Integration Points
+- `app/tools.mjs`, `app/engine.mjs`: the `Assistant` behind `state`, `send`, `answerAsk`. See [agent-loop](agent-loop.instructions.md).
+- Device check: `ui/device.js` calls `bridge.call` for `startMicCheck`, `checkDesktop`, `stopDeviceCheck`. See [voice-speech](voice-speech.instructions.md).
+- Providers and settings: see [model-providers](model-providers.instructions.md).
+- Native helpers and desktop input: [native-helpers](native-helpers.instructions.md), [desktop-actions](desktop-actions.instructions.md).
+- Privacy of what leaves the PC: [telemetry-privacy](telemetry-privacy.instructions.md).
+
+## Build & Test
+- `npm test` includes `tests/diagram.test.mjs` and source-text checks in `tests/providers*.test.mjs` (no `innerHTML`). `npm run test:ui` runs the offline `--demo --smoke` renderer check driven by `tools/smoke.mjs`.
+- Optional Playwright checks: `tests/ui-smoke.mjs`, `tests/ui-device-smoke.mjs`, `tests/ui-widget-smoke.mjs`. Details in [testing-demo](testing-demo.instructions.md).
+
+## Important Notes
+- `ev.senderFrame.url` must equal the local page URL. A change to page paths or loading (`loadFile`) must keep the check working.
+- In the widget branch, return before the window is destroyed (`setImmediate(()=>stop())`).
+- `secureWindow` is also passed to the diagram window. Do not skip it for a new window.
+- `devTools` is off in the widget and diagram windows; in the main window it is on only when the app is not packaged.
+- Do not show or log a key, or a server's raw error text.
+
+## See Also
+- [Root map](../copilot-instructions.md)
+- [native-helpers](native-helpers.instructions.md), [telemetry-privacy](telemetry-privacy.instructions.md), [testing-demo](testing-demo.instructions.md), [desktop-actions](desktop-actions.instructions.md), [model-providers](model-providers.instructions.md), [voice-speech](voice-speech.instructions.md), [agent-loop](agent-loop.instructions.md), [live-mode](live-mode.instructions.md), [release-packaging](release-packaging.instructions.md)
+
+## Version Notes
+Verified against HEAD `8c5840f`. Re-check: widget allowlist (`fromWidget` in `app/main.mjs`), `deviceAllowedWhileChecking`, `diagramLimits`, `hotkeyChoices`, Preferences tab list (`ui/index.html`).

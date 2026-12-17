@@ -1,0 +1,112 @@
+---
+applyTo: "app/{voice,voice-worker,speech-queue,speech-out,stt,device-check}.mjs,native/whisper/**"
+---
+
+# Voice, Speech Servers and Spoken Replies
+
+## TL;DR
+Microphone capture, speech detection, on-device Whisper, optional speech servers, spoken replies and the device check.
+- `Voice` in `app/voice.mjs` owns the mic, the phrase splitter, the decoder choice and the mic gate.
+- Engines never switch by themselves: a failed speech server or a missing Whisper file stops the mic with an error.
+- Audio buffers are zeroed after use. Audio leaves the PC only for a server the user chose.
+- **Open the full file when:** you change phrase detection, the decoder, speech tuning, speech servers, spoken replies, whisper payload checks or the device check.
+
+## Overview
+- Default speech engine: on-device whisper.cpp with a Silero voice detector (id `WHISPER_ID` in `app/stt.mjs`).
+- Optional: a speech server (`stt-openai` or `stt-deepgram`) picked in Preferences → Voice.
+- Optional: spoken replies in hands-free mode (Windows SAPI).
+- Out of scope: C# loading ([native-helpers](native-helpers.instructions.md)), Live voice ([live-mode](live-mode.instructions.md)), hands-free logic in `Assistant` ([agent-loop](agent-loop.instructions.md)), fixtures and tests ([testing-demo](testing-demo.instructions.md)), payload restore tools ([release-packaging](release-packaging.instructions.md)).
+
+## Where to Look
+| Question / task | Start here |
+|---|---|
+| Mic child, 100 ms frames, mute gate, 20 min limit | `app/voice.mjs` (`Voice.openMic`, `VOICE_LIMIT_MS`, `OUTPUT_TAIL_MS`) |
+| Start/end of a phrase, noise floor, correction handling | `app/voice.mjs` (`segmenter`) |
+| Speech tuning (end of speech, beam/greedy, threads) | `app/voice.mjs` (`SPEECH_TUNING`, `speechTuning`, `speechThreads`) |
+| Resident decoder protocol | `app/voice-worker.mjs` (`openDecoder`, `readTranscript`) |
+| One-shot CLI fallback | `app/voice.mjs` (`transcribe`) |
+| Pinned file hashes | `app/voice.mjs` (`runtimeHashes`, `verifyRuntime`), `native/whisper/payload-sha256.json`, `native/whisper/SOURCES.md` |
+| Phrase queue, draft decode, overflow | `app/speech-queue.mjs` (`SpeechQueue`) |
+| Speech servers, errors, settings check | `app/stt.mjs` (`createStt`, `validateStt`, `SttError`, `STT_KINDS`) |
+| Spoken replies | `app/speech-out.mjs` (`SpeechOut`, `spokenText`, `speechLanguage`) |
+| Device check (mic and screen rehearsal) | `app/device-check.mjs` (`DeviceCheck`), `ui/device.js` |
+| Engine wiring | `app/engine.mjs` (`microphone`, `setSttProvider`, `measuredStt`, `speakReply`, `stopSpeaking`, `openSpeech`) |
+
+**Search scope:** the six `app/` files above, `tests/voice.test.mjs`, `tests/speech-*.test.mjs`, `tests/stt.test.mjs`, `tests/device-check.test.mjs`, and the voice parts of `app/engine.mjs` and `app/main.mjs`. `native/whisper/` holds the payload (git-ignored) plus small text files; do not search the binaries.
+
+## Architecture
+**Data flow (one activation).**
+1. `Voice.start` runs. With no speech server, it first calls `verifyRuntime` and checks that the three files exist.
+2. It tries `openDecoder`, which starts a resident PowerShell child for `native/Decoder.cs` (hello `GBSTT01`). If that fails, it falls back to the `whisper-cli` one-shot `transcribe`. The fallback happens only before capture. Error codes `cpu` and `runtime` do not fall back.
+3. `openMic` starts the mic child (hello `GBMIC01`). It cuts 100 ms frames, drops them while the gate is on, and ends the run at the time limit with reason `expired`.
+4. `segmenter` finds phrases and feeds `SpeechQueue`. Its `decode` calls, in this order: the speech server (`stt`), the resident worker, or the CLI.
+5. `onText` goes to `Assistant`. Dictation puts the text in the composer. Hands-free sends it as a message.
+
+**Backends.** The status field `backend` is `cloud`, `resident` or `cli`.
+
+**`segmenter`.**
+- A phrase needs about 400 ms of sound before and after. It ends after quiet for `END` frames (800 ms by default). Hands-free may use a shorter end.
+- With the resident decoder only, a draft decode starts 400 ms before the end (`onCandidate`; 4 frames before `END`). The CLI and speech-server paths have no draft. Renewed or quiet speech discards it, so the app never acts on a half phrase.
+- In hands-free, an uncertain tail is rejected (`soft-tail`).
+
+**`SpeechQueue`.**
+- At most three final phrases are outstanding. A fourth stops the mic with `queue-full` (see `onOverflow` in `Voice.start`).
+- A draft decode never takes a slot ahead of a final phrase.
+- Status values: `speech`, `queued`, `transcribing`, `recognized`, `rejected`, `waiting`. Reject codes: `no-match` (set here), `too-long` and `soft-tail` (passed in by `Voice.start`).
+
+**Speech servers (`app/stt.mjs`).**
+- One request per phrase: no redirects, no retries, 30 s timeout.
+- Only finished phrase audio is sent (as WAV from `wav` in `app/voice.mjs`).
+- Errors carry our own text, never the server's message.
+- Settings use `ProviderSettings` with their own files (stt-providers.json, account/stt-keys.json), wired in `app/main.mjs`.
+- `validateStt` reuses `validateAddress` from `app/providers/settings.mjs`. A change there also changes model servers; the rules are in [model-providers](model-providers.instructions.md).
+- The id `whisper` is reserved.
+
+**Spoken replies (`app/speech-out.mjs`).**
+- One resident Windows PowerShell child runs `native/Speak.cs` (hello `GBTTS01`). `speak` resolves `done`, `cancelled`, `no-voice` or `failed` only after the child reports the end.
+- `Assistant.speakReply` calls `Voice.mute(true)` first and `mute(false)` after. The mic then stays gated for `OUTPUT_TAIL_MS`, so the app does not hear itself.
+- Not spoken while a new phrase is being heard or decoded.
+- Off by default (`spokenReplies` in preferences). The child closes when hands-free ends or the setting is turned off.
+
+**Device check.**
+- `DeviceCheck` starts `Voice.start` without `stt`, so it always uses on-device Whisper.
+- It has no provider, history or action tools.
+- In `app/main.mjs`, while a check is active, `request()` allows only the names in `deviceAllowedWhileChecking`.
+
+## Patterns & Conventions
+- **No silent fallback between engines.** If a server is selected but missing, `Assistant.microphone` refuses to start. If it fails, `Voice.start` throws and the error note says so. Keep it that way.
+- **Never replay audio** after a decoder failure. The resident decoder takes one request at a time and kills the child on any protocol error.
+- Zero PCM buffers with `fill(0)` when done. Do not log or store audio or transcript text. `measuredStt` records only kind, time and result class.
+- `speechTuning` accepts only known keys and ranges. Anything else is dropped. Preferences keep only values that were set.
+- Side effects go through injected adapters (`launch`, `recognize`, `resident`, `verify`, `check`, `fetch`). Tests and the demo replace them.
+- Error text lives in the `errors` table in `app/voice.mjs`. The device check has its own table (`micErrors` in `app/device-check.mjs`).
+
+## Integration Points
+- `app/main.mjs` builds `Voice`, `SpeechOut`, the speech-server router (`createStt`) and `DeviceCheck`, and injects them into `Assistant`. The demo swaps in `demoStt` from `app/demo.mjs`.
+- `app/engine.mjs` owns the engine choice (`setSttProvider`, refused while the mic is on) and the spoken-reply start/stop.
+- The hands-free widget shows speaking and listening state. Its request allowlist is in [renderer-ipc](renderer-ipc.instructions.md).
+- `Voice.capture` (raw frames for Live) shares the mic child, mute gate and single-mic lock. Live is covered in [live-mode](live-mode.instructions.md).
+
+## Build & Test
+- All voice tests run with `npm test` on any OS: `tests/voice.test.mjs`, `tests/speech-flow.test.mjs` (the `SpeechQueue` overflow case runs through `Voice` there), `tests/speech-tuning.test.mjs`, `tests/speech-out.test.mjs`, `tests/stt.test.mjs`, `tests/device-check.test.mjs`. They use fake children and a fake `fetch`.
+- `tests/speech-real.test.mjs` skips unless `GLIDE_TEST_*` variables are set. See [testing-demo](testing-demo.instructions.md) and `docs/TESTING.md`.
+- C# for the decoder is checked by hand (`tests/decoder-native.cs`). See [native-helpers](native-helpers.instructions.md).
+- Not covered by automated tests: real microphone, real voices and speakers, real speech servers.
+
+## Important Notes
+- **Hashes live in two places.** `runtimeHashes` in `app/voice.mjs` holds the same seven names and values as `native/whisper/payload-sha256.json`. Change both together. No test compares them.
+- The payload is not in Git. Missing or changed files make `Voice.start` fail with code `model`. Never replace a file with an unverified download. Restore steps: `tools/restore-whisper.py`, `tools/windows-inputs.py`, `docs/BOOTSTRAP.md`; details are in [release-packaging](release-packaging.instructions.md).
+- The bundled engine needs x64 AVX2/FMA/F16C and the Visual C++ runtime. Exit codes map to errors `cpu` and `runtime` in both `transcribe` and `openDecoder`.
+- Only one mic activation at a time (`this.active`). Starting another throws.
+- The mic child must stay in sync with `native/Mic.cs` (comment above `VOICE_LIMIT_MS`).
+- The CLI fallback and `native/Decoder.cs` must use the same strategy and thread rules (comment above `transcribe`).
+- Spoken text is cut to `SPOKEN_CHARS` and stripped of code, links and Markdown. `speak` refuses empty text or text over 2000 characters.
+- Do not add a runtime model download. `native/whisper/SOURCES.md` says the app has none.
+
+## See Also
+- [Root map](../copilot-instructions.md)
+- [native-helpers](native-helpers.instructions.md) · [live-mode](live-mode.instructions.md) · [agent-loop](agent-loop.instructions.md) · [model-providers](model-providers.instructions.md)
+- [telemetry-privacy](telemetry-privacy.instructions.md) · [testing-demo](testing-demo.instructions.md) · [renderer-ipc](renderer-ipc.instructions.md) · [release-packaging](release-packaging.instructions.md) · [desktop-actions](desktop-actions.instructions.md)
+
+## Version Notes
+Verified against commit `8c5840f`. Re-check when changed: the seven hash entries (`runtimeHashes` and `native/whisper/payload-sha256.json`), `END`/`SPEECH_TUNING` defaults, the queue limit in `SpeechQueue.finalize`, and `OUTPUT_TAIL_MS`.
