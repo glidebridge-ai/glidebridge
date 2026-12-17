@@ -76,39 +76,41 @@ Some models can think longer before they answer. When the selected model offers 
 
 ## Other model servers and API keys
 
-Open **Preferences → Models**. The page has the **Model servers** list on the left and the chosen server on the right. The README has step-by-step recipes ([Add models](../README.md#add-models)). This is the short version.
+Open **Preferences → Models**. Under the **Active model** row, **Your models** is one list grouped by server: ChatGPT first ("from your ChatGPT plan"), then your servers. Type in **Search your models**, or use the chips **All**, **Works**, **Not checked**, **Needs attention** and **Sees images**. Every form opens in a popup above Preferences; **Esc** closes only the popup. The README has step-by-step recipes ([Add models](../README.md#add-models)). This is the short version.
 
-A **server** is an address plus a key. Choose **Add server** and a **Type** (a preset). It fills the address, the key header and the default API format:
+A **server** is an address plus a key. Choose **＋ Add → New server…**, pick a type tile (a preset) and choose **Next**. The preset fills the address, the key header and the default API format:
 
 - **OpenAI** (`https://api.openai.com/v1`) and **Anthropic** (`https://api.anthropic.com/v1`): fixed addresses, paid API use billed by those companies, not by your ChatGPT plan.
 - **Google Gemini (Live)**: a Gemini key for Live voice only. It adds no chat models.
-- **Azure (Microsoft Foundry)**: type the **Azure resource name** and a key. Add each deployment by name (**Add by name**) or by URL.
+- **Azure (Microsoft Foundry)**: type the **Azure resource name** and a key. Add each deployment by its name in **Choose models**, or by URL.
 - **OpenRouter** and **Groq**: fixed addresses, Chat Completions.
 - **Ollama**, **LM Studio**, **llama.cpp**, **vLLM** (on this PC, `127.0.0.1`) and **LiteLLM / company gateway** and **Other** (free address): a free address on this PC may use `http`. Another address must use `https` and you must tick **This server is on another computer. Text and screenshots will be sent to it. It must use https.**
 
+Then type the name, the address or Azure resource name, and the key, and choose **Test and continue**. It saves the server and the key, asks the server for its model list and opens **Choose models**. **Skip for now** keeps the server without a choice. If the server does not answer, fix the address or the key, or choose **Add names instead**. A Gemini key uses **Test and finish** (no audio is sent). Closing the popup on the tiles or before the first save saves nothing.
+
 Each model has an **API format**: Chat Completions, Responses, Anthropic Messages, OpenAI Realtime (Live) or Azure gpt-live (Live). A server can hold models of different formats (Azure has chat, Claude and realtime). A free address never has a query, fragment or user name, and Glidebridge never follows a redirect. If you type `/chat/completions` after the address, it is removed.
 
-**Key** and **Key header**: type the key once. It is encrypted with Windows and is **write-only**: the settings show only that a key is saved, never the key. Use **Set key** to replace it and **Clear key** to remove it. **Key header** is **Automatic**, **Authorization: Bearer**, `api-key` or `x-api-key`. Automatic is right for presets. When you change the address, the key type or the header, the saved key is cleared and you type it again. **Test** lists the models without sending any chat. **Remove** asks first and deletes the key too. Settings are in `providers.json` and keys in `account\provider-keys.json` under your profile. At most 16 servers, 300 model entries per server and 500 in total can be saved.
+**Key** and **Key header**: type the key once (**Key text**). It is encrypted with Windows and is **write-only**: the settings show only that a key is saved, never the key. In **Server settings…** (the server's **⋯** menu) use **Replace key** to replace it and **Clear key** to remove it. **Key header** (under **Advanced**) is **Automatic**, **Authorization: Bearer**, `api-key` or `x-api-key`. Automatic is right for presets. When you change the address, the key type or the header, the saved key is cleared and you type it again. **Test connection** lists the models without sending any chat. **Use this server** (under **Advanced**) turns the server off for everything. **Remove server** asks first (**Confirm remove**) and deletes the key too. Settings are in `providers.json` and keys in `account\provider-keys.json` under your profile. At most 16 servers, 300 model entries per server and 500 in total can be saved.
 
 ### Choose models
 
-Each server has a **Model list**: **All from server** (the default on this PC) or **Only the models I choose** (the default for a remote server or one with more than 50 models).
+Each server has a **Model list** (**Server settings… → Advanced**): **All from server** (the default on this PC) or **Only the models I choose** (the default for a remote server or one with more than 50 models).
 
-- **Get models** shows a list. Use **Search the list**, **Chat models only** (hides embedding, image and speech models when the server says what they are; Azure also hides deprecated ones), **Select all shown**, **Clear**, **Show more**. Then **Save choice**. Up to 1,000 names are read.
-- **Add by name** adds a **Model name** that the list does not show, with an **API format**. Use it for Azure deployments.
-- **Add model by URL** (top of the Models page): paste a full model address. **Check address** shows the **API format** and the **Host** and tells you if the model joins a server or makes a new one. No request is sent. Then **Add model**.
+- **Choose models…** (in the server's **⋯** menu, or **Choose models** in an empty group; Azure: **Add deployment names**) opens a popup. Nothing is sent until you choose **Get models**, which shows a list. Use **Search the list**, **Chat models only** (hides embedding, image and speech models when the server says what they are; Azure also hides deprecated ones), **Select all shown**, **Clear**, **Show more**. Then **Save choice** (this switches the server to **Only the models I choose**). Up to 1,000 names are read.
+- To add a **Model name** that the list does not show (**Deployment name** for Azure), type it, pick an **API format** and choose **Add**. Use it for Azure deployments.
+- **One model by URL…** (in the **＋ Add** menu, in a popup): paste a full model address. **Check address** shows the **API format** and the **Host** and tells you if the model joins a server or makes a new one. No request is sent. Then **Add model**.
 
 ### Check
 
-**Check models** (in the server tools) sends one short request to each chosen model, or to all, as set in its mode list. It can cost a few tokens. Live models open a session for about one second and send no audio. Only the first 50 models are checked per press. You see **Works**, **Works without tools only. Turn off tools for this model.** or **Not found on this server (not deployed?)**. The results are kept in memory only and are gone when you close Glidebridge. If a real request later fails with not found or rejected, the model shows a warning, for example "The last request failed: not found. Press Check." Glidebridge never switches the API format by itself.
+**Check models** (in the server's **⋯** menu; **Stop check** stops it) sends one short request to each chosen model, or to all, as set in its mode list. It can cost a few tokens. Live models open a session for about one second and send no audio. Only the first 50 models are checked per press. You see **Works**, **Works without tools only. Turn off tools for this model.** or **Not found on this server (not deployed?)**. The results are kept in memory only and are gone when you close Glidebridge. If a real request later fails with not found or rejected, the model shows a warning, for example "The last request failed: not found. Press Check." Glidebridge never switches the API format by itself. **Check model** in **Model settings** checks one model.
 
 ### The model picker
 
-Open the model button. Type in the search box to find models by name, server or ability (images, tools, thinking, live). Models are grouped by server. A group has a **Manage** link and a tick that hides or shows that server in the picker only; **Use this server** in Preferences is a different switch and turns the server off for everything. **Recent** shows your last 5 models. A long group shows about 50 rows and **Show more (N)**. Arrow keys, Enter and Esc work. The hidden servers and the Recent list are saved in `preferences.json`.
+Open the model button. Type in the search box to find models by name, server or ability (images, tools, thinking, live). Models are grouped by server. A group has a **Manage** link (it opens that server's group in **Preferences → Models**) and a tick that hides or shows that server in the picker only (the same setting as **Show this server's models in the chat model picker** in **Server settings…**); **Use this server** under **Advanced** is a different switch and turns the server off for everything. A model whose switch is off in **Preferences → Models** is left out of the picker, but the active model always stays. **Recent** shows your last 5 models. A long group shows about 50 rows and **Show more (N)**. Arrow keys, Enter and Esc work. The hidden servers, the hidden models and the Recent list are saved in `preferences.json`.
 
 ### Settings for one model
 
-Open a model in the server detail. **Model settings** has: label, **API format**, images, tools, context size, reply limit with its parameter (**Server default**, `max_tokens` or `max_completion_tokens`), thinking levels (with **Model default**) and **hidden**. Choose **Save model**. There is no need to edit `providers.json` by hand.
+Choose **⚙** on a model row (not for ChatGPT models). **Model settings** has: label, **API format**, images, tools, context size, reply limit with its parameter (**Server default**, `max_tokens` or `max_completion_tokens`) and thinking levels (with **Model default**). Choose **Save model**. **Check model** checks this model only. **Remove from list** (then **Confirm remove**) takes it off the server's list. To hide a model from the picker only, use the switch on its row. There is no need to edit `providers.json` by hand.
 
 Things to know:
 

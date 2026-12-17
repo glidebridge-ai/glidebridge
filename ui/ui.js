@@ -7,6 +7,7 @@ const composer = $('composer');
 const chat = $('conversation');
 const panel = $('panel');
 const previewDialog = $('previewDialog');
+const modelsDialog = $('modelsDialog');
 const titles = {settings: 'Preferences', models: 'Choose a model', sessions: 'Chats', activity: 'Activity', handsfree: 'Hands-free', live: 'Live voice', skills: 'Skills'};
 const pending = new Set();
 const displayed = new Map();
@@ -79,6 +80,8 @@ function guide(text, error = false) {
   $('panelNotice').textContent = text;
   $('panelNotice').classList.toggle('error', error);
   show('panelNotice', !!text && panel.open);
+  // The Models popup makes Preferences inert, so its errors are shown in the popup too.
+  if (text && modelsDialog.open) { $('modelsDialogStatus').textContent = text; $('modelsDialogStatus').classList.toggle('error', error); }
 }
 function notice(text, error = false, details = '') {
   $('feedback').classList.toggle('error', error);
@@ -1406,7 +1409,7 @@ function pickerHead(group, hidden, onlyActive) {
     const manage = node('button', 'Manage', 'pickManage');
     manage.type = 'button'; manage.dataset.manage = group.id;
     manage.setAttribute('aria-label', 'Manage ' + group.label);
-    manage.onclick = () => { serverSelected = group.id; panel.close(); openPanel('settings', 'settingsForm'); };
+    manage.onclick = () => { panel.close(); resetModelsFilter(); openPanel('settings', 'settingsForm'); pendingGroup = group.id; focusGroup(); };
     head.append(manage);
   }
   head.append(pickerTick(group, hidden));
@@ -1415,6 +1418,8 @@ function pickerHead(group, hidden, onlyActive) {
 }
 function renderModels() {
   const hiddenIds = new Set(state.picker?.hidden || []), query = modelQuery.trim().toLowerCase();
+  // Models switched off in Preferences, Models are left out of the picker; the active model always stays.
+  const hiddenModels = new Set(state.picker?.models || []), shownModel = model => !hiddenModels.has(model.id) || model.id === state.model;
   const signature = JSON.stringify([state.models, state.model, state.picker, state.providers, state.modelWarnings, providerData.providers.map(p => [p.id, p.label, p.enabled, p.hasKey]), query, [...modelLimits]]);
   if (signature === modelSignature) return;
   modelSignature = signature;
@@ -1427,13 +1432,15 @@ function renderModels() {
   const terms = query.split(/\s+/).filter(Boolean), matches = model => terms.every(term => modelWords(model).includes(term));
   const sections = [];
   if (!terms.length) {
-    const recent = (state.picker?.recent || []).map(id => state.models.find(model => model.id === id)).filter(model => model && (!hiddenIds.has(modelServer(model)) || model.id === state.model));
+    const recent = (state.picker?.recent || []).map(id => state.models.find(model => model.id === id)).filter(model => model && shownModel(model) && (!hiddenIds.has(modelServer(model)) || model.id === state.model));
     if (recent.length) sections.push({id: 'recent', head: node('div', null, 'pickHead'), models: recent, plain: true});
     sections[0]?.head.append(node('strong', 'Recent'));
   }
   let budget = PICK_SEARCH_MAX, total = 0;
   for (const group of shown) {
-    const found = terms.length ? group.models.filter(matches) : group.models;
+    const pool = group.models.filter(shownModel), found = terms.length ? pool.filter(matches) : pool;
+    // A server whose models are all switched off is left out (the active model keeps its server shown).
+    if (group.models.length && !pool.length) continue;
     if (terms.length && !found.length) continue;
     const limit = terms.length ? Math.min(found.length, budget) : modelLimits.get(group.id) || PICK_PAGE;
     if (terms.length) budget -= limit;
@@ -1512,16 +1519,19 @@ const providerPresets = {
 };
 const presetName = id => providerPresets[id]?.name || id;
 const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), a cloud API such as OpenAI, Anthropic, Azure or OpenRouter, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
-let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '', serverSelected = null, modelEdit = null;
+let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '', modelEdit = null, wizard = null;
+let checklist = null, checklistRev = 0, urlForm = null;
 const providerResults = {}, providerTesting = new Set(), checking = new Set();
 // Check (E6): the text of each result code, and of a runtime warning. Our own words only.
 const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad']};
 const warningText = {'not-found': 'The last request failed: not found. Press Check.', rejected: 'The last request failed: rejected. Press Check.'};
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
 function isLoopback(url) { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return true; } }
+// Status text goes to the popup while it is open, else under the model list.
 function providerMessage(text, error = false) {
-  $('providerStatus').textContent = text;
-  $('providerStatus').classList.toggle('error', error);
+  const target = modelsDialog.open ? $('modelsDialogStatus') : $('providerStatus');
+  target.textContent = text;
+  target.classList.toggle('error', error);
 }
 function providerState(provider) {
   const item = (state.providers || []).find(entry => entry.id === provider.id);
@@ -1541,8 +1551,10 @@ function newProviderId(label) {
 }
 async function loadProviders() {
   try { providerData = await app.call('providers'); }
-  catch (error) { notice(error.message || String(error), true); return; }
+  catch (error) { pendingGroup = null; notice(error.message || String(error), true); return; }
   renderProviders();
+  // Manage focuses the server's group once; a group that is not there is not waited for.
+  focusGroup(); pendingGroup = null;
 }
 // After a change the model list needs a refresh. It is skipped while work or the microphone is running; the change itself is already saved.
 async function applyProviders(done) {
@@ -1565,15 +1577,6 @@ async function testProvider(id) {
     renderProviders();
   }
 }
-function serverChoice() {
-  const ids = providerData.providers.map(p => p.id);
-  return serverSelected === 'chatgpt' || ids.includes(serverSelected) ? serverSelected : ids[0] ?? 'chatgpt';
-}
-function selectServer(id) {
-  if (id === serverChoice()) return;
-  serverSelected = id; providerConfirm = null; providerEdit = null; modelEdit = null; checklist = null; urlForm = null;
-  renderProviderForm(); renderModelForm(); renderChecklist(); renderUrlForm(); renderProviders();
-}
 function chatgptState() {
   const item = (state.providers || []).find(entry => entry.id === 'chatgpt');
   if (!item) return ['Not checked yet', ''];
@@ -1581,169 +1584,274 @@ function chatgptState() {
   if (item.status === 'signed-out') return ['Signed out', 'warn'];
   return ['Not working', 'bad'];
 }
-function renderServerList(selected) {
-  const list = $('serverList');
-  list.replaceChildren();
-  const entries = [{id: 'chatgpt', label: 'ChatGPT', pill: chatgptState()}, ...providerData.providers.map(p => ({id: p.id, label: p.label, pill: providerState(p)}))];
-  for (const entry of entries) {
-    const row = node('button', null, 'serverRow');
-    row.type = 'button'; row.dataset.server = entry.id;
-    row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(entry.id === selected));
-    row.tabIndex = entry.id === selected ? 0 : -1;
-    row.append(node('span', entry.label, 'serverName'), node('span', entry.pill[0], 'providerPill ' + entry.pill[1]));
-    row.onclick = () => selectServer(entry.id);
-    list.append(row);
-  }
-}
-$('serverList').onkeydown = event => {
-  const keys = {ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity};
-  if (!(event.key in keys)) return;
-  const rows = [...$('serverList').querySelectorAll('button')], at = rows.findIndex(row => row.getAttribute('aria-selected') === 'true');
-  const next = rows[Math.max(0, Math.min(rows.length - 1, at + keys[event.key]))];
-  event.preventDefault();
-  if (next) { selectServer(next.dataset.server); $('serverList').querySelector('[aria-selected=true]')?.focus(); }
-};
-function renderServerCard(list, provider) {
-  const card = node('div', null, 'providerCard');
-  const [label, tone] = providerState(provider);
-  const head = node('div', null, 'row');
-  head.append(node('strong', provider.label), node('span', label, 'providerPill ' + tone));
-  card.append(head, node('p', presetName(provider.preset) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
-  if (provider.preset === 'gemini') card.append(node('p', 'Used only for Live voice. It does not appear in the model list.'));
-  card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
-  const status = (state.providers || []).find(entry => entry.id === provider.id);
-  if (status?.error) card.append(node('p', status.error, 'providerError'));
-  const result = providerResults[provider.id];
-  if (result) { const line = node('p', result.text, 'providerResult' + (result.error ? ' error' : '')); line.setAttribute('role', 'status'); card.append(line); }
-  const actions = node('div', null, 'providerActions');
-  const test = node('button', providerTesting.has(provider.id) ? 'Testing…' : 'Test', 'providerTest');
-  test.type = 'button'; test.disabled = providerTesting.has(provider.id);
-  test.onclick = () => testProvider(provider.id);
-  const edit = node('button', providerEdit === provider.id ? 'Close' : 'Edit', 'providerEditButton');
-  edit.type = 'button';
-  edit.onclick = () => { providerConfirm = null; providerEdit = providerEdit === provider.id ? null : provider.id; renderProviderForm(); renderProviders(); };
-  actions.append(test, edit);
-  if (providerConfirm === provider.id) {
-    const sure = node('button', 'Confirm remove', 'providerRemoveConfirm');
-    sure.type = 'button';
-    sure.onclick = async () => {
-      providerConfirm = null;
-      if (await call('removeProvider', {id: provider.id}, result => { providerData = result; })) {
-        if (providerEdit === provider.id) providerEdit = null;
-        modelEdit = null; delete providerResults[provider.id];
-        renderProviderForm(); renderModelForm(); renderProviders();
-        await applyProviders('Server removed.');
-      } else renderProviders();
-    };
-    const keep = node('button', 'Keep');
-    keep.type = 'button';
-    keep.onclick = () => { providerConfirm = null; renderProviders(); };
-    actions.append(sure, keep);
-  } else {
-    const remove = node('button', 'Remove', 'providerRemove');
-    remove.type = 'button';
-    remove.onclick = () => { providerConfirm = provider.id; renderProviders(); };
-    actions.append(remove);
-  }
-  card.append(actions);
-  list.append(card);
-}
-// The models of the selected server: what its last listing returned, plus any saved setting (a hidden model is not listed).
+// A new chat server lists all its models only on this PC; Azure, Live-only and remote servers start with the models you choose.
+function defaultMode(preset, address) { return preset.azure || !preset.formats.some(f => chatFormats.includes(f)) ? 'chosen' : isLoopback(preset.editable ? address : preset.url) ? 'all' : 'chosen'; }
+// Models page (C+): one column with one group per server, and one popup (#modelsDialog) for every form.
+// The popup is drawn only when it opens or after its own actions, never from a state push (that would take the focus from its fields).
+const modelFilters = {all: () => true, works: r => r.result?.code === 'works', unchecked: r => !r.result && !r.warning, attention: r => Boolean(r.result && r.result.code !== 'works') || Boolean(r.warning), images: r => r.images};
+let modelsFilter = 'all', modelsQuery = '', openMenu = null, pendingGroup = null;
+// The models of one server: what its last listing returned, plus any saved entry. An entry with hidden:true was removed from the list.
 function serverModelRows(provider) {
   const listed = (state.models || []).filter(m => provider ? m.provider === provider.id : !m.provider || m.provider === 'chatgpt');
-  const rows = listed.map(m => ({remoteId: m.remoteId ?? m.id, model: m}));
-  if (provider) for (const remoteId of Object.keys(provider.models || {})) if (!rows.some(r => r.remoteId === remoteId)) rows.push({remoteId, model: null});
+  const rows = listed.map(m => ({remoteId: m.remoteId ?? m.id, model: m})).filter(r => !provider?.models?.[r.remoteId]?.hidden);
+  if (provider) for (const [remoteId, entry] of Object.entries(provider.models || {})) if (!entry.hidden && !rows.some(r => r.remoteId === remoteId)) rows.push({remoteId, model: null});
   return rows;
 }
-function renderServerModels(provider) {
-  const holder = $('serverModels');
-  $('serverDetail').append($('modelForm'));
-  holder.replaceChildren();
-  let formRow = null;
-  for (const {remoteId, model} of serverModelRows(provider)) {
-    const entry = provider?.models?.[remoteId] ?? {};
-    const row = node('div', null, 'modelRow');
-    const name = node('span', entry.label ?? model?.label ?? remoteId, 'modelName');
-    const checkKey = provider ? provider.id + '/' + remoteId : '', result = state.modelChecks?.[checkKey], warning = state.modelWarnings?.[checkKey];
-    const bits = [remoteId, model ? (model.images ? 'Text + images' : 'Text only') : null, model?.context && formatNumber(model.context) + ' tokens', model?.reasoning && 'Thinking', entry.hidden && 'Hidden'];
-    name.append(node('small', bits.filter(Boolean).join(' · ')));
-    if (result) { const [text, tone] = checkText[result.code] ?? checkText.error; name.append(node('small', text + (result.code === 'error' && result.status ? ' (HTTP ' + result.status + ')' : ''), 'checkPill ' + tone)); }
-    if (warning && warningText[warning]) name.append(node('small', '! ' + warningText[warning], 'checkPill warn'));
-    row.append(name);
-    if (provider) {
-      const edit = node('button', modelEdit === remoteId ? 'Close' : 'Edit', 'modelEditButton');
-      edit.type = 'button';
-      edit.onclick = () => { modelEdit = modelEdit === remoteId ? null : remoteId; renderModelForm(); renderProviders(); };
-      row.append(edit);
-    }
-    holder.append(row);
-    if (modelEdit === remoteId) formRow = row;
+// Menus (＋ Add and ⋯): arrow keys, Home and End move; Escape closes only the menu, not Preferences.
+function closeMenus(except) {
+  for (const menu of document.querySelectorAll('.menu:not([hidden])')) if (menu !== except) { menu.hidden = true; menu.previousElementSibling?.setAttribute('aria-expanded', 'false'); }
+  if (!except) openMenu = null;
+}
+function wireMenu(button, menu, key) {
+  const items = () => [...menu.querySelectorAll('[role=menuitem]:not(:disabled)')];
+  const open = at => { closeMenus(menu); menu.hidden = false; button.setAttribute('aria-expanded', 'true'); openMenu = key; items().at(at)?.focus(); };
+  const close = refocus => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); if (openMenu === key) openMenu = null; if (refocus) button.focus(); };
+  button.onclick = () => { if (menu.hidden) open(0); else close(false); };
+  button.onkeydown = event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(event.key === 'ArrowUp' ? -1 : 0); } };
+  menu.onkeydown = event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
+    if (event.key === 'Tab') { close(false); return; }
+    const list = items(), at = list.indexOf(document.activeElement), next = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1}[event.key];
+    if (next == null || !list.length) return;
+    event.preventDefault();
+    list[(next + list.length) % list.length].focus();
+  };
+  menu.onclick = event => { if (event.target.closest('[role=menuitem]')) close(false); };
+}
+const menuOpener = el => el.closest('.menuWrap')?.querySelector('[aria-haspopup=menu]') ?? null;
+// An item closes its menu and focuses the menu button before it runs, so a later Escape closes nothing else (the button keeps its data-key over a redraw).
+function menuItem(text, action, key, run) {
+  const item = node('button', text);
+  item.type = 'button'; item.tabIndex = -1; item.dataset.action = action; item.dataset.key = 'item:' + key + ':' + action;
+  item.setAttribute('role', 'menuitem');
+  item.onclick = () => { const opener = menuOpener(item); closeMenus(); opener?.focus(); run(opener); };
+  return item;
+}
+// The ⋯ popup (.menu) holds the role=menu list and, outside it, an optional hint that the list points to.
+function menuButton(key, label, items, hint) {
+  const wrap = node('div', null, 'menuWrap'), button = node('button', '⋯', 'menuButton'), menu = node('div', null, 'menu'), list = node('div', null, 'menuList');
+  button.type = 'button'; button.dataset.menu = key; button.dataset.key = 'menu:' + key;
+  button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false'); button.setAttribute('aria-label', label); button.setAttribute('aria-controls', 'menu-' + key); button.title = label;
+  list.id = 'menu-' + key; list.setAttribute('role', 'menu'); list.setAttribute('aria-label', label); menu.hidden = true;
+  list.append(...items); menu.append(list);
+  if (hint) { const note = node('small', hint, 'menuHint'); note.id = 'menuHint-' + key; list.setAttribute('aria-describedby', note.id); menu.append(note); }
+  wireMenu(button, menu, key);
+  wrap.append(button, menu);
+  return wrap;
+}
+function openChooser(provider, opener) { openChecklist(provider, false); openModelsDialog('choose', opener); }
+function groupMenu(provider) {
+  const preset = providerPresets[provider.preset], mine = checking.has(provider.id), items = [];
+  let hint = null;
+  if (preset?.formats.some(f => chatFormats.includes(f))) {
+    items.push(menuItem('Choose models…', 'choose', provider.id, opener => openChooser(provider, opener)));
+    // One server request at a time (main refuses a second one): Check is off while any check or listing runs.
+    const check = menuItem(mine ? 'Checking…' : 'Check models', 'check', provider.id, () => checkModels(provider));
+    check.disabled = modelsBusy(); check.title = 'Check sends one short request to each chosen model. Live models open a session for about one second.';
+    items.push(check);
+    if (mine) items.push(menuItem('Stop check', 'stop', provider.id, () => void app.call('stopCheck').catch(() => {})));
+    hint = 'Check: one short request per model. It can cost a few tokens.';
   }
-  if (!holder.children.length) holder.append(node('p', provider ? (provider.modelMode === 'chosen' ? 'No models chosen yet. Press Get models to choose some, or Add by name.' : 'No models yet. Press Test or Refresh to list them.') : 'No ChatGPT models yet. Sign in in General.'));
-  if (formRow) formRow.after($('modelForm'));
+  items.push(menuItem('Server settings…', 'settings', provider.id, opener => { providerEdit = provider.id; providerConfirm = null; openModelsDialog('settings', opener); }));
+  return menuButton(provider.id, 'More for ' + provider.label, items, hint);
+}
+function groupHead(group) {
+  const {provider} = group, head = node('div', null, 'groupHead'), [pill, tone] = provider ? providerState(provider) : chatgptState();
+  const dot = node('span', null, 'statusDot ' + tone), title = node('div', null, 'groupTitle'), name = node('h4', group.label, 'groupName');
+  dot.setAttribute('aria-hidden', 'true');
+  name.id = 'group-' + group.id; name.tabIndex = -1; name.dataset.key = 'group:' + group.id;
+  const keyState = provider ? (provider.auth === 'key' ? (provider.hasKey ? 'Key saved' : 'No key saved yet') : 'No key needed') : '';
+  const where = provider ? hostOf(provider.baseURL) || (provider.resource ? provider.resource + ' (Azure resource)' : '') : '';
+  const hint = provider ? [presetName(provider.preset), where, providerPresets[provider.preset]?.editable && provider.remote && 'another computer', keyState].filter(Boolean).join(' · ') : 'from your ChatGPT plan';
+  title.append(name, node('small', hint));
+  head.append(dot, title, node('span', pill, 'providerPill ' + tone));
+  if (provider) head.append(groupMenu(provider));
+  return head;
+}
+// The rows of one group, after the filter and the search: picker switch, status dot, name and abilities, Check result, Model settings.
+function renderGroupRows(group, terms) {
+  const {provider} = group, hiddenModels = new Set(state.picker?.models || []), rows = [];
+  if (provider?.preset === 'gemini') return {rows: [node('p', 'Used only for Live voice. It does not appear in the model list.', 'groupEmpty')], matched: 0};
+  const all = serverModelRows(provider);
+  let matched = 0;
+  for (const {remoteId, model} of all) {
+    const entry = provider?.models?.[remoteId] ?? {}, id = model?.id ?? provider.id + '/' + remoteId, label = entry.label ?? model?.label ?? remoteId;
+    const result = provider ? state.modelChecks?.[provider.id + '/' + remoteId] : null, warning = state.modelWarnings?.[id], images = (entry.images ?? model?.images) === true;
+    if (!modelFilters[modelsFilter]({result, warning, images})) continue;
+    if (terms.length && !terms.every(term => [label, remoteId, group.label].join(' ').toLowerCase().includes(term))) continue;
+    matched++;
+    const row = node('div', null, 'modelRow'), on = !hiddenModels.has(id);
+    row.dataset.model = id;
+    const toggle = node('button', null, 'pickSwitch');
+    toggle.type = 'button'; toggle.dataset.switch = id; toggle.dataset.key = 'switch:' + id;
+    toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on)); toggle.setAttribute('aria-label', 'Show ' + label + ' in the chat model picker');
+    // The engine stores only plain ids (no spaces, at most 233 characters); another id cannot be hidden.
+    const pickable = /^[\x21-\x7e]{1,233}$/.test(id);
+    toggle.disabled = !pickable;
+    toggle.title = !pickable ? 'This model id has spaces or other characters, so it cannot be hidden from the picker.' : on ? 'Shown in the chat model picker' : 'Hidden from the chat model picker';
+    toggle.onclick = () => {
+      const next = new Set(state.picker?.models || []);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      void call('setPicker', {models: [...next]});
+    };
+    const [text, tone] = result ? checkText[result.code] ?? checkText.error : ['Not checked', 'none'];
+    const dot = node('span', null, 'statusDot ' + (warning && tone !== 'bad' ? 'warn' : tone));
+    dot.setAttribute('aria-hidden', 'true');
+    const name = node('span', label, 'modelName');
+    const bits = [remoteId !== label && remoteId, model ? (model.images ? 'Text + images' : 'Text only') : 'Not listed yet', model?.context && formatNumber(model.context) + ' tokens', model?.reasoning?.levels?.length && 'Thinking'];
+    name.append(node('small', bits.filter(Boolean).join(' · ')));
+    if (warning && warningText[warning]) name.append(node('small', '! ' + warningText[warning], 'modelWarn'));
+    row.append(toggle, dot, name);
+    if (provider) {
+      row.append(node('span', text + (result?.code === 'error' && result.status ? ' (HTTP ' + result.status + ')' : ''), 'checkPill ' + tone));
+      const gear = node('button', '⚙', 'modelEditButton');
+      gear.type = 'button'; gear.dataset.key = 'gear:' + id; gear.title = 'Model settings';
+      gear.setAttribute('aria-label', 'Model settings for ' + label);
+      gear.onclick = () => { modelEdit = {id: provider.id, remoteId}; openModelsDialog('model', gear); };
+      row.append(gear);
+    }
+    rows.push(row);
+  }
+  if (!all.length) {
+    if (!provider) rows.push(node('p', 'No ChatGPT models yet. Sign in in General.', 'groupEmpty'));
+    else {
+      const empty = node('p', 'No models yet. ', 'groupEmpty'), link = node('button', providerPresets[provider.preset]?.azure ? 'Add deployment names' : 'Choose models', 'linkButton');
+      link.type = 'button'; link.dataset.action = 'choose'; link.dataset.key = 'empty:' + provider.id;
+      link.onclick = () => openChooser(provider, link);
+      empty.append(link);
+      rows.push(empty);
+    }
+  }
+  return {rows, matched};
 }
 function renderProviders() {
   setText('providerHelp', state.demo ? 'Demo only. The server is simulated and nothing is sent anywhere. Use any text as a key.' : providerHelpText);
-  const selected = serverChoice();
-  const signature = JSON.stringify([providerData, state.providers, state.models, providerEdit, providerConfirm, providerResults, selected, modelEdit, checklistRev, [...checking], state.modelChecks, state.modelWarnings]);
+  syncDialogBusy();
+  const signature = JSON.stringify([providerData, state.providers, state.models, state.model, state.picker, providerResults, checklistRev, [...checking], state.modelChecks, state.modelWarnings, modelsFilter, modelsQuery]);
   if (signature === providerSignature) return;
   providerSignature = signature;
-  renderServerList(selected);
-  const list = $('providerList');
+  const list = $('providerList'), focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   list.replaceChildren();
   if (providerData.error) list.append(node('p', providerData.error, 'providerError'));
-  const provider = providerData.providers.find(p => p.id === selected);
-  if (provider) renderServerCard(list, provider);
-  else {
-    const card = node('div', null, 'providerCard'), head = node('div', null, 'row'), [label, tone] = chatgptState();
-    head.append(node('strong', 'ChatGPT'), node('span', label, 'providerPill ' + tone));
-    card.append(head, node('p', 'You sign in with ChatGPT in General. Its models cannot be changed here.'));
-    list.append(card);
+  const terms = modelsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean), narrowed = terms.length > 0 || modelsFilter !== 'all';
+  let shown = 0;
+  for (const group of [{id: 'chatgpt', label: 'ChatGPT', provider: null}, ...providerData.providers.map(p => ({id: p.id, label: p.label, provider: p}))]) {
+    const {rows, matched} = renderGroupRows(group, terms);
+    if (narrowed && !matched) continue;
+    shown++;
+    const section = node('section', null, 'serverGroup'), body = node('div', null, 'groupRows');
+    section.dataset.group = group.id; section.setAttribute('aria-labelledby', 'group-' + group.id);
+    section.append(groupHead(group));
+    const status = group.provider && (state.providers || []).find(entry => entry.id === group.id);
+    if (status?.error) section.append(node('p', status.error, 'providerError'));
+    const result = providerResults[group.id];
+    // No role=status here: the list is redrawn often; #providerStatus announces the result once.
+    if (result) section.append(node('p', result.text, 'providerResult' + (result.error ? ' error' : '')));
+    body.append(...rows);
+    section.append(body);
+    list.append(section);
   }
-  renderServerModels(provider);
-  renderServerTools(provider);
+  if (narrowed && !shown) list.append(node('p', 'No model matches.', 'groupEmpty'));
+  // A state push (for example during a Check) redraws the list: keep the open menu and the focus.
+  const menuFor = openMenu && list.querySelector('[data-menu="' + CSS.escape(openMenu) + '"]');
+  if (menuFor) { menuFor.nextElementSibling.hidden = false; menuFor.setAttribute('aria-expanded', 'true'); }
+  if (focusKey) list.querySelector('[data-key="' + CSS.escape(focusKey) + '"]')?.focus({preventScroll: true});
 }
+// Manage in the chat model picker opens Preferences, Models on that server's group.
+function focusGroup() {
+  const head = pendingGroup && $('providerList').querySelector('[data-group="' + CSS.escape(pendingGroup) + '"] .groupName');
+  if (!head || !head.getClientRects().length) return;
+  pendingGroup = null;
+  head.focus();
+}
+// Manage clears the search and the chips, so the server's group is shown.
+function resetModelsFilter() {
+  modelsQuery = ''; modelsFilter = 'all'; $('serverSearch').value = '';
+  for (const chip of document.querySelectorAll('#providerSettings [data-filter]')) chip.setAttribute('aria-pressed', String(chip.dataset.filter === 'all'));
+}
+$('serverSearch').oninput = () => { modelsQuery = $('serverSearch').value; renderProviders(); };
+for (const chip of document.querySelectorAll('#providerSettings [data-filter]')) chip.onclick = () => {
+  modelsFilter = chip.dataset.filter;
+  for (const other of document.querySelectorAll('#providerSettings [data-filter]')) other.setAttribute('aria-pressed', String(other === chip));
+  renderProviders();
+};
+wireMenu($('addModels'), $('addModelsMenu'), 'add');
+document.addEventListener('click', event => { if (!event.target.closest?.('.menuWrap')) closeMenus(); });
+// The popup: one holder is shown at a time. Escape and the backdrop close only the popup; focus goes back to the button that opened it.
+const dialogHolders = ['providerForm', 'urlForm', 'modelChecklist', 'modelForm'];
+const dialogKinds = {wizard: ['providerForm', 'New server'], settings: ['providerForm', 'Server settings'], url: ['urlForm', 'One model by URL'], choose: ['modelChecklist', 'Choose models'], model: ['modelForm', 'Model settings']};
+let dialogKind = null, dialogOpener = null, dialogKey = null;
+// No server edit, key change or second server request while a Check or a listing runs (main refuses them too).
+function modelsBusy() { return checking.size > 0 || checklist?.busy === true; }
+function syncDialogBusy() {
+  const busy = modelsBusy();
+  for (const el of $('modelsDialogBody').querySelectorAll('[data-busy-lock]')) el.disabled = busy || el.dataset.busyLock !== '1';
+  for (const el of $('modelsDialogBody').querySelectorAll('.busyHint')) {
+    el.hidden = !busy;
+    el.firstChild.textContent = checking.size ? 'A check is running. Wait for it, or stop it.' : 'The model list is loading. Wait for it.';
+    el.lastChild.hidden = !checking.size;
+  }
+}
+// The busy note of a popup form, with its own Stop check (the one in the ⋯ menu is behind the popup).
+function busyNote() {
+  const row = node('div', null, 'busyHint'), stop = node('button', 'Stop check', 'busyStop');
+  stop.type = 'button'; stop.onclick = () => void app.call('stopCheck').catch(() => {});
+  row.append(node('p', null, 'providerNote'), stop); row.hidden = true;
+  return row;
+}
+function drawDialog() {
+  const [holder, title] = dialogKinds[dialogKind];
+  $('modelsDialogTitle').textContent = dialogKind === 'choose' && wizard ? 'New server · Choose models' : title;
+  modelsDialog.classList.toggle('wide', dialogKind === 'choose' || (dialogKind === 'wizard' && wizard?.step === 1));
+  for (const id of dialogHolders) if (id !== holder) { $(id).hidden = true; $(id).replaceChildren(); }
+  $(holder).hidden = false;
+  ({wizard: renderServerWizard, settings: renderServerSettings, url: renderUrlForm, choose: renderChecklist, model: renderModelForm})[dialogKind]();
+  syncDialogBusy();
+}
+function focusDialog() {
+  const holder = $(dialogKinds[dialogKind][0]);
+  (holder.querySelector('[role=radio][tabindex="0"], input:not(:disabled), select:not(:disabled), button:not(:disabled)') || $('modelsDialogClose')).focus({preventScroll: true});
+}
+// Opened only from a click (a popup opened without one can close together with Preferences on one Escape). Wizard steps re-draw in the open popup.
+function openModelsDialog(kind, opener) {
+  if (!panel.open) return;
+  closeMenus();
+  if (!modelsDialog.open) { dialogOpener = opener || null; dialogKey = opener?.dataset.key || null; }
+  dialogKind = kind;
+  $('modelsDialogStatus').textContent = '';
+  $('modelsDialogStatus').classList.remove('error');
+  drawDialog();
+  if (!modelsDialog.open) modelsDialog.showModal();
+  $('modelsDialogBody').scrollTop = 0;
+  placeStop();
+  focusDialog();
+}
+modelsDialog.onclose = () => {
+  if (modelsDialog.open) return;
+  // A server saved in the wizard and then left is still saved; the model list is refreshed for it.
+  if (wizard?.id && !wizard.applied) void applyProviders('Saved.');
+  providerEdit = urlForm = modelEdit = wizard = providerConfirm = dialogKind = null;
+  checklist = null; checklistRev++;
+  for (const id of dialogHolders) { $(id).hidden = true; $(id).replaceChildren(); }
+  $('modelsDialogStatus').textContent = '';
+  placeStop();
+  renderProviders();
+  const back = dialogOpener?.isConnected && dialogOpener.getClientRects().length && !dialogOpener.disabled ? dialogOpener :
+    (dialogKey && $('providerList').querySelector('[data-key="' + CSS.escape(dialogKey) + '"]')) || $('addModels');
+  dialogOpener = dialogKey = null;
+  if (panel.open) back.focus({preventScroll: true});
+};
+$('modelsDialogClose').onclick = () => modelsDialog.close();
 // Choose models (E5) and add a model by URL (E4). "Get models" asks the server for its list (nothing is saved); the choice is saved only with Save choice.
 const chatLike = /embed|whisper|tts|transcri|rerank|moderation|dall-e|image|audio|realtime/i;
 const isChatItem = item => item.chat === true || (item.chat == null && !chatLike.test(item.remoteId));
 const modelNameRule = /^[\x21-\x7e]{1,200}$/;
 const MAX_CHOSEN = 300;
-let checklist = null, checklistRev = 0, urlForm = null;
-function selectedProvider() { return providerData.providers.find(p => p.id === serverChoice()); }
-function renderServerTools(provider) {
-  const holder = $('serverTools');
-  holder.replaceChildren();
-  const preset = provider && providerPresets[provider.preset];
-  if (!preset || !preset.formats.some(f => chatFormats.includes(f))) return;
-  const busy = checklist?.busy === true;
-  const get = node('button', busy ? 'Getting…' : 'Get models'); get.type = 'button'; get.id = 'getModels'; get.disabled = busy;
-  get.onclick = () => getModels(provider.id);
-  const add = node('button', 'Add by name'); add.type = 'button'; add.id = 'addByName';
-  add.onclick = () => openChecklist(provider, false);
-  const check = node('button', checking.has(provider.id) ? 'Checking…' : 'Check models'); check.type = 'button'; check.id = 'checkModels'; check.disabled = checking.has(provider.id);
-  check.onclick = () => checkModels(provider);
-  holder.append(get, add, check);
-  if (checking.has(provider.id)) {
-    const stopCheck = node('button', 'Stop check'); stopCheck.type = 'button'; stopCheck.id = 'stopCheck';
-    stopCheck.onclick = () => { stopCheck.disabled = true; void app.call('stopCheck').catch(() => {}); };
-    holder.append(stopCheck);
-  }
-  if (!preset.azure) {
-    const mode = document.createElement('select'); mode.id = 'serverMode'; mode.setAttribute('aria-label', 'Model list');
-    mode.append(new Option('All from server', 'all'), new Option('Only the ones I choose', 'chosen'));
-    mode.value = provider.modelMode ?? 'all';
-    mode.onchange = async () => {
-      const {hasKey, ...saved} = provider;
-      if (await call('saveProvider', {...saved, modelMode: mode.value}, result => { providerData = result; })) { renderProviders(); await applyProviders('Saved.'); }
-      else mode.value = provider.modelMode ?? 'all';
-    };
-    holder.append(mode);
-  } else holder.append(node('small', 'Azure: only the models you choose.', 'providerNote'));
-  holder.append(node('p', 'Check sends one short request to each chosen model. It can cost a few tokens. Live models open a session for about one second.', 'providerNote'));
-}
-async function checkModels(provider) {
-  if (checking.has(provider.id)) return;
-  const names = serverModelRows(provider).map(r => r.remoteId).filter(n => modelNameRule.test(n)).slice(0, 50);
+function checklistProvider() { return providerData.providers.find(p => p.id === checklist?.id); }
+// Check all listed models of a server, or only the given names (Model settings, Check model).
+async function checkModels(provider, only) {
+  if (modelsBusy()) return;
+  const names = (only ?? serverModelRows(provider).map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
   if (!names.length) { providerResults[provider.id] = {text: 'No models to check. Choose models first.', error: true}; renderProviders(); return; }
   checking.add(provider.id);
   providerResults[provider.id] = {text: 'Checking ' + names.length + (names.length === 1 ? ' model…' : ' models…')};
@@ -1758,6 +1866,8 @@ async function checkModels(provider) {
     checking.delete(provider.id);
     renderProviders();
   }
+  const done = providerResults[provider.id];
+  if (!modelsDialog.open) providerMessage(provider.label + ': ' + done.text, done.error === true);
 }
 // The picks start from the saved entries, plus (for an "all" server) what the picker shows now, up to the limit.
 function initialPicks(provider) {
@@ -1766,34 +1876,37 @@ function initialPicks(provider) {
   if (provider.modelMode === 'all') for (const m of state.models || []) if (m.provider === provider.id && picked.size < MAX_CHOSEN && !picked.has(m.remoteId)) picked.set(m.remoteId, null);
   return picked;
 }
-function openChecklist(provider, listed, result) {
-  checklist = {id: provider.id, token: {}, busy: false, listed, items: result?.items ?? [], truncated: result?.truncated === true, picked: initialPicks(provider), search: '', chatOnly: true, shown: 200, message: ''};
-  checklistRev++; renderChecklist(); renderProviders();
+function openChecklist(provider, listed, result, picked) {
+  checklist = {id: provider.id, token: {}, busy: false, listed, items: result?.items ?? [], truncated: result?.truncated === true, picked: picked ?? initialPicks(provider), search: '', chatOnly: true, shown: 200, message: ''};
+  checklistRev++;
 }
 async function getModels(id) {
-  if (checklist?.busy) return;
+  if (modelsBusy()) return;
   const provider = providerData.providers.find(p => p.id === id);
   if (!provider) return;
-  const token = {};
-  checklist = {id, token, busy: true, listed: false, items: [], truncated: false, picked: new Map(), search: '', chatOnly: true, shown: 200, message: 'Asking the server…'};
+  const token = {}, picked = checklist?.id === id ? checklist.picked : initialPicks(provider);
+  checklist = {id, token, busy: true, listed: false, items: [], truncated: false, picked, search: '', chatOnly: true, shown: 200, message: 'Asking the server…'};
   checklistRev++; renderChecklist(); renderProviders();
   try {
     const result = await app.call('listServerModels', {id});
     if (checklist?.token !== token) return;
-    openChecklist(provider, true, result);
+    openChecklist(provider, true, result, picked);
+    renderChecklist(); renderProviders();
+    $('checklistSearch')?.focus();
   } catch (error) {
     if (checklist?.token !== token) return;
     checklist = {...checklist, busy: false, message: error.message || 'The server did not answer.', error: true};
     checklistRev++; renderChecklist(); renderProviders();
+    $('getModels')?.focus();
   }
 }
 function checklistRows() {
-  const c = checklist, provider = selectedProvider(), seen = new Set(c.items.map(i => i.remoteId));
+  const c = checklist, provider = checklistProvider(), seen = new Set(c.items.map(i => i.remoteId));
   const extra = [...new Set([...c.picked.keys(), ...Object.keys(provider?.models ?? {})])].filter(name => !seen.has(name)).map(name => ({remoteId: name, label: name, chat: true, added: true}));
   return [...extra, ...c.items];
 }
 async function saveChoice() {
-  const c = checklist, provider = selectedProvider();
+  const c = checklist, provider = checklistProvider();
   if (!c || c.busy || !provider) return;
   const old = provider.models ?? {}, models = {};
   for (const [name, format] of c.picked) {
@@ -1803,18 +1916,22 @@ async function saveChoice() {
   for (const [name, entry] of Object.entries(old)) if (!c.picked.has(name) && Object.keys(entry).some(k => k !== 'added' && k !== 'format')) models[name] = {...entry, hidden: true};
   const {hasKey, ...saved} = provider;
   if (await call('saveProvider', {...saved, modelMode: 'chosen', models}, result => { providerData = result; })) {
-    checklist = null; checklistRev++; renderChecklist(); renderProviders();
+    if (wizard) wizard.applied = true;
+    modelsDialog.close(); renderProviders();
     await applyProviders('Choice saved.');
   }
 }
 function renderChecklist() {
   const holder = $('modelChecklist');
   holder.replaceChildren();
-  const provider = selectedProvider();
-  holder.hidden = !checklist || !provider || checklist.id !== provider.id;
-  if (holder.hidden) return;
-  const c = checklist, preset = providerPresets[provider.preset];
-  holder.append(node('h3', 'Choose models'));
+  const provider = checklistProvider();
+  if (!checklist || !provider) return;
+  const c = checklist, preset = providerPresets[provider.preset] ?? providerPresets.other;
+  // "Get models" stays an explicit button: no request is sent until it is pressed.
+  const get = node('button', c.busy ? 'Getting…' : 'Get models'); get.type = 'button'; get.id = 'getModels'; get.disabled = c.busy; get.dataset.busyLock = '1';
+  get.onclick = () => getModels(provider.id);
+  const top = node('div', null, 'row'); top.append(node('span', provider.label + ' · ' + presetName(provider.preset)), get);
+  holder.append(top, node('p', 'Get models asks the server for its list. Nothing is saved until you press Save choice.', 'providerNote'));
   const message = node('p', c.message, 'providerNote' + (c.error ? ' error' : '')); message.id = 'checklistMessage'; message.setAttribute('role', 'status');
   holder.append(message);
   if (c.busy) return;
@@ -1830,7 +1947,7 @@ function renderChecklist() {
     const visible = rows.filter(r => (!c.chatOnly || isChatItem(r) || c.picked.has(r.remoteId)) && (!needle || (r.remoteId + ' ' + r.label).toLowerCase().includes(needle)));
     const chat = rows.filter(isChatItem).length;
     counts.textContent = rows.length + ' found · ' + chat + ' chat · ' + c.picked.size + ' chosen' + (c.truncated ? ' · the list was cut at 1,000' : '');
-    advice.textContent = provider.modelMode === 'all' && chat > 50 ? 'This server has many models. "Only the ones I choose" keeps the model list short. Save choice switches to it.' : '';
+    advice.textContent = provider.modelMode !== 'all' ? '' : chat > 50 ? 'This server has many models. "Only the ones I choose" keeps the model list short. Save choice switches to it.' : 'Save choice switches this server to "Only the ones I choose".';
     list.replaceChildren();
     for (const r of visible.slice(0, c.shown)) {
       const box = document.createElement('input'); box.type = 'checkbox'; box.checked = c.picked.has(r.remoteId);
@@ -1849,7 +1966,7 @@ function renderChecklist() {
       more.onclick = () => { c.shown += 200; draw(); };
       list.append(more);
     }
-    if (!visible.length) list.append(node('p', c.listed ? 'No model matches.' : 'No models yet. Add one by name.', 'providerNote'));
+    if (!visible.length) list.append(node('p', c.listed ? 'No model matches.' : 'No models yet. Press Get models, or add one by name.', 'providerNote'));
     all.onclick = () => {
       for (const r of visible) { if (c.picked.size >= MAX_CHOSEN) break; if (!r.deprecated && !c.picked.has(r.remoteId)) c.picked.set(r.remoteId, null); }
       draw();
@@ -1860,9 +1977,10 @@ function renderChecklist() {
   none.onclick = () => { c.picked.clear(); draw(); };
   search.oninput = () => { c.search = search.value; c.shown = 200; draw(); };
   chatOnly.onchange = () => { c.chatOnly = chatOnly.checked; c.shown = 200; draw(); };
-  const tools = node('div', null, 'row'); tools.append(chatRow, all, none);
+  const pair = node('span', null, 'rowButtons'); pair.append(all, none);
+  const tools = node('div', null, 'row'); tools.append(chatRow, pair);
   // Add by name: a deployment or model the list cannot show.
-  const name = providerInput('text', '', 200); name.id = 'checklistName'; name.setAttribute('aria-label', 'Model name');
+  const name = providerInput('text', '', 200); name.id = 'checklistName'; name.setAttribute('aria-label', 'Model name'); name.placeholder = preset.azure ? 'Deployment name' : 'Model name';
   const format = document.createElement('select'); format.id = 'checklistFormat'; format.setAttribute('aria-label', 'API format');
   for (const f of preset.formats) format.append(new Option(formatNames[f], f));
   format.value = provider.defaultFormat ?? preset.formats[0]; format.hidden = preset.formats.length < 2;
@@ -1876,17 +1994,16 @@ function renderChecklist() {
     draw();
   };
   const nameRow = node('div', null, 'row'); nameRow.append(name, format, add);
-  const save = node('button', 'Save choice', 'primary'); save.type = 'button'; save.id = 'checklistSave'; save.onclick = saveChoice;
-  const close = node('button', 'Close'); close.type = 'button'; close.id = 'checklistClose';
-  close.onclick = () => { checklist = null; checklistRev++; renderChecklist(); renderProviders(); };
+  const save = node('button', 'Save choice', 'primary'); save.type = 'button'; save.id = 'checklistSave'; save.dataset.busyLock = '1'; save.onclick = saveChoice;
+  const close = node('button', wizard ? 'Skip for now' : 'Close'); close.type = 'button'; close.id = 'checklistClose';
+  close.onclick = () => modelsDialog.close();
   const buttons = node('div', null, 'providerActions'); buttons.append(save, close);
-  holder.append(counts, search, tools, advice, list, nameRow, buttons);
+  holder.append(counts, search, tools, advice, list, nameRow, busyNote(), buttons);
   draw();
 }
 function renderUrlForm() {
   const holder = $('urlForm');
   holder.replaceChildren();
-  holder.hidden = !urlForm;
   if (!urlForm) return;
   let parsed = null;
   const form = document.createElement('form');
@@ -1900,7 +2017,8 @@ function renderUrlForm() {
   const add = node('button', 'Add model', 'primary'); add.type = 'submit'; add.id = 'urlAdd'; add.disabled = true;
   const cancel = node('button', 'Cancel'); cancel.type = 'button';
   const nameRow = providerField('Model name', name, 'urlName'), keyRow = providerField('Key (optional)', key, 'urlKey');
-  const sync = () => { add.disabled = !parsed; nameRow.hidden = keyRow.hidden = !parsed; remoteRow.hidden = !parsed?.needsRemote; };
+  // Add model saves a server, so it is locked while a check or a listing runs.
+  const sync = () => { add.dataset.busyLock = parsed ? '1' : '0'; add.disabled = !parsed || modelsBusy(); nameRow.hidden = keyRow.hidden = !parsed; remoteRow.hidden = !parsed?.needsRemote; };
   url.oninput = () => { parsed = null; preview.textContent = ''; sync(); };
   check.onclick = async () => {
     parsed = null; sync();
@@ -1909,49 +2027,46 @@ function renderUrlForm() {
       const result = await app.call('parseModelURL', {url: url.value});
       parsed = result;
       if (!name.value.trim()) name.value = result.name;
-      preview.textContent = 'API format: ' + result.formatName + ' · Host: ' + result.host + ' · ' + (result.server ? 'Joins the server "' + result.server.label + '".' : 'Makes a new server: ' + result.presetName + '.') + (result.note ? ' ' + result.note : '');
+      preview.textContent = 'Found: API format ' + result.formatName + ' · Host: ' + result.host + ' · ' + (result.server ? 'Joins the server "' + result.server.label + '".' : 'Makes a new server: ' + result.presetName + '.') + (result.note ? ' ' + result.note : '');
       providerMessage('');
     } catch (error) { preview.textContent = error.message || 'This address cannot be used.'; }
     sync();
   };
-  cancel.onclick = () => { urlForm = null; renderUrlForm(); };
-  form.append(node('h3', 'Add model by URL'), node('p', 'Paste the full address of the model, for example https://my-resource.openai.azure.com/openai/v1/chat/completions. No request is sent.', 'providerNote'),
-    providerField('Model address', url, 'urlAddress'), preview, nameRow, keyRow, remoteRow, (() => { const row = node('div', null, 'providerActions'); row.append(check, add, cancel); return row; })());
+  cancel.onclick = () => modelsDialog.close();
+  form.append(node('p', 'Paste the full address of the model, for example https://my-resource.openai.azure.com/openai/v1/chat/completions. No request is sent.', 'providerNote'),
+    providerField('Model address', url, 'urlAddress'), preview, nameRow, keyRow, remoteRow, busyNote(), (() => { const row = node('div', null, 'providerActions'); row.append(check, add, cancel); return row; })());
   form.onsubmit = async event => {
     event.preventDefault();
     if (!parsed) return;
     const payload = {url: url.value, name: name.value.trim(), serverId: parsed.server?.id ?? null, remote: remote.checked, ...(key.value.trim() ? {key: key.value.trim()} : {})};
     key.value = '';
-    if (await call('addModelByURL', payload, result => { providerData = result; serverSelected = result.added.id; })) {
-      urlForm = null; providerEdit = null; modelEdit = null; checklist = null;
-      renderProviderForm(); renderModelForm(); renderChecklist(); renderUrlForm(); renderProviders();
+    if (await call('addModelByURL', payload, result => { providerData = result; })) {
+      modelsDialog.close(); renderProviders();
       await applyProviders('Added. No request was sent.');
     }
   };
   sync();
   holder.append(form);
 }
-$('addByURL').onclick = () => { providerEdit = null; providerConfirm = null; urlForm = {}; renderProviderForm(); renderUrlForm(); renderProviders(); $('urlAddress').focus(); };
-// One model of the selected server. Only a value the user changed, or one that was already saved, is written, so the listing and the built-in defaults keep working for the rest.
+$('addByURL').onclick = () => { urlForm = {}; openModelsDialog('url', $('addModels')); };
+// One model of one server. Only a value the user changed, or one that was already saved, is written, so the listing and the built-in defaults keep working for the rest.
 const thinkingLevels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 function renderModelForm() {
   const holder = $('modelForm');
   holder.replaceChildren();
-  const provider = providerData.providers.find(p => p.id === serverChoice());
-  holder.hidden = modelEdit == null || !provider;
-  if (holder.hidden) return;
-  const remoteId = modelEdit, entry = provider.models?.[remoteId] ?? {};
+  const provider = providerData.providers.find(p => p.id === modelEdit?.id);
+  if (!provider) return;
+  const remoteId = modelEdit.remoteId, entry = provider.models?.[remoteId] ?? {};
   const model = (state.models || []).find(m => m.provider === provider.id && m.remoteId === remoteId);
   const form = document.createElement('form');
   form.noValidate = true;
-  const initial = {label: entry.label ?? model?.label ?? remoteId, images: entry.images ?? model?.images ?? false, tools: entry.tools !== false, context: entry.context ?? model?.context ?? '', maxOutput: entry.maxOutput ?? '', hidden: entry.hidden === true};
+  const initial = {label: entry.label ?? model?.label ?? remoteId, images: entry.images ?? model?.images ?? false, tools: entry.tools !== false, context: entry.context ?? model?.context ?? '', maxOutput: entry.maxOutput ?? ''};
   const reasoning = entry.reasoning ?? model?.reasoning ?? null;
   const label = providerInput('text', initial.label, 80);
   const checkbox = (value, text) => { const box = document.createElement('input'); box.type = 'checkbox'; box.checked = value; const row = node('label', null, 'check'); row.append(box, node('span', text)); return [box, row]; };
   const [images, imagesRow] = checkbox(initial.images, 'This model can read images');
   const [tools, toolsRow] = checkbox(initial.tools, 'This model can use tools (turn off if the server refuses them)');
-  const [hidden, hiddenRow] = checkbox(initial.hidden, 'Hide from the model list');
-  images.id = 'modelImages'; tools.id = 'modelTools'; hidden.id = 'modelHidden';
+  images.id = 'modelImages'; tools.id = 'modelTools';
   const context = providerInput('number', String(initial.context), 9), maxOutput = providerInput('number', String(initial.maxOutput), 9);
   for (const input of [context, maxOutput]) { input.min = '256'; input.step = '1'; }
   context.min = '4096'; context.max = '2000000'; maxOutput.max = '1000000';
@@ -1980,16 +2095,46 @@ function renderModelForm() {
     levelBoxes.set(level, box); levelRow.append(row);
   }
   syncDefault(); defaultLevel.value = reasoning?.default ?? '';
+  // Check this one model; the result is shown here and in the list.
+  const checkKey = provider.id + '/' + remoteId, pill = node('span', null, 'checkPill');
+  const drawPill = () => { const r = state.modelChecks?.[checkKey], [text, tone] = r ? checkText[r.code] ?? checkText.error : ['Not checked', 'none']; pill.textContent = text + (r?.code === 'error' && r.status ? ' (HTTP ' + r.status + ')' : ''); pill.className = 'checkPill ' + tone; };
+  const check = node('button', 'Check model'); check.type = 'button'; check.id = 'modelCheck'; check.dataset.busyLock = '1';
+  check.onclick = async () => {
+    check.disabled = true; check.textContent = 'Checking…';
+    await checkModels(provider, [remoteId]);
+    // The popup may be closed, or show another form, by now.
+    if (!form.isConnected) return;
+    drawPill(); check.textContent = 'Check model'; check.disabled = modelsBusy();
+    const r = providerResults[provider.id];
+    if (r && modelsDialog.open) providerMessage(r.text, r.error === true);
+  };
+  drawPill();
+  const checkRow = node('div', null, 'row'); checkRow.append(pill, check);
   const buttons = node('div', null, 'providerActions');
-  const save = node('button', 'Save model', 'primary'); save.type = 'submit'; save.id = 'modelSave';
+  const save = node('button', 'Save model', 'primary'); save.type = 'submit'; save.id = 'modelSave'; save.dataset.busyLock = '1';
   const cancel = node('button', 'Cancel'); cancel.type = 'button';
-  cancel.onclick = () => { modelEdit = null; renderModelForm(); renderProviders(); };
-  buttons.append(save, cancel);
-  form.append(node('h3', 'Model settings'), node('p', remoteId, 'providerNote'),
+  cancel.onclick = () => modelsDialog.close();
+  // Remove from list: the same rule as Save choice. An entry with settings, or one on an "all" server, is kept as hidden; else it is deleted.
+  const remove = node('button', 'Remove from list'); remove.type = 'button'; remove.id = 'modelRemove'; remove.dataset.busyLock = '1';
+  const sure = node('button', 'Confirm remove'); sure.type = 'button'; sure.id = 'modelRemoveConfirm'; sure.dataset.busyLock = '1'; sure.hidden = true;
+  const keep = node('button', 'Keep'); keep.type = 'button'; keep.hidden = true;
+  remove.onclick = () => { remove.hidden = true; sure.hidden = keep.hidden = false; keep.focus(); };
+  keep.onclick = () => { remove.hidden = false; sure.hidden = keep.hidden = true; remove.focus(); };
+  sure.onclick = async () => {
+    const {hasKey, ...saved} = provider, models = {...saved.models}, all = (provider.modelMode ?? 'all') === 'all' && !providerPresets[provider.preset]?.azure;
+    if (all || Object.keys(entry).some(k => k !== 'added' && k !== 'format')) models[remoteId] = {...entry, hidden: true}; else delete models[remoteId];
+    if (await call('saveProvider', {...saved, models}, result => { providerData = result; })) {
+      modelsDialog.close(); renderProviders();
+      await applyProviders('Removed from the list.');
+    }
+  };
+  buttons.append(save, cancel, remove, sure, keep);
+  form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
     providerField('Name in the list', label, 'modelLabel'), imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
     providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), formatRow, limitRow,
-    node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'), hiddenRow, buttons);
+    node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'),
+    busyNote(), buttons);
   form.onsubmit = async event => {
     event.preventDefault();
     const next = {...entry};
@@ -2002,7 +2147,7 @@ function renderModelForm() {
     };
     const name = label.value.trim();
     if (!name) delete next.label; else pin('label', name, initial.label);
-    pin('images', images.checked, initial.images); pin('tools', tools.checked, initial.tools); pin('hidden', hidden.checked, initial.hidden);
+    pin('images', images.checked, initial.images); pin('tools', tools.checked, initial.tools);
     if (!whole(context, 'context', initial.context) || !whole(maxOutput, 'maxOutput', initial.maxOutput)) return;
     if (format.value !== defaultFmt) next.format = format.value; else delete next.format;
     if (limitParam.value && format.value === 'chat') next.maxOutputParam = limitParam.value; else delete next.maxOutputParam;
@@ -2011,7 +2156,7 @@ function renderModelForm() {
     else { const value = {levels, default: defaultLevel.value || null}; if ('reasoning' in entry || JSON.stringify(value) !== JSON.stringify(reasoning && {levels: reasoning.levels, default: reasoning.default ?? null})) next.reasoning = value; else delete next.reasoning; }
     const {hasKey, ...saved} = provider;
     if (await call('saveProvider', {...saved, models: {...saved.models, [remoteId]: next}}, result => { providerData = result; })) {
-      modelEdit = null; renderModelForm(); renderProviders();
+      modelsDialog.close(); renderProviders();
       await applyProviders('Model saved.');
     }
   };
@@ -2029,118 +2174,242 @@ function providerInput(type, value, max) {
   el.type = type; el.value = value; el.maxLength = max; el.autocomplete = 'off'; el.spellcheck = false;
   return el;
 }
-function renderProviderForm() {
+function selectOf(pairs, value) {
+  const select = document.createElement('select');
+  for (const [v, text] of pairs) select.append(new Option(text, v));
+  select.value = value;
+  return select;
+}
+const headerChoices = [['auto', 'Automatic'], ['bearer', 'Authorization: Bearer'], ['api-key', 'api-key'], ['x-api-key', 'x-api-key']];
+// New server wizard: 1 type tile, 2 address and key ("Test and continue" saves, sets the key, then asks for the model list), 3 choose models.
+function renderServerWizard() {
   const holder = $('providerForm');
   holder.replaceChildren();
-  holder.hidden = providerEdit == null;
-  if (providerEdit == null) return;
-  const current = providerData.providers.find(p => p.id === providerEdit);
+  if (!wizard) return;
+  if (wizard.step === 1) {
+    const group = node('div', null, 'kindTiles'); group.id = 'providerKind';
+    group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Server type');
+    const next = node('button', 'Next', 'primary'); next.type = 'button'; next.id = 'providerNext'; next.disabled = !wizard.preset;
+    const tiles = Object.entries(providerPresets).map(([id, preset]) => {
+      const tile = node('button', null, 'kindTile');
+      tile.type = 'button'; tile.dataset.preset = id; tile.setAttribute('role', 'radio');
+      tile.setAttribute('aria-checked', String(wizard.preset === id)); tile.tabIndex = (wizard.preset ?? 'openai') === id ? 0 : -1;
+      tile.append(node('strong', preset.name), node('small', preset.help));
+      tile.onclick = () => { wizard.preset = id; for (const t of tiles) { t.setAttribute('aria-checked', String(t === tile)); t.tabIndex = t === tile ? 0 : -1; } next.disabled = false; };
+      tile.ondblclick = () => next.click();
+      return tile;
+    });
+    group.append(...tiles);
+    group.onkeydown = event => {
+      const at = tiles.indexOf(document.activeElement), step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[event.key];
+      const to = at < 0 ? -1 : event.key === 'Home' ? 0 : event.key === 'End' ? tiles.length - 1 : step ? (at + step + tiles.length) % tiles.length : -1;
+      if (to < 0) return;
+      event.preventDefault(); tiles[to].focus(); tiles[to].click();
+    };
+    next.onclick = () => { if (wizard?.preset) { wizard.step = 2; openModelsDialog('wizard'); } };
+    const row = node('div', null, 'providerActions'); row.append(next);
+    holder.append(node('p', 'What kind of server is it?', 'providerNote'), group, row);
+    return;
+  }
+  const preset = providerPresets[wizard.preset], free = preset.editable === true, chat = preset.formats.filter(f => chatFormats.includes(f));
+  const saved0 = providerData.providers.find(p => p.id === wizard.id);
   const form = document.createElement('form');
   form.noValidate = true;
-  // The type is chosen when a server is added and then fixed.
-  // The preset is chosen when a server is added and then fixed.
-  const kind = document.createElement('select');
-  for (const [value, preset] of Object.entries(providerPresets)) kind.append(new Option(preset.name, value));
-  kind.value = current?.preset ?? 'ollama'; kind.disabled = !!current;
-  const label = providerInput('text', current?.label ?? '', 60);
-  const resource = providerInput('text', current?.resource ?? '', 100);
-  const url = providerInput('text', current?.baseURL ?? providerPresets[kind.value].url, 200);
-  const auth = document.createElement('select');
-  auth.append(new Option('No key', 'none'), new Option('Key', 'key'));
-  auth.value = current?.auth ?? 'none';
-  const header = document.createElement('select');
-  for (const [value, name] of [['auto', 'Automatic'], ['bearer', 'Authorization: Bearer'], ['api-key', 'api-key'], ['x-api-key', 'x-api-key']]) header.append(new Option(name, value));
-  header.value = current?.headerStyle ?? 'auto';
-  const mode = document.createElement('select');
-  mode.append(new Option('All from server', 'all'), new Option('Only the models I choose', 'chosen'));
-  let modeTouched = false;
-  mode.onchange = () => { modeTouched = true; };
-  const defaultMode = preset => preset.azure || !preset.formats.some(f => chatFormats.includes(f)) ? 'chosen' : isLoopback(preset.editable ? url.value.trim() : preset.url) ? 'all' : 'chosen';
-  mode.value = current?.modelMode ?? defaultMode(providerPresets[kind.value]);
-  const defaultFormat = document.createElement('select');
-  const remote = document.createElement('input');
-  remote.type = 'checkbox'; remote.checked = current?.remote === true;
+  const label = providerInput('text', saved0?.label ?? preset.name, 60), resource = providerInput('text', saved0?.resource ?? '', 100), url = providerInput('text', saved0?.baseURL ?? preset.url ?? '', 200);
+  const auth = selectOf([['none', 'No key'], ['key', 'Key']], saved0?.auth ?? (free && isLoopback(url.value) ? 'none' : 'key'));
+  const header = selectOf(headerChoices, saved0?.headerStyle ?? 'auto');
+  const defaultFormat = selectOf(chat.map(f => [f, formatNames[f]]), chat.includes(saved0?.defaultFormat) ? saved0.defaultFormat : chat[0] ?? '');
+  const remote = document.createElement('input'); remote.type = 'checkbox'; remote.checked = saved0?.remote === true;
   const remoteRow = node('label', null, 'check');
   remoteRow.append(remote, node('span', 'This server is on another computer. Text and screenshots will be sent to it. It must use https.'));
-  const enabled = document.createElement('input');
-  enabled.type = 'checkbox'; enabled.checked = current?.enabled !== false;
-  const enabledRow = node('label', null, 'check');
-  enabledRow.append(enabled, node('span', 'Use this server'));
-  const presetNote = node('p', null, 'providerNote'), azureNote = node('p', 'The Azure resource name is the first part of the address, for example contoso-ai in contoso-ai.openai.azure.com.', 'providerNote');
+  // The key box is write-only: it is always empty, and cleared before any request is sent.
+  const key = providerInput('password', '', 512);
+  key.placeholder = saved0?.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Paste the key';
   const resourceRow = providerField('Azure resource name', resource, 'providerResource'), urlRow = providerField('Server address', url, 'providerURL'), authRow = providerField('Key', auth, 'providerAuth');
-  const headerRow = providerField('Key header', header, 'providerHeader'), modeRow = providerField('Model list', mode, 'providerMode'), formatRow = providerField('Default API format', defaultFormat, 'providerFormat');
-  let lastKind = kind.value;
+  const keyRow = providerField('Key text', key, 'providerKey'), headerRow = providerField('Key header', header, 'providerHeader'), formatRow = providerField('Default API format', defaultFormat, 'providerFormat');
+  const keyNote = node('p', (state.demo ? 'Demo only. Use any text as a key. ' : '') + 'The key is kept on this PC, encrypted by Windows, and is never shown again.', 'keyNote');
+  const azureNote = node('p', 'Enter only the resource name, the first part of the address: contoso-ai in contoso-ai.openai.azure.com.', 'azureNote');
+  const advanced = document.createElement('details'); advanced.append(node('summary', 'Advanced'), headerRow, formatRow);
   const sync = () => {
-    const preset = providerPresets[kind.value], free = preset.editable === true, chat = preset.formats.filter(f => chatFormats.includes(f));
-    if (!current && kind.value !== lastKind) {
-      if (!label.value.trim() || Object.values(providerPresets).some(p => p.name === label.value)) label.value = preset.name;
-      url.value = preset.url ?? ''; lastKind = kind.value;
-      auth.value = free && isLoopback(url.value) ? 'none' : 'key';
-    }
-    if (!current && !modeTouched) mode.value = defaultMode(preset);
-    defaultFormat.replaceChildren(...chat.map(f => new Option(formatNames[f], f)));
-    defaultFormat.value = chat.includes(current?.defaultFormat) ? current.defaultFormat : chat[0] ?? '';
-    resourceRow.hidden = azureNote.hidden = !preset.azure;
-    urlRow.hidden = !free; authRow.hidden = headerRow.hidden = !free;
-    modeRow.hidden = !!preset.azure || !chat.length; formatRow.hidden = chat.length < 2;
+    keyRow.hidden = keyNote.hidden = free && auth.value !== 'key';
     remoteRow.hidden = !free || isLoopback(url.value.trim());
-    presetNote.textContent = preset.help;
+    headerRow.hidden = !free; formatRow.hidden = chat.length < 2;
+    advanced.hidden = headerRow.hidden && formatRow.hidden;
   };
-  url.oninput = sync; kind.onchange = sync; sync();
-  const buttons = node('div', null, 'providerActions');
-  const save = node('button', 'Save', 'primary'); save.type = 'submit';
-  const cancel = node('button', 'Cancel'); cancel.type = 'button';
-  cancel.onclick = () => { providerEdit = null; renderProviderForm(); renderProviders(); };
-  buttons.append(save, cancel);
-  form.append(node('h3', current ? 'Edit server' : 'Add server'),
-    providerField('Type', kind, 'providerKind'), presetNote, providerField('Name', label, 'providerLabel'), resourceRow, azureNote, urlRow, authRow, headerRow, modeRow, formatRow, remoteRow, enabledRow, buttons);
+  url.oninput = sync; auth.onchange = sync;
+  resourceRow.hidden = azureNote.hidden = !preset.azure; urlRow.hidden = authRow.hidden = !free;
+  sync();
+  const back = node('button', 'Back'); back.type = 'button'; back.id = 'providerBack'; back.hidden = Boolean(wizard.id);
+  back.onclick = () => { wizard.step = 1; openModelsDialog('wizard'); };
+  const save = node('button', chat.length ? 'Test and continue' : 'Test and finish', 'primary'); save.type = 'submit'; save.id = 'providerSave'; save.dataset.busyLock = '1';
+  const byName = node('button', 'Add names instead'); byName.type = 'button'; byName.id = 'providerByName'; byName.hidden = true;
+  byName.onclick = () => { const p = providerData.providers.find(x => x.id === wizard?.id); if (p) { openChecklist(p, false); openModelsDialog('choose'); } };
+  const buttons = node('div', null, 'providerActions'); buttons.append(save, byName, back);
+  form.append(node('p', preset.help, 'providerNote'), providerField('Name', label, 'providerLabel'), resourceRow, azureNote, urlRow, authRow, keyRow, keyNote, remoteRow, advanced, busyNote(), buttons);
   form.onsubmit = async event => {
     event.preventDefault();
-    const preset = providerPresets[kind.value], free = preset.editable === true;
+    const w = wizard;
+    if (!w || w.busy) return;
+    const typed = keyRow.hidden ? '' : key.value.trim();
+    key.value = '';
     const address = free ? url.value.trim() : preset.url ?? '';
     if (free && address && !isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); return; }
-    const {hasKey, ...saved} = current ?? {preset: kind.value, options: {}, models: {}};
+    const current = providerData.providers.find(p => p.id === w.id);
+    const {hasKey, ...saved} = current ?? {preset: w.preset, options: {}, models: {}};
     const name = label.value.trim() || hostOf(address) || preset.name;
-    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, enabled: enabled.checked, auth: free ? auth.value : 'key', remote: free ? !isLoopback(address) && remote.checked : true, headerStyle: free ? header.value : 'auto'};
+    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, enabled: current?.enabled ?? true, auth: free ? auth.value : 'key', remote: free ? !isLoopback(address) && remote.checked : true, headerStyle: free ? header.value : 'auto'};
     if (free) payload.baseURL = address; else delete payload.baseURL;
     if (preset.azure) payload.resource = resource.value.trim(); else delete payload.resource;
-    if (!modeRow.hidden) payload.modelMode = mode.value; else delete payload.modelMode;
+    if (!preset.azure && chat.length) payload.modelMode = current?.modelMode ?? defaultMode(preset, address); else delete payload.modelMode;
     if (defaultFormat.value) payload.defaultFormat = defaultFormat.value; else delete payload.defaultFormat;
-    if (await call('saveProvider', payload, result => { providerData = result; })) {
-      providerEdit = payload.auth === 'key' ? payload.id : null; serverSelected = payload.id; modelEdit = null;
-      renderProviderForm(); renderModelForm(); renderProviders();
-      await applyProviders('Saved.');
-    }
+    w.busy = true; save.disabled = true; byName.hidden = true;
+    try {
+      providerMessage('Saving…');
+      if (!await call('saveProvider', payload, result => { providerData = result; })) return;
+      if (wizard !== w) { void applyProviders('Saved.'); return; }
+      w.id = payload.id; back.hidden = true; renderProviders();
+      if (typed && payload.auth === 'key' && !await call('setProviderKey', {id: payload.id, key: typed}, result => { providerData = result; })) return;
+      // Closed while the key was sent: the close refreshed the list before the key was saved, so refresh once more.
+      if (wizard !== w) { void applyProviders('Saved.'); return; }
+      if (!chat.length) {
+        // Live only: test the key, then finish. No audio is sent.
+        await testProvider(payload.id);
+        const r = providerResults[payload.id];
+        if (r?.error) { if (wizard === w) providerMessage(r.text, true); return; }
+        w.applied = true;
+        if (wizard === w) modelsDialog.close();
+        await applyProviders('Saved. ' + (r?.text ?? ''));
+        return;
+      }
+      providerMessage('Saved. Asking the server for its models…');
+      let result;
+      try { result = await app.call('listServerModels', {id: payload.id}); }
+      catch (error) {
+        if (wizard !== w) return;
+        providerMessage((error.message || 'The server did not answer.') + ' Check the address and the key, then try again, or add the model names by hand.', true);
+        byName.hidden = false;
+        return;
+      }
+      if (wizard !== w) return;
+      const provider = providerData.providers.find(p => p.id === payload.id);
+      if (provider) { openChecklist(provider, true, result); openModelsDialog('choose'); }
+    } finally { w.busy = false; if (save.isConnected) save.disabled = modelsBusy(); }
   };
+  holder.append(form);
+}
+// Server settings: name, fixed type, address or resource, key (write-only), picker, Advanced, Test, Save, Remove (two steps).
+function renderServerSettings() {
+  const holder = $('providerForm');
+  holder.replaceChildren();
+  const current = providerData.providers.find(p => p.id === providerEdit);
+  if (!current) { holder.append(node('p', 'This server is no longer saved.', 'providerNote')); return; }
+  const preset = providerPresets[current.preset] ?? providerPresets.other, free = preset.editable === true, chat = preset.formats.filter(f => chatFormats.includes(f));
+  const form = document.createElement('form');
+  form.noValidate = true;
+  const label = providerInput('text', current.label ?? '', 60), resource = providerInput('text', current.resource ?? '', 100), url = providerInput('text', current.baseURL ?? preset.url ?? '', 200);
+  const auth = selectOf([['none', 'No key'], ['key', 'Key']], current.auth ?? 'none');
+  const header = selectOf(headerChoices, current.headerStyle ?? 'auto');
+  const mode = selectOf([['all', 'All from server'], ['chosen', 'Only the models I choose']], current.modelMode ?? defaultMode(preset, current.baseURL ?? ''));
+  const defaultFormat = selectOf(chat.map(f => [f, formatNames[f]]), chat.includes(current.defaultFormat) ? current.defaultFormat : chat[0] ?? '');
+  const check = (value, text) => { const box = document.createElement('input'); box.type = 'checkbox'; box.checked = value; const row = node('label', null, 'check'); row.append(box, node('span', text)); return [box, row]; };
+  const [remote, remoteRow] = check(current.remote === true, 'This server is on another computer. Text and screenshots will be sent to it. It must use https.');
+  const [enabled, enabledRow] = check(current.enabled !== false, 'Use this server');
+  // Picker only (preferences.json): the server stays configured and its models stay usable.
+  const [shown, shownRow] = check(!(state.picker?.hidden || []).includes(current.id), "Show this server's models in the chat model picker");
+  shown.id = 'providerShow'; shownRow.hidden = current.preset === 'gemini';
+  shown.onchange = async () => {
+    const next = new Set(state.picker?.hidden || []);
+    if (shown.checked) next.delete(current.id); else next.add(current.id);
+    if (!await call('setPicker', {hidden: [...next]})) shown.checked = !shown.checked;
+  };
+  const resourceRow = providerField('Azure resource name', resource, 'providerResource'), urlRow = providerField('Server address', url, 'providerURL'), authRow = providerField('Key', auth, 'providerAuth');
+  const headerRow = providerField('Key header', header, 'providerHeader'), modeRow = providerField('Model list', mode, 'providerMode'), formatRow = providerField('Default API format', defaultFormat, 'providerFormat');
+  resourceRow.hidden = !preset.azure; urlRow.hidden = authRow.hidden = headerRow.hidden = !free;
+  modeRow.hidden = !!preset.azure || !chat.length; formatRow.hidden = chat.length < 2;
+  const syncRemote = () => { remoteRow.hidden = !free || isLoopback(url.value.trim()); };
+  url.oninput = syncRemote; syncRemote();
+  const advanced = document.createElement('details'); advanced.append(node('summary', 'Advanced'), modeRow, formatRow, headerRow, remoteRow, enabledRow);
+  const fields = [node('p', 'Type: ' + presetName(current.preset) + ' (fixed)', 'providerNote'), providerField('Name', label, 'providerLabel'), resourceRow, urlRow, authRow];
+  if (current.auth === 'key') {
     // The key box is write-only: it is always empty, and cleared as soon as the key is sent.
-  if (current?.auth === 'key') {
     const key = providerInput('password', '', 512);
-    key.placeholder = current.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Paste the key';
-    const set = node('button', 'Set key'); set.type = 'button'; set.id = 'providerKeySet';
+    const set = node('button', null); set.type = 'button'; set.id = 'providerKeySet'; set.dataset.busyLock = '1';
     const clear = node('button', 'Clear key'); clear.type = 'button'; clear.id = 'providerKeyClear';
-    clear.disabled = !current.hasKey;
+    const note = node('p', null, 'keyNote'), change = node('p', 'Changing the address, resource, key type or header deletes the saved key.', 'providerNote');
+    // Set key and Clear key redraw only this part, so other edits, Advanced and the Test result stay.
+    const drawKey = () => {
+      const saved = providerData.providers.find(p => p.id === current.id)?.hasKey === true;
+      key.placeholder = saved ? 'A key is saved. Type a new one to replace it.' : 'Paste the key';
+      set.textContent = saved ? 'Replace key' : 'Set key'; clear.dataset.busyLock = saved ? '1' : '0';
+      note.textContent = (saved ? 'A key is saved.' : 'No key saved yet.') + ' It is kept on this PC, encrypted by Windows, and never shown again.';
+      change.hidden = !saved;
+      syncDialogBusy();
+    };
+    const keyDone = async text => { drawKey(); renderProviders(); key.focus(); await applyProviders(text); };
     set.onclick = async () => {
       const value = key.value.trim();
       key.value = '';
       if (!value) { providerMessage('Paste a key first.', true); return; }
-      if (await call('setProviderKey', {id: current.id, key: value}, result => { providerData = result; })) {
-        renderProviderForm(); renderProviders();
-        await applyProviders('Key saved.');
-      }
+      if (await call('setProviderKey', {id: current.id, key: value}, result => { providerData = result; })) await keyDone('Key saved.');
     };
     clear.onclick = async () => {
-      if (await call('clearProviderKey', {id: current.id}, result => { providerData = result; })) {
-        renderProviderForm(); renderProviders();
-        await applyProviders('Key removed.');
-      }
+      if (await call('clearProviderKey', {id: current.id}, result => { providerData = result; })) await keyDone('Key removed.');
     };
+    // Enter in the key box sets the key; it does not save the form.
+    key.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); set.click(); } };
     const keyRow = node('div', null, 'keyRow');
     keyRow.append(providerField('Key text', key, 'providerKey'), set, clear);
-    form.append(keyRow, node('p', 'The key is kept on this PC, encrypted by Windows, and is never shown again.'));
+    fields.push(keyRow, note, change);
+    drawKey();
   }
+  const test = node('button', providerTesting.has(current.id) ? 'Testing…' : 'Test connection', 'providerTest'); test.type = 'button'; test.disabled = providerTesting.has(current.id);
+  const result = node('p', '', 'providerResult'); result.setAttribute('role', 'status');
+  test.onclick = async () => {
+    test.disabled = true; test.textContent = 'Testing…'; result.textContent = 'Testing…'; result.classList.remove('error');
+    await testProvider(current.id);
+    const r = providerResults[current.id];
+    result.textContent = r?.text ?? ''; result.classList.toggle('error', r?.error === true);
+    test.textContent = 'Test connection'; test.disabled = false;
+  };
+  const testRow = node('div', null, 'providerActions'); testRow.append(test);
+  const save = node('button', 'Save', 'primary'); save.type = 'submit'; save.id = 'providerSave'; save.dataset.busyLock = '1';
+  const remove = node('button', 'Remove server', 'providerRemove'); remove.type = 'button'; remove.dataset.busyLock = '1';
+  const sure = node('button', 'Confirm remove', 'providerRemoveConfirm'); sure.type = 'button'; sure.dataset.busyLock = '1';
+  const keep = node('button', 'Keep'); keep.type = 'button';
+  const confirmShown = () => { const on = providerConfirm === current.id; remove.hidden = on; sure.hidden = keep.hidden = !on; };
+  remove.onclick = () => { providerConfirm = current.id; confirmShown(); keep.focus(); };
+  keep.onclick = () => { providerConfirm = null; confirmShown(); remove.focus(); };
+  sure.onclick = async () => {
+    if (await call('removeProvider', {id: current.id}, r => { providerData = r; })) {
+      delete providerResults[current.id];
+      modelsDialog.close(); renderProviders();
+      await applyProviders('Server removed.');
+    } else { providerConfirm = null; confirmShown(); }
+  };
+  confirmShown();
+  const buttons = node('div', null, 'providerActions'); buttons.append(save, remove, sure, keep);
+  form.append(...fields, shownRow, advanced, testRow, result, busyNote(), buttons);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const address = free ? url.value.trim() : preset.url ?? '';
+    if (free && address && !isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); advanced.open = true; return; }
+    const {hasKey, ...saved} = providerData.providers.find(p => p.id === current.id) ?? current;
+    const name = label.value.trim() || hostOf(address) || preset.name;
+    const payload = {...saved, label: name, enabled: enabled.checked, auth: free ? auth.value : 'key', remote: free ? !isLoopback(address) && remote.checked : true, headerStyle: free ? header.value : 'auto'};
+    if (free) payload.baseURL = address; else delete payload.baseURL;
+    if (preset.azure) payload.resource = resource.value.trim(); else delete payload.resource;
+    if (!modeRow.hidden) payload.modelMode = mode.value; else delete payload.modelMode;
+    if (defaultFormat.value) payload.defaultFormat = defaultFormat.value; else delete payload.defaultFormat;
+    if (await call('saveProvider', payload, r => { providerData = r; })) {
+      renderProviders();
+      // A server that now needs a key stays open, so the key can be pasted.
+      if (payload.auth === 'key' && !providerData.providers.find(p => p.id === payload.id)?.hasKey) { renderServerSettings(); syncDialogBusy(); $('providerKey')?.focus(); await applyProviders('Saved. Now paste the key.'); }
+      else { modelsDialog.close(); await applyProviders('Saved.'); }
+    }
+  };
   holder.append(form);
 }
-$('addProvider').onclick = () => { providerConfirm = null; urlForm = null; renderUrlForm(); providerEdit = ''; renderProviderForm(); renderProviders(); $('providerLabel').focus(); };
+$('addProvider').onclick = () => { wizard = {step: 1, preset: null, id: null}; openModelsDialog('wizard', $('addModels')); };
 // Speech servers (#25). Same pattern as the model servers; the key box is write-only.
 const sttKindNames = {'stt-openai': 'OpenAI-compatible server', 'stt-deepgram': 'Deepgram'};
 const sttDeepgramURL = 'https://api.deepgram.com/v1';
@@ -2507,7 +2776,8 @@ function renderPanel() {
   }
 }
 function placeStop() {
-  if (previewDialog.open) $('closePreview').before($('stop'));
+  if (modelsDialog.open) $('modelsDialogClose').before($('stop'));
+  else if (previewDialog.open) $('closePreview').before($('stop'));
   else if (panel.open) $('close').before($('stop'));
   else $('send').before($('stop'));
 }
@@ -2584,6 +2854,7 @@ $('settingsNav').onkeydown = event => {
 $('chooseModel').onclick = () => { panel.close(); openPanel('models'); };
 panel.onclose = () => {
   if (!panel.open) {
+    if (modelsDialog.open) modelsDialog.close();
     // Closing Preferences stops a running Check (main also stops it at its deadline, on Stop and on quit).
     if (checking.size) void app.call('stopCheck').catch(() => {});
     activePanel = null;
@@ -2592,7 +2863,7 @@ panel.onclose = () => {
   }
   placeStop();
 };
-for (const dialog of [panel, previewDialog]) dialog.onclick = event => {
+for (const dialog of [panel, modelsDialog, previewDialog]) dialog.onclick = event => {
   if (event.target !== dialog) return;
   const rect = dialog.getBoundingClientRect();
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();

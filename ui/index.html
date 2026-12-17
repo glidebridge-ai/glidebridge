@@ -166,25 +166,29 @@
                 <p>Pick the model used for new messages. Capabilities are listed in the model panel.</p>
               </div>
               <div class="setting" id="providerSettings">
-                <h3 id="providerTitle">Model servers</h3>
-                <p id="providerHelp">Use a model server on this PC (for example Ollama or LM Studio) or another Chat Completions server. Messages and screenshots go to the server you add.</p>
-                <div id="serverPane">
-                  <div id="serverSide">
-                    <div id="serverList" role="listbox" aria-label="Model servers"></div>
-                    <button id="addProvider" type="button">Add server</button>
-                    <button id="addByURL" type="button">Add model by URL</button>
-                  </div>
-                  <div id="serverDetail">
-                    <p id="providerStatus" role="status"></p>
-                    <div id="providerList"></div>
-                    <div id="providerForm" hidden></div>
-                    <div id="urlForm" hidden></div>
-                    <div id="serverTools"></div>
-                    <div id="modelChecklist" hidden></div>
-                    <div id="serverModels"></div>
-                    <div id="modelForm" hidden></div>
+                <div class="row modelsHead">
+                  <h3 id="providerTitle">Your models</h3>
+                  <div class="menuWrap">
+                    <button id="addModels" class="primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="addModelsMenu">＋ Add</button>
+                    <div id="addModelsMenu" class="menu" role="menu" aria-labelledby="addModels" hidden>
+                      <button id="addProvider" type="button" role="menuitem" tabindex="-1">New server…</button>
+                      <button id="addByURL" type="button" role="menuitem" tabindex="-1">One model by URL…</button>
+                    </div>
                   </div>
                 </div>
+                <p id="providerHelp">Use a model server on this PC (for example Ollama or LM Studio) or another Chat Completions server. Messages and screenshots go to the server you add.</p>
+                <div class="modelsFilter">
+                  <input type="text" id="serverSearch" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Search your models" aria-label="Search your models">
+                  <div class="chips" role="group" aria-label="Show models">
+                    <button type="button" data-filter="all" aria-pressed="true">All</button>
+                    <button type="button" data-filter="works" aria-pressed="false">Works</button>
+                    <button type="button" data-filter="unchecked" aria-pressed="false">Not checked</button>
+                    <button type="button" data-filter="attention" aria-pressed="false">Needs attention</button>
+                    <button type="button" data-filter="images" aria-pressed="false">Sees images</button>
+                  </div>
+                </div>
+                <p id="providerStatus" role="status"></p>
+                <div id="providerList"></div>
               </div>
               <div class="setting" id="thinkingDefaults"><p>Choose the thinking level next to the model button in the chat. Hands-free and workers use low when the model offers it.</p></div>
               <div class="setting" id="contextSetting">
@@ -441,6 +445,20 @@
         <h3 class="setting">Workers</h3>
         <div id="workers"></div>
       </section>
+    </div>
+  </dialog>
+  <dialog id="modelsDialog" aria-labelledby="modelsDialogTitle">
+    <div class="panelHead">
+      <h2 id="modelsDialogTitle"></h2>
+      <div class="spacer"></div>
+      <button id="modelsDialogClose" class="icon" type="button" aria-label="Back to Preferences" title="Close (Esc)"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    </div>
+    <p id="modelsDialogStatus" role="status"></p>
+    <div id="modelsDialogBody">
+      <div id="providerForm" hidden></div>
+      <div id="urlForm" hidden></div>
+      <div id="modelChecklist" hidden></div>
+      <div id="modelForm" hidden></div>
     </div>
   </dialog>
   <dialog id="deviceDialog" aria-labelledby="deviceTitle" aria-describedby="deviceIntro">

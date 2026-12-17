@@ -27,7 +27,7 @@ The one IPC route between Electron main and the renderer pages (chat, hands-free
 | Widget window and state | `app/main.mjs` (`startWidget`, `publishWidget`, `widgetState`); `ui/widget.js` |
 | Busy guards | `app/main.mjs` (`providerBusy`, `checkControl`, `deviceAllowedWhileChecking`) |
 | Global Stop shortcut | `app/main.mjs` (`registerStop`, `hotkeyChoices`, `defaultHotkey`) |
-| Preferences and Models page | `ui/index.html` (`settingsPanel`, `sec-models`); `ui/ui.js` (`renderModels`, `renderServerCard`, `renderServerTools`, `checkModels`, `openChecklist`) |
+| Preferences and Models page | `ui/index.html` (`settingsPanel`, `sec-models`, `modelsDialog`); `ui/ui.js` (`renderModels`, `renderProviders`, `renderGroupRows`, `groupMenu`, `openModelsDialog`, `renderServerWizard`, `renderServerSettings`, `renderChecklist`, `renderUrlForm`, `renderModelForm`, `checkModels`, `openChecklist`) |
 | Diagram drawing | `app/diagram.mjs` (`DiagramRenderer`); `ui/diagram.js` (`renderDiagram`) |
 | Device check page | `ui/device.js` (`mountDeviceCheck`) |
 
@@ -78,9 +78,14 @@ The one IPC route between Electron main and the renderer pages (chat, hands-free
 - **Write-only keys.** No request returns a key; state carries only `hasKey`. Key inputs are never prefilled. `setProviderKey` and `setSttKey` take a key from the page. They and `clearProviderKey`/`clearSttKey` return only a public view (`publicView`).
 - **Preferences.** `settingsPanel` has five tabs: General, Models, Voice, Desktop, Privacy & diagnostics (`sec-*` sections). The settings panel is sized by the `#panel[data-view=settings]` rule in `ui/style.css`.
 - **Models page.**
-  - It is two panes: a server list, and a per-server card with its model form.
-  - The server model checklist has search and a Check button. A running Check shows "Stop check".
-  - The picker (`renderModels`) has search, groups, and a show/hide tick per model or group.
+  - "Models first" (C+): one column. Under the Active model row, `#providerList` (`renderProviders`) has one `section.serverGroup` (`data-group`) per server, ChatGPT first. `#serverSearch` and the filter chips (`data-filter`, `modelFilters`) narrow the rows. There is no `#serverPane` and no inline form in the page.
+  - Group head (`groupHead`): status dot, name, kind · key state, and a ⋯ menu (`groupMenu`: Choose models…, Check models, Stop check while it runs, Server settings…). ChatGPT has no menu and shows "from your ChatGPT plan". An empty group shows "No models yet." with Choose models (Azure: Add deployment names).
+  - Model rows (`renderGroupRows`): picker switch, status dot, name and abilities, Check pill, ⚙ Model settings (not for ChatGPT). The switch calls `setPicker({models})` (picker only, preferences.json). It never sets `providers.json` `hidden`, so routing does not change and no refresh runs.
+  - The ＋ Add menu (`#addModels`, `#addModelsMenu`) has New server… (`#addProvider`) and One model by URL… (`#addByURL`). Menus use `wireMenu`: arrow keys, Home/End; Escape closes only the menu.
+  - Every form is a popup in one native `<dialog id="modelsDialog">` (`openModelsDialog(kind, opener)`; kinds in `dialogKinds`: `wizard`, `settings`, `url`, `choose`, `model`). `#modelsDialogBody` holds `#providerForm`, `#urlForm`, `#modelChecklist` and `#modelForm`; only one is shown. Status text goes to `#modelsDialogStatus` while it is open (`providerMessage`). The popup is drawn only when it opens or after its own actions, never from a state push. Escape closes only the popup; focus goes back to the opener.
+  - New server wizard (`renderServerWizard`): type tiles → address/key (Azure: resource name only) → "Test and continue" (save, set key, `listServerModels`) → Choose models or "Skip for now". Server settings (`renderServerSettings`): name, fixed type, address or resource, write-only key, picker tick (`setPicker({hidden})`), Advanced `<details>` (model list mode, default format, key header, remote, Use this server), Test connection, Save, two-step Remove.
+  - Choose models (`renderChecklist`) sends no request until "Get models" is pressed. Server edits in the popup are disabled while a Check or listing runs (`syncDialogBusy`, `data-busy-lock`).
+  - The picker (`renderModels`) has search, groups, a show/hide tick per group (`picker.hidden`) and a Manage link (`pendingGroup`, `focusGroup`). It leaves out models in `picker.models`, but always keeps the active model.
   - Live model and voice selects list the format's names, then "Other…" with a text box (`ui/index.html` `liveModelOther`, `liveVoiceOther`).
 - **State-driven redraw.** `ui/ui.js` rebuilds a part only when its signature (a `JSON.stringify` of its inputs) changes. Add every new input to the signature.
 

@@ -163,7 +163,7 @@ test('ui.js: the checklist and the URL form exist, use textContent only, and cal
   const block=ui.slice(ui.indexOf('// Model servers (#17)'),ui.indexOf('function renderSessions()'));
   assert.doesNotMatch(block,/innerHTML|insertAdjacentHTML/);
   for(const call of ["'listServerModels'","'parseModelURL'","'addModelByURL'"])assert.ok(block.includes(call),call);
-  for(const id of ['modelChecklist','urlForm','serverTools','addByURL'])assert.ok(html.includes('id="'+id+'"'),id);
+  for(const id of ['modelChecklist','urlForm','modelsDialog','addByURL'])assert.ok(html.includes('id="'+id+'"'),id);
   const main=readFileSync(new URL('../app/main.mjs',import.meta.url),'utf8');
   for(const name of ['listServerModels','parseModelURL','addModelByURL'])assert.ok(main.includes("case '"+name+"'"),name);
 });

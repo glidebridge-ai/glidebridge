@@ -161,7 +161,9 @@ try {
   assert.equal(await visible(),'sec-general');
   await nav('Home');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'tab-general');
-  assert.deepEqual(await page.evaluate(()=>['providerList','providerForm','sttForm'].map(id=>document.getElementById(id).children.length)),[0,0,0]);
+  // The ChatGPT group is always drawn in #providerList; the popup forms stay empty.
+  const [providerGroups,...forms]=await page.evaluate(()=>['providerList','providerForm','sttForm'].map(id=>document.getElementById(id).children.length));
+  assert.ok(providerGroups>=1);assert.deepEqual(forms,[0,0]);
   await q('tab-models').click();
   await q('threshold').fill('100');
   await click('save');

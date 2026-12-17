@@ -181,7 +181,6 @@ dl div {padding:10px; background:var(--subtle); border-radius:9px; overflow-wrap
 dt {color:var(--muted); font-size:12px}
 dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #workers .row {margin-top:7px; padding-top:7px; border-top:1px solid var(--line); font-size:13px; font-weight:400; overflow-wrap:anywhere}
-@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   .starters {gap:6px}
   .starters button {padding:8px 10px; font-size:12px}
@@ -263,7 +262,6 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 .choiceList button span {flex:1; min-width:0; overflow-wrap:anywhere}
 .choiceList small {display:block; color:var(--muted); font-size:12px; font-weight:400; margin-top:4px}
 #panelBody #voiceFallback {margin-top:14px; padding:10px 12px; border-radius:9px; background:var(--subtle)}
-@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   #model {padding-inline:5px; flex:0 1 auto}
   .actions>.spacer {min-width:0}
@@ -307,29 +305,18 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #settingsFooter {grid-column:2; display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:10px 22px; border-top:1px solid var(--line)}
 #saveStatus {flex:1; min-width:0; font-size:13px; color:var(--muted); overflow-wrap:anywhere}
 #settingsFooter #save {margin:0}
-#providerList:empty,#sttList:empty,#serverModels:empty {display:none}
-#serverPane {display:grid; grid-template-columns:260px minmax(0,1fr); gap:16px; margin-top:10px; align-items:start}
-#serverSide {display:flex; flex-direction:column; gap:8px; min-width:0}
-#serverDetail {min-width:0}
-#serverList {display:flex; flex-direction:column; gap:4px}
-#serverList button {display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; text-align:left; padding:8px 10px; border:1px solid transparent; background:transparent}
-#serverList button[aria-selected=true] {background:var(--blue); color:var(--bright); border-color:var(--line)}
-#serverList .serverName {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-#serverDetail #providerList .providerCard {margin-top:0}
-#serverModels {margin-top:10px; display:flex; flex-direction:column; gap:6px}
-.modelRow {display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--surface)}
-.modelRow .modelName {min-width:0; overflow-wrap:anywhere; font-size:13px}
+#providerList:empty,#sttList:empty {display:none}
+.modelRow {display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:9px}
+.modelRow:hover {background:var(--subtle)}
+.modelRow .modelName {flex:1; min-width:0; overflow-wrap:anywhere; font-size:13px}
 .modelRow .modelName small {display:block; color:var(--muted)}
-#modelChecklist,#urlForm {margin-top:10px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
-#serverTools {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px}
-#serverTools:empty {display:none}
+.modelRow .checkPill {flex:none; max-width:40%; text-align:right}
 #modelChecklist .field,#urlForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
 #modelChecklist input[type=text],#urlForm input[type=text],#urlForm input[type=password] {width:100%}
 #modelChecklist .check,#urlForm .check {display:flex; align-items:flex-start; gap:8px; margin-top:6px; font-size:13px}
 #modelChecklist .checkList {max-height:320px; overflow:auto; margin-top:8px}
 #modelChecklist .providerNote,#urlForm .providerNote {margin-top:8px; font-size:12px; color:var(--muted)}
 #modelChecklist .row,#urlForm .row {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px}
-#modelForm {margin-top:6px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
 #modelForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
 #modelForm input[type=text],#modelForm input[type=number] {width:100%}
 #modelForm select {width:auto; align-self:flex-start}
@@ -345,7 +332,6 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 .providerPill.warn,.providerPill.bad {background:var(--caution); color:var(--alert)}
 #panelBody p.error,.providerError {color:var(--alert)}
 .providerActions {display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
-#providerForm,
 #sttForm {margin-top:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
 #providerForm .field,
 #sttForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
@@ -361,7 +347,6 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #sttForm .keyRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:12px}
 #providerForm .keyRow .field,
 #sttForm .keyRow .field {flex:1 1 220px; margin-top:0}
-@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   #settingsLayout {grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto}
   #settingsNav {grid-row:1; flex-direction:row; border-right:0; border-bottom:1px solid var(--line); padding:8px 12px}
@@ -525,7 +510,6 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
   #handsfreeLabel,#liveLabel {display:inline}
   #microphone {width:38px}
 }
-@media(max-width:900px) {#serverPane {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:610px) {
   #composeHint {display:none}
 }
@@ -629,9 +613,9 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 .sourceRef:hover,.sourceRef:focus-visible { background:var(--hover); }
 
 .checkPill {display:block; font-size:12px}
+.checkPill.none {color:var(--muted)}
 .checkPill.ok {color:var(--ok, #2e7d32)}
-.checkPill.warn {color:var(--warn, #b26a00)}
-.checkPill.bad {color:var(--bad, #c62828)}
+.checkPill.warn,.checkPill.bad {color:var(--alert)}
 
 #modelSearch {width:100%; margin-top:10px}
 .pickGroup, .pickHidden {margin-top:14px}
@@ -643,3 +627,72 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 .pickTick {display:inline-flex; align-items:center; gap:5px; font-size:12px; margin-left:auto}
 #models .pickTick span {flex:none}
 .pickHidden summary {cursor:pointer; font-size:13px}
+
+/* Preferences, Models: one list grouped by server; forms open in #modelsDialog above Preferences. */
+.modelsHead {align-items:center}
+.menuWrap {position:relative; flex:none}
+.menu {position:absolute; right:0; top:calc(100% + 4px); z-index:5; display:flex; flex-direction:column; min-width:210px; max-width:300px; padding:5px; border:1px solid var(--line); border-radius:10px; background:var(--surface); box-shadow:var(--shadow)}
+.menuList {display:flex; flex-direction:column}
+.menu[hidden] {display:none}
+.menu [role=menuitem] {justify-content:flex-start; text-align:left; width:100%; padding:7px 10px; border:0; background:transparent; font-size:13px; font-weight:500}
+.menu [role=menuitem]:hover,.menu [role=menuitem]:focus-visible {background:var(--blue); color:var(--bright)}
+.menu [role=menuitem]:disabled {color:var(--muted); background:transparent}
+.menuHint {display:block; padding:2px 10px 6px; font-size:11px; color:var(--muted); line-height:1.4}
+.menuButton {padding:3px 9px; font-size:15px; line-height:1}
+.modelsFilter {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px}
+#serverSearch {flex:1 1 200px; min-width:0}
+.chips {display:flex; flex-wrap:wrap; gap:5px}
+.chips button {padding:4px 10px; border-radius:999px; font-size:12px; font-weight:500}
+.chips button[aria-pressed=true] {background:var(--blue); color:var(--bright); border-color:var(--bright)}
+#providerList {display:flex; flex-direction:column; gap:10px; margin-top:12px}
+.serverGroup {border:1px solid var(--line); border-radius:12px; background:var(--surface); padding:4px 6px 6px}
+.groupHead {display:flex; align-items:center; gap:10px; padding:4px 6px}
+.groupTitle {flex:1; min-width:0}
+.groupName {margin:0; font-size:14px; line-height:1.35; font-weight:650; overflow-wrap:anywhere}
+.groupName:focus-visible {outline:2px solid var(--bright); outline-offset:2px; border-radius:4px}
+.groupHead .groupTitle small {display:block; font-size:12px; color:var(--muted); overflow-wrap:anywhere}
+.groupRows {display:flex; flex-direction:column}
+.serverGroup .providerError,.serverGroup .providerResult {margin:0 6px 4px; font-size:12px}
+.providerResult {color:var(--muted)}
+.providerResult.error {color:var(--alert)}
+.groupEmpty {padding:6px 8px; font-size:13px; color:var(--muted)}
+.linkButton {display:inline; padding:0; border:0; background:transparent; color:var(--bright); font-size:inherit; font-weight:600; text-decoration:underline}
+.linkButton:hover {background:transparent; color:var(--bright)}
+.statusDot {flex:none; width:8px; height:8px; border-radius:50%; background:var(--line)}
+.statusDot.ok {background:var(--ok, #2e7d32)}
+.statusDot.warn {background:transparent; border:2px solid var(--alert)}
+.statusDot.bad {background:var(--alert)}
+.pickSwitch {flex:none; position:relative; width:30px; height:17px; padding:0; border-radius:999px; border:1px solid var(--line); background:var(--subtle)}
+.pickSwitch::after {content:''; position:absolute; top:2px; left:2px; width:11px; height:11px; border-radius:50%; background:var(--muted); transition:left .12s}
+.pickSwitch[aria-checked=true] {background:var(--accent); border-color:var(--accent)}
+.pickSwitch[aria-checked=true]::after {left:15px; background:white}
+.pickSwitch:hover {box-shadow:none; border-color:var(--bright)}
+.pickSwitch[aria-checked=true]:hover {background:var(--accent)}
+.pickSwitch:disabled {opacity:.45; cursor:not-allowed}
+.modelEditButton {flex:none; padding:3px 7px; font-size:14px; line-height:1}
+.modelWarn {color:var(--alert) !important}
+#modelsDialog {width:min(560px,100% - 26px)}
+#modelsDialog.wide {width:min(760px,100% - 26px)}
+body:has(#modelsDialog[open]) #panel::backdrop {background:none; backdrop-filter:none}
+#modelsDialogStatus {flex:none; margin:0; padding:9px 22px; font-size:13px; background:var(--blue); color:var(--text); overflow-wrap:anywhere}
+#modelsDialogStatus:empty {display:none}
+#modelsDialogStatus.error {background:var(--caution); color:var(--alert)}
+#modelsDialogBody {overflow:auto; padding:16px 22px 20px}
+#modelsDialogBody p {font-size:13px; line-height:1.55; color:var(--muted); margin-top:6px}
+#modelsDialogBody p.error,#modelsDialogBody .providerError {color:var(--alert)}
+#modelsDialogBody .busyHint {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:12px; padding:8px 11px; border-radius:10px; background:var(--caution)}
+#modelsDialogBody .busyHint p {margin:0; flex:1; color:var(--alert)}
+#modelsDialogBody .row {flex-wrap:wrap; margin-top:12px}
+#modelsDialog input[type=checkbox] {accent-color:var(--accent)}
+#modelChecklist .row {justify-content:flex-start}
+#modelChecklist .row .check {margin-top:0}
+.rowButtons {display:flex; gap:6px; margin-left:auto}
+#checklistName {flex:1 1 200px; width:auto; min-width:0}
+#modelChecklist select {flex:none; width:auto; min-width:180px}
+.kindTiles {display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; margin-top:10px}
+.kindTile {flex-direction:column; align-items:flex-start; text-align:left; gap:2px; padding:10px 12px; border-radius:10px; font-size:13px}
+.kindTile small {font-size:11px; color:var(--muted); font-weight:400}
+.kindTile[aria-checked=true] {background:var(--blue); color:var(--bright); border-color:var(--bright)}
+#modelsDialogBody details {margin-top:12px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--subtle); color:var(--text)}
+#modelsDialogBody details summary {font-size:13px; font-weight:600}
+.providerRemoveConfirm {background:var(--caution); color:var(--alert); border-color:var(--alert)}

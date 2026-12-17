@@ -40,11 +40,28 @@ test('picker: preferences.json is read with known values only',async t=>{
   const a=await make(t,root,{picker:{hidden:['ok-1','BAD ID','ok-1',7,...Array.from({length:40},(_,i)=>'s'+i)],recent:['a/b','x y','a/b',...Array.from({length:9},(_,i)=>'m'+i)]}});
   assert.equal(a.state.picker.hidden.length,32);assert.equal(a.state.picker.hidden[0],'ok-1');assert.ok(!a.state.picker.hidden.includes('BAD ID'));
   assert.equal(a.state.picker.recent.length,5);assert.deepEqual(a.state.picker.recent.slice(0,2),['a/b','m0']);
-  const b=await make(t,temp(t),{picker:'nope'});assert.deepEqual(b.state.picker,{hidden:[],recent:[]});
+  const b=await make(t,temp(t),{picker:'nope'});assert.deepEqual(b.state.picker,{hidden:[],models:[],recent:[]});
   // Recent takes the same ids as the model list: a bare ChatGPT id or serverId/remoteId with any printable model-name characters.
   const w=await make(t,temp(t),{picker:{recent:['gw/meta-llama/Llama-3@latest+q4=x~1','gpt-5','bad id','x'.repeat(234),'gw/'+'m'.repeat(200)]}});
   assert.deepEqual(w.state.picker.recent,['gw/meta-llama/Llama-3@latest+q4=x~1','gpt-5','gw/'+'m'.repeat(200)]);
   const c=temp(t);await make(t,c);assert.ok(!existsSync(join(c,'preferences.json'))||saved(c).picker===undefined,'empty picker is not written');
+});
+
+test('picker: hidden models are saved, de-duplicated, capped and validated; hidden servers stay as they are',async t=>{
+  const root=temp(t),a=await make(t,root);
+  assert.deepEqual(a.state.picker.models,[]);
+  a.setPicker({hidden:['one']});a.setPicker({models:['gpt-5','gw/meta-llama/Llama-3@latest','gpt-5']});
+  assert.deepEqual(a.state.picker.models,['gpt-5','gw/meta-llama/Llama-3@latest']);assert.deepEqual(a.state.picker.hidden,['one']);
+  assert.deepEqual(saved(root).picker.models,['gpt-5','gw/meta-llama/Llama-3@latest']);assert.deepEqual(saved(root).picker.hidden,['one']);
+  a.setPicker({hidden:[]});assert.deepEqual(a.state.picker.models,['gpt-5','gw/meta-llama/Llama-3@latest']);
+  assert.throws(()=>a.setPicker({models:'x'}),/Choose up to 500 models/);
+  assert.throws(()=>a.setPicker({models:['bad id']}),/Choose up to 500 models/);
+  assert.throws(()=>a.setPicker({models:Array.from({length:501},(_,i)=>'m'+i)}),/Choose up to 500 models/);
+  assert.throws(()=>a.setPicker({}),/Choose up to 32/);
+  a.setPicker({models:[]});a.setPicker({hidden:[]});assert.equal(saved(root).picker?.models?.length??0,0);
+  // From preferences.json: bad ids are dropped, duplicates removed, capped at 500.
+  const b=await make(t,temp(t),{picker:{models:['a/b','bad id','a/b',7,'x'.repeat(234),...Array.from({length:600},(_,i)=>'m'+i)]}});
+  assert.equal(b.state.picker.models.length,500);assert.equal(b.state.picker.models[0],'a/b');assert.ok(!b.state.picker.models.includes('bad id'));
 });
 
 test('picker: the request case exists and the widget allowlist is unchanged',()=>{
