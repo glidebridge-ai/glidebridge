@@ -83,6 +83,17 @@ test('chat completions: request mapping, streamed text and tool calls, usage and
   assert.equal(traced[0].reasoning.effort,'low');assert.deepEqual(traced[1][0],result.usage);
 });
 
+test('chat completions: the per-model reply limit wins over the server default',async()=>{
+  const bodies=[];
+  const fetch=async(url,init)=>{bodies.push(JSON.parse(init.body));return sse([delta({content:'ok'},'stop')]);};
+  const run=over=>createChatCompletions({config:config(over),fetch}).run({model:'m',input:[{role:'user',content:'x'}]});
+  await run();
+  await run({options:{streamUsage:true,midSystem:'user',maxTokensParam:'max_completion_tokens',maxTokens:900}});
+  await run({options:{streamUsage:true,midSystem:'user',maxTokensParam:'max_completion_tokens',maxTokens:900},models:{m:{maxOutput:2000}}});
+  await run({models:{m:{maxOutput:3000}}});
+  assert.deepEqual(bodies.map(b=>[b.max_tokens,b.max_completion_tokens]),[[undefined,undefined],[undefined,900],[undefined,2000],[3000,undefined]]);
+});
+
 test('chat completions: a thinking level is sent only when the model declares it',async()=>{
   const bodies=[];
   const fetch=async(url,init)=>{bodies.push(JSON.parse(init.body));return sse([delta({content:'ok'},'stop')]);};
@@ -306,4 +317,5 @@ test('the Models section builds provider DOM without innerHTML and never fills t
   assert.doesNotMatch(block,/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   assert.match(block,/providerInput\('password', '', 512\)/,'the key box starts empty');
   assert.doesNotMatch(block,/\.key\b[^;\n]*=\s*(current|provider)/);
+  for(const name of ['renderServerList','renderServerCard','renderServerModels','renderModelForm'])assert.match(block,new RegExp('function '+name+'\\('),name+' exists');
 });

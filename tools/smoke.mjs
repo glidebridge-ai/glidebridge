@@ -113,7 +113,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await sections(),'sec-models');
   assert.equal(await run('document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")'),true);
   // Model servers (#17): the demo server card shows up without a key; the key box is write-only; Test shows a result; the model then joins the list.
-  await until(()=>run('document.querySelectorAll("#providerList .providerCard").length===1'),'demo server card');
+  await until(()=>run('document.querySelectorAll("#providerList .providerCard").length===1&&document.querySelector("#providerList .providerCard").textContent.includes("Demo server")'),'demo server card');
   assert.equal(await run('(()=>{const t=document.querySelector("#providerList .providerCard").textContent;return t.includes("Demo server")&&t.includes("127.0.0.1:11434")&&t.includes("Key needed")&&t.includes("No key saved yet")})()'),true);
   assert.equal(agent.state.models.some(m=>m.provider==='demo-server'),false,'no model from a server without its key');
   await queryClick('#providerList .providerEditButton');
@@ -130,6 +130,22 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('document.querySelector("#providerList .providerResult")?.textContent.includes("1 model found")'),'test result');
   assert.equal(await run('document.getElementById("providerKey").placeholder.includes("saved")&&document.getElementById("providerKey").value===""'),true);
   await screen('prefs-models-servers');
+  // Two panes (P1): the server list on the left, the chosen server and its models on the right; ChatGPT is a read-only row.
+  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#serverList [role=option]")].map(b=>b.querySelector(".serverName").textContent.split(" ")[0]+":"+b.getAttribute("aria-selected")),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["ChatGPT:false","Demo:true"],true]');
+  await queryClick('#serverList [data-server=chatgpt]');
+  await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("You sign in with ChatGPT")&&!document.querySelector("#serverModels .modelEditButton")'),'ChatGPT row selected, no model edit');
+  await queryClick('#serverList [data-server=demo-server]');
+  await until(()=>run('document.querySelector("#providerList .providerCard").textContent.includes("Demo server")&&document.querySelectorAll("#serverModels .modelRow").length===1'),'demo server selected with one model row');
+  // The per-model form (P1): only a changed value is saved; the new name shows in the picker after the refresh.
+  await queryClick('#serverModels .modelEditButton');
+  await until(()=>run('!document.getElementById("modelForm").hidden&&document.getElementById("modelLabel").value==="Demo Chat"&&document.getElementById("modelContext").value==="32768"'),'model form open with the saved values');
+  assert.equal(await run('JSON.stringify([document.getElementById("modelTools").checked,document.getElementById("modelLevel-low").checked,document.getElementById("modelHidden").checked,document.getElementById("modelForm").previousElementSibling.classList.contains("modelRow")])'),'[true,false,false,true]');
+  await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Renamed";})()');
+  await click('modelSave');
+  await until(()=>agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Renamed'),'renamed model listed');
+  // The model panel draws only while it is open, so draw it by hand here.
+  await until(()=>run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'new name in the picker');
+  assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v.providers[0].models["demo-chat"]))'),'{"label":"Demo Chat Renamed","context":32768}','only the changed value is added');
   // Adding a server offers the two key-only cloud types with a fixed address.
   await run('document.getElementById("addProvider").click()');
   assert.equal(await run('[...document.getElementById("providerKind").options].map(o=>o.value).join()'),'openai-chat,openai-responses,anthropic,gemini');

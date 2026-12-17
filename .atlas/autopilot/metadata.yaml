@@ -1,0 +1,233 @@
+version: 1.0
+generated_by: IGT Project Bootstrapper
+project:
+  name: Glidebridge
+  has_submodules: false
+  root_path: .
+  checkpoint_mode: per-batch       # per-batch | per-unit | per-phase
+unavailable_units: []
+units:
+  - id: main
+    path: .
+    type: main
+    sub_projects:
+      - name: Main process and agent loop
+        path: app
+      - name: Model providers
+        path: app/providers
+      - name: Renderer and widget
+        path: ui
+      - name: Native C# helpers
+        path: native
+      - name: Tests, demo and smoke
+        path: tests
+      - name: Release tooling
+        path: tools
+      - name: Vendored ChatGPT DevKit (noncommercial)
+        path: vendor/siwc
+    existing:
+      copilot_instructions: existing-partial   # accurate but ~4.5k tokens (over ~3k); empty Instruction Index
+      instructions_dir: new
+      skills_dir: new
+      agents_entry: keep
+      claude_entry: keep
+    copilot_instruction:
+      id: project-root
+      path: .github/copilot-instructions.md
+      description: Slim the root to a ~3k-token map; move area detail (table cells, Conventions details) into the scoped files below; fill the Instruction Index; keep the PR-review note.
+      depends_on: [native-helpers, telemetry-privacy, testing-demo, desktop-actions, model-providers, voice-speech, agent-loop, live-mode, renderer-ipc, release-packaging]
+      action: update
+      progress: not-started
+      write_mode: planner
+      last_worker: null
+    instructions:
+      # ---- Batch 1: cross-cutting foundations ----
+      - id: native-helpers
+        name: Native C# Helpers
+        path: .github/instructions/native-helpers.instructions.md
+        apply_to: "native/**,tests/*.cs"
+        includes: [native, tests]
+        description: Add-Type loading, C# 5 only, resident child protocols (GBDESK01, GBTTS01, GBPLAY01), packaged vs repo native folder, manual csc/mcs compile checks, unused Voice.cs.
+        priority: 1
+        depends_on: []
+        relationship: {consumed_by: [desktop-actions, voice-speech, live-mode]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: telemetry-privacy
+        name: Diagnostics, Trace and Local Data
+        path: .github/instructions/telemetry-privacy.instructions.md
+        apply_to: "app/{diag,trace,usage,turn-timing,managed-root}.mjs"
+        includes: [app]
+        description: Diag stages and allowlists (counts only, never text/audio/keys), opt-in request trace and its route/slug allowlist, usage ledger, turn timing, profile folders and managedRoot; how to add a stage or route.
+        priority: 1
+        depends_on: []
+        relationship: {consumed_by: [model-providers, voice-speech, live-mode, agent-loop]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: testing-demo
+        name: Tests, Demo Adapters and Smoke
+        path: .github/instructions/testing-demo.instructions.md
+        apply_to: "tests/**,app/demo.mjs,tools/smoke.mjs"
+        includes: [tests, app, tools]
+        description: node --test layout, fake fetch/WebSocket/speaker/windows adapters, demo adapters and profiles, smoke flow and --migrated, skip-gated real tests, passive-only rule on a real PC, known flaky check, Node 24 requirement.
+        priority: 1
+        depends_on: []
+        relationship: {consumed_by: [all]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      # ---- Batch 2: feature areas ----
+      - id: desktop-actions
+        name: Desktop Actions and Guards
+        path: .github/instructions/desktop-actions.instructions.md
+        apply_to: "app/{windows,desktop-host,batch,step-stream,device-desktop}.mjs"
+        includes: [app]
+        description: Windows adapter and resident DesktopHost, capture/elements, validateBatch/batchChecker/runBatch/runSteps/stepFeed, user takeover, agent cursor restore, dispatch-unverified and never-retry, streamed steps (opt-in).
+        priority: 2
+        depends_on: [native-helpers, telemetry-privacy, testing-demo]
+        relationship: {consumed_by: [agent-loop, live-mode]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: model-providers
+        name: Model Providers and Routing
+        path: .github/instructions/model-providers.instructions.md
+        apply_to: "app/provider.mjs,app/providers/**,app/capabilities.json,app/reasoning.mjs,vendor/siwc/**"
+        includes: [app, app/providers, vendor/siwc]
+        description: createProvider + vendor/siwc (license, MODIFIED BY GLIDEBRIDGE), router and id scheme, ProviderSettings and write-only keys, endpoint rules, adapter contract (run/onToolDelta/carry), kinds and capabilities.json, thinking levels, error mapping without server text.
+        priority: 2
+        depends_on: [telemetry-privacy, testing-demo]
+        relationship: {consumed_by: [agent-loop, live-mode, voice-speech]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: voice-speech
+        name: Voice, Speech Servers and Spoken Replies
+        path: .github/instructions/voice-speech.instructions.md
+        apply_to: "app/{voice,voice-worker,speech-queue,speech-out,stt,device-check}.mjs,native/whisper/**"
+        includes: [app, native]
+        description: Mic capture and voice detection, resident whisper decoder and pinned payload, speech tuning, STT servers with no silent fallback, spoken replies and mic gate, device check rehearsal.
+        priority: 2
+        depends_on: [native-helpers, model-providers, telemetry-privacy, testing-demo]
+        relationship: {consumed_by: [live-mode, agent-loop]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      # ---- Batch 3: integrators ----
+      - id: agent-loop
+        name: Agent Loop, Tools and Context
+        path: .github/instructions/agent-loop.instructions.md
+        apply_to: "app/{engine,tools,context,history,media,sessions,attachments,skills}.mjs"
+        includes: [app]
+        description: Assistant turn loop, tool decode and plan rules, retries (web search, thinking) and when retry is forbidden, workers, ask, steering/stop, hands-free modes, system prompt rules in tools.mjs, compaction/history/carry, media store, chats and skills.
+        priority: 3
+        depends_on: [desktop-actions, model-providers, voice-speech, telemetry-privacy]
+        relationship: {consumed_by: [renderer-ipc, live-mode]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: live-mode
+        name: Live Voice Mode
+        path: .github/instructions/live-mode.instructions.md
+        apply_to: "app/{live,live-audio,speaker}.mjs,app/providers/{openai-realtime,gemini-live}.mjs"
+        includes: [app, app/providers]
+        description: LiveSession lifecycle and limits, OpenAI Realtime and Gemini Live event mapping, speaker/Play.cs, barge-in, tool calls through decode/runBatch, stop order, no reconnect/replay/fallback, unverified real-key points.
+        priority: 3
+        depends_on: [voice-speech, model-providers, desktop-actions, native-helpers]
+        relationship: {extends: [agent-loop]}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: renderer-ipc
+        name: Renderer, Widget and IPC
+        path: .github/instructions/renderer-ipc.instructions.md
+        apply_to: "ui/**,app/preload.cjs,app/main.mjs"
+        includes: [ui, app]
+        description: request() switch and sender checks, adding a renderer call, busy guards, widget allowlist, Preferences sections, textContent-only DOM, write-only key inputs, state push, global Stop shortcut, window/permission hardening.
+        priority: 3
+        depends_on: [agent-loop, testing-demo]
+        relationship: {}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      # ---- Batch 4: release ----
+      - id: release-packaging
+        name: Build, Release and CI
+        path: .github/instructions/release-packaging.instructions.md
+        apply_to: "tools/**,.github/workflows/**,package.json"
+        includes: [tools, .github/workflows]
+        description: electron-builder packaging, NSIS installer, verify-package and source-release file lists, release.py, pinned and hash-checked inputs (windows-inputs.py), whisper payload restore, CI jobs and draft releases, install.ps1.
+        priority: 4
+        depends_on: [native-helpers, testing-demo]
+        relationship: {}
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+    entrypoints:
+      - id: codex-entry
+        path: AGENTS.md
+        depends_on: [project-root]
+        action: keep
+        progress: not-started
+        write_mode: planner
+        last_worker: null
+      - id: claude-entry
+        path: CLAUDE.md
+        depends_on: [project-root]
+        action: keep
+        progress: not-started
+        write_mode: planner
+        last_worker: null
+    skills:
+      # Proposed only; generated after the instruction phase if approved.
+      - id: validate-change
+        name: validate-change
+        path: .github/skills/validate-change/SKILL.md
+        triggers: [validate, run tests, before commit, check my change]
+        description: "Use when: a code change is ready to check. Produces: the right validation ladder for the touched areas (node version, npm test, test:ui fresh and --migrated with the flake rule, C# 5 compile, Python guard tests) and a result table."
+        depends_on: [testing-demo, native-helpers, release-packaging]
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: add-renderer-request
+        name: add-renderer-request
+        path: .github/skills/add-renderer-request/SKILL.md
+        triggers: [new IPC call, new request case, new setting toggle, new Preferences control]
+        description: "Use when: the UI needs a new main-process action or setting. Produces: request() case with busy/sender guards, bridge.call in ui.js, persisted preference, demo support, smoke check and tests."
+        depends_on: [renderer-ipc, agent-loop, testing-demo]
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+      - id: add-provider-kind
+        name: add-provider-kind
+        path: .github/skills/add-provider-kind/SKILL.md
+        triggers: [new model server kind, new API provider, new speech server kind, new Live provider]
+        description: "Use when: adding a model, speech or Live provider kind. Produces: validation and KINDS entries, adapter on the shared contract with injected fetch/WebSocket, capabilities section, diag/trace allowlists, Models/Voice UI option, demo fake and tests."
+        depends_on: [model-providers, telemetry-privacy, renderer-ipc, testing-demo]
+        action: new
+        progress: not-started
+        write_mode: worker
+        last_worker: null
+    indexes:
+      - id: root-instruction-index
+        path: .github/copilot-instructions.md#instruction-index
+        depends_on: [native-helpers, telemetry-privacy, testing-demo, desktop-actions, model-providers, voice-speech, agent-loop, live-mode, renderer-ipc, release-packaging]
+        action: update
+        progress: not-started
+        write_mode: planner
+        last_worker: null
+    scripts: []

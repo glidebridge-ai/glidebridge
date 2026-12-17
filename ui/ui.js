@@ -1373,7 +1373,7 @@ const kindNames = {'openai-chat': 'Chat Completions server', 'openai-responses':
 // OpenAI and Anthropic have a fixed address and always need a key; the server decides nothing else.
 const fixedKinds = {'openai-responses': {name: 'OpenAI API', url: 'https://api.openai.com/v1'}, anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1'}, gemini: {name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta'}};
 const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), another Chat Completions server, an OpenAI or Anthropic API key, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
-let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '';
+let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '', serverSelected = null, modelEdit = null;
 const providerResults = {}, providerTesting = new Set();
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
 function isLoopback(url) { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return true; } }
@@ -1423,59 +1423,211 @@ async function testProvider(id) {
     renderProviders();
   }
 }
+function serverChoice() {
+  const ids = providerData.providers.map(p => p.id);
+  return serverSelected === 'chatgpt' || ids.includes(serverSelected) ? serverSelected : ids[0] ?? 'chatgpt';
+}
+function selectServer(id) {
+  if (id === serverChoice()) return;
+  serverSelected = id; providerConfirm = null; providerEdit = null; modelEdit = null;
+  renderProviderForm(); renderModelForm(); renderProviders();
+}
+function chatgptState() {
+  const item = (state.providers || []).find(entry => entry.id === 'chatgpt');
+  if (!item) return ['Not checked yet', ''];
+  if (item.status === 'ok') return ['Ready · ' + item.count + (item.count === 1 ? ' model' : ' models'), 'ok'];
+  if (item.status === 'signed-out') return ['Signed out', 'warn'];
+  return ['Not working', 'bad'];
+}
+function renderServerList(selected) {
+  const list = $('serverList');
+  list.replaceChildren();
+  const entries = [{id: 'chatgpt', label: 'ChatGPT', pill: chatgptState()}, ...providerData.providers.map(p => ({id: p.id, label: p.label, pill: providerState(p)}))];
+  for (const entry of entries) {
+    const row = node('button', null, 'serverRow');
+    row.type = 'button'; row.dataset.server = entry.id;
+    row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(entry.id === selected));
+    row.tabIndex = entry.id === selected ? 0 : -1;
+    row.append(node('span', entry.label, 'serverName'), node('span', entry.pill[0], 'providerPill ' + entry.pill[1]));
+    row.onclick = () => selectServer(entry.id);
+    list.append(row);
+  }
+}
+$('serverList').onkeydown = event => {
+  const keys = {ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity};
+  if (!(event.key in keys)) return;
+  const rows = [...$('serverList').querySelectorAll('button')], at = rows.findIndex(row => row.getAttribute('aria-selected') === 'true');
+  const next = rows[Math.max(0, Math.min(rows.length - 1, at + keys[event.key]))];
+  event.preventDefault();
+  if (next) { selectServer(next.dataset.server); $('serverList').querySelector('[aria-selected=true]')?.focus(); }
+};
+function renderServerCard(list, provider) {
+  const card = node('div', null, 'providerCard');
+  const [label, tone] = providerState(provider);
+  const head = node('div', null, 'row');
+  head.append(node('strong', provider.label), node('span', label, 'providerPill ' + tone));
+  card.append(head, node('p', (kindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
+  if (provider.kind === 'gemini') card.append(node('p', 'Used only for Live voice. It does not appear in the model list.'));
+  card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
+  const status = (state.providers || []).find(entry => entry.id === provider.id);
+  if (status?.error) card.append(node('p', status.error, 'providerError'));
+  const result = providerResults[provider.id];
+  if (result) { const line = node('p', result.text, 'providerResult' + (result.error ? ' error' : '')); line.setAttribute('role', 'status'); card.append(line); }
+  const actions = node('div', null, 'providerActions');
+  const test = node('button', providerTesting.has(provider.id) ? 'Testing…' : 'Test', 'providerTest');
+  test.type = 'button'; test.disabled = providerTesting.has(provider.id);
+  test.onclick = () => testProvider(provider.id);
+  const edit = node('button', providerEdit === provider.id ? 'Close' : 'Edit', 'providerEditButton');
+  edit.type = 'button';
+  edit.onclick = () => { providerConfirm = null; providerEdit = providerEdit === provider.id ? null : provider.id; renderProviderForm(); renderProviders(); };
+  actions.append(test, edit);
+  if (providerConfirm === provider.id) {
+    const sure = node('button', 'Confirm remove', 'providerRemoveConfirm');
+    sure.type = 'button';
+    sure.onclick = async () => {
+      providerConfirm = null;
+      if (await call('removeProvider', {id: provider.id}, result => { providerData = result; })) {
+        if (providerEdit === provider.id) providerEdit = null;
+        modelEdit = null; delete providerResults[provider.id];
+        renderProviderForm(); renderModelForm(); renderProviders();
+        await applyProviders('Server removed.');
+      } else renderProviders();
+    };
+    const keep = node('button', 'Keep');
+    keep.type = 'button';
+    keep.onclick = () => { providerConfirm = null; renderProviders(); };
+    actions.append(sure, keep);
+  } else {
+    const remove = node('button', 'Remove', 'providerRemove');
+    remove.type = 'button';
+    remove.onclick = () => { providerConfirm = provider.id; renderProviders(); };
+    actions.append(remove);
+  }
+  card.append(actions);
+  list.append(card);
+}
+// The models of the selected server: what its last listing returned, plus any saved setting (a hidden model is not listed).
+function serverModelRows(provider) {
+  const listed = (state.models || []).filter(m => provider ? m.provider === provider.id : !m.provider || m.provider === 'chatgpt');
+  const rows = listed.map(m => ({remoteId: m.remoteId ?? m.id, model: m}));
+  if (provider) for (const remoteId of Object.keys(provider.models || {})) if (!rows.some(r => r.remoteId === remoteId)) rows.push({remoteId, model: null});
+  return rows;
+}
+function renderServerModels(provider) {
+  const holder = $('serverModels');
+  $('serverDetail').append($('modelForm'));
+  holder.replaceChildren();
+  let formRow = null;
+  for (const {remoteId, model} of serverModelRows(provider)) {
+    const entry = provider?.models?.[remoteId] ?? {};
+    const row = node('div', null, 'modelRow');
+    const name = node('span', entry.label ?? model?.label ?? remoteId, 'modelName');
+    const bits = [remoteId, model ? (model.images ? 'Text + images' : 'Text only') : null, model?.context && formatNumber(model.context) + ' tokens', model?.reasoning && 'Thinking', entry.hidden && 'Hidden'];
+    name.append(node('small', bits.filter(Boolean).join(' · ')));
+    row.append(name);
+    if (provider) {
+      const edit = node('button', modelEdit === remoteId ? 'Close' : 'Edit', 'modelEditButton');
+      edit.type = 'button';
+      edit.onclick = () => { modelEdit = modelEdit === remoteId ? null : remoteId; renderModelForm(); renderProviders(); };
+      row.append(edit);
+    }
+    holder.append(row);
+    if (modelEdit === remoteId) formRow = row;
+  }
+  if (!holder.children.length) holder.append(node('p', provider ? 'No models yet. Press Test or Refresh to list them.' : 'No ChatGPT models yet. Sign in in General.'));
+  if (formRow) formRow.after($('modelForm'));
+}
 function renderProviders() {
   setText('providerHelp', state.demo ? 'Demo only. The server is simulated and nothing is sent anywhere. Use any text as a key.' : providerHelpText);
-  const signature = JSON.stringify([providerData, state.providers, providerEdit, providerConfirm, providerResults]);
+  const selected = serverChoice();
+  const signature = JSON.stringify([providerData, state.providers, state.models, providerEdit, providerConfirm, providerResults, selected, modelEdit]);
   if (signature === providerSignature) return;
   providerSignature = signature;
+  renderServerList(selected);
   const list = $('providerList');
   list.replaceChildren();
   if (providerData.error) list.append(node('p', providerData.error, 'providerError'));
-  for (const provider of providerData.providers) {
-    const card = node('div', null, 'providerCard');
-    const [label, tone] = providerState(provider);
-    const head = node('div', null, 'row');
-    head.append(node('strong', provider.label), node('span', label, 'providerPill ' + tone));
-    card.append(head, node('p', (kindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
-    if (provider.kind === 'gemini') card.append(node('p', 'Used only for Live voice. It does not appear in the model list.'));
-    card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
-    const status = (state.providers || []).find(entry => entry.id === provider.id);
-    if (status?.error) card.append(node('p', status.error, 'providerError'));
-    const result = providerResults[provider.id];
-    if (result) { const line = node('p', result.text, 'providerResult' + (result.error ? ' error' : '')); line.setAttribute('role', 'status'); card.append(line); }
-    const actions = node('div', null, 'providerActions');
-    const test = node('button', providerTesting.has(provider.id) ? 'Testing…' : 'Test', 'providerTest');
-    test.type = 'button'; test.disabled = providerTesting.has(provider.id);
-    test.onclick = () => testProvider(provider.id);
-    const edit = node('button', providerEdit === provider.id ? 'Close' : 'Edit', 'providerEditButton');
-    edit.type = 'button';
-    edit.onclick = () => { providerConfirm = null; providerEdit = providerEdit === provider.id ? null : provider.id; renderProviderForm(); renderProviders(); };
-    actions.append(test, edit);
-    if (providerConfirm === provider.id) {
-      const sure = node('button', 'Confirm remove', 'providerRemoveConfirm');
-      sure.type = 'button';
-      sure.onclick = async () => {
-        providerConfirm = null;
-        if (await call('removeProvider', {id: provider.id}, result => { providerData = result; })) {
-          if (providerEdit === provider.id) providerEdit = null;
-          delete providerResults[provider.id];
-          renderProviderForm(); renderProviders();
-          await applyProviders('Server removed.');
-        } else renderProviders();
-      };
-      const keep = node('button', 'Keep');
-      keep.type = 'button';
-      keep.onclick = () => { providerConfirm = null; renderProviders(); };
-      actions.append(sure, keep);
-    } else {
-      const remove = node('button', 'Remove', 'providerRemove');
-      remove.type = 'button';
-      remove.onclick = () => { providerConfirm = provider.id; renderProviders(); };
-      actions.append(remove);
-    }
-    card.append(actions);
+  const provider = providerData.providers.find(p => p.id === selected);
+  if (provider) renderServerCard(list, provider);
+  else {
+    const card = node('div', null, 'providerCard'), head = node('div', null, 'row'), [label, tone] = chatgptState();
+    head.append(node('strong', 'ChatGPT'), node('span', label, 'providerPill ' + tone));
+    card.append(head, node('p', 'You sign in with ChatGPT in General. Its models cannot be changed here.'));
     list.append(card);
   }
+  renderServerModels(provider);
+}
+// One model of the selected server. Only a value the user changed, or one that was already saved, is written, so the listing and the built-in defaults keep working for the rest.
+const thinkingLevels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+function renderModelForm() {
+  const holder = $('modelForm');
+  holder.replaceChildren();
+  const provider = providerData.providers.find(p => p.id === serverChoice());
+  holder.hidden = modelEdit == null || !provider;
+  if (holder.hidden) return;
+  const remoteId = modelEdit, entry = provider.models?.[remoteId] ?? {};
+  const model = (state.models || []).find(m => m.provider === provider.id && m.remoteId === remoteId);
+  const form = document.createElement('form');
+  form.noValidate = true;
+  const initial = {label: entry.label ?? model?.label ?? remoteId, images: entry.images ?? model?.images ?? false, tools: entry.tools !== false, context: entry.context ?? model?.context ?? '', maxOutput: entry.maxOutput ?? '', hidden: entry.hidden === true};
+  const reasoning = entry.reasoning ?? model?.reasoning ?? null;
+  const label = providerInput('text', initial.label, 80);
+  const checkbox = (value, text) => { const box = document.createElement('input'); box.type = 'checkbox'; box.checked = value; const row = node('label', null, 'check'); row.append(box, node('span', text)); return [box, row]; };
+  const [images, imagesRow] = checkbox(initial.images, 'This model can read images');
+  const [tools, toolsRow] = checkbox(initial.tools, 'This model can use tools (turn off if the server refuses them)');
+  const [hidden, hiddenRow] = checkbox(initial.hidden, 'Hide from the model list');
+  images.id = 'modelImages'; tools.id = 'modelTools'; hidden.id = 'modelHidden';
+  const context = providerInput('number', String(initial.context), 9), maxOutput = providerInput('number', String(initial.maxOutput), 9);
+  for (const input of [context, maxOutput]) { input.min = '256'; input.step = '1'; }
+  context.min = '4096'; context.max = '2000000'; maxOutput.max = '1000000';
+  const levelBoxes = new Map(), levelRow = node('div', null, 'levels');
+  const defaultLevel = document.createElement('select');
+  const syncDefault = () => {
+    const keep = defaultLevel.value;
+    defaultLevel.replaceChildren(new Option('Model default', ''));
+    for (const [level, box] of levelBoxes) if (box.checked) defaultLevel.append(new Option(level, level));
+    defaultLevel.value = [...defaultLevel.options].some(o => o.value === keep) ? keep : '';
+  };
+  for (const level of thinkingLevels) {
+    const [box, row] = checkbox(reasoning?.levels?.includes(level) === true, level);
+    box.id = 'modelLevel-' + level; box.onchange = syncDefault;
+    levelBoxes.set(level, box); levelRow.append(row);
+  }
+  syncDefault(); defaultLevel.value = reasoning?.default ?? '';
+  const buttons = node('div', null, 'providerActions');
+  const save = node('button', 'Save model', 'primary'); save.type = 'submit'; save.id = 'modelSave';
+  const cancel = node('button', 'Cancel'); cancel.type = 'button';
+  cancel.onclick = () => { modelEdit = null; renderModelForm(); renderProviders(); };
+  buttons.append(save, cancel);
+  form.append(node('h3', 'Model settings'), node('p', remoteId, 'providerNote'),
+    providerField('Name in the list', label, 'modelLabel'), imagesRow, toolsRow,
+    providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
+    providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'),
+    node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'), hiddenRow, buttons);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const next = {...entry};
+    const pin = (key, value, start) => { if (key in entry || value !== start) next[key] = value; else delete next[key]; };
+    const whole = (input, key, start) => {
+      const text = input.value.trim();
+      if (!text) { delete next[key]; return true; }
+      if (!/^\d+$/.test(text)) { providerMessage('Use whole numbers for the context size and the reply limit.', true); return false; }
+      pin(key, Number(text), start); return true;
+    };
+    const name = label.value.trim();
+    if (!name) delete next.label; else pin('label', name, initial.label);
+    pin('images', images.checked, initial.images); pin('tools', tools.checked, initial.tools); pin('hidden', hidden.checked, initial.hidden);
+    if (!whole(context, 'context', initial.context) || !whole(maxOutput, 'maxOutput', initial.maxOutput)) return;
+    const levels = thinkingLevels.filter(level => levelBoxes.get(level).checked);
+    if (!levels.length) delete next.reasoning;
+    else { const value = {levels, default: defaultLevel.value || null}; if ('reasoning' in entry || JSON.stringify(value) !== JSON.stringify(reasoning && {levels: reasoning.levels, default: reasoning.default ?? null})) next.reasoning = value; else delete next.reasoning; }
+    const {hasKey, ...saved} = provider;
+    if (await call('saveProvider', {...saved, models: {...saved.models, [remoteId]: next}}, result => { providerData = result; })) {
+      modelEdit = null; renderModelForm(); renderProviders();
+      await applyProviders('Model saved.');
+    }
+  };
+  holder.append(form);
 }
 function providerField(text, control, id) {
   const row = node('div', null, 'field');
@@ -1542,8 +1694,8 @@ function renderProviderForm() {
     const name = label.value.trim() || hostOf(address) || 'Server';
     const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, baseURL: address, auth: fixed ? 'key' : auth.value, remote: fixed ? true : !isLoopback(address) && remote.checked, enabled: enabled.checked};
     if (await call('saveProvider', payload, result => { providerData = result; })) {
-      providerEdit = payload.auth === 'key' ? payload.id : null;
-      renderProviderForm(); renderProviders();
+      providerEdit = payload.auth === 'key' ? payload.id : null; serverSelected = payload.id; modelEdit = null;
+      renderProviderForm(); renderModelForm(); renderProviders();
       await applyProviders('Saved.');
     }
   };
