@@ -212,5 +212,22 @@
         "reasoning": {"levels": ["low", "medium", "high"], "default": null}
       }
     }
+  },
+  "gemini": {
+    "liveOnly": true,
+    "route": {
+      "stream": true,
+      "images": true,
+      "videoFile": false,
+      "audioIn": true,
+      "audioOut": true,
+      "liveAudio": true,
+      "liveVideo": false
+    },
+    "fallback": {
+      "context": 32768,
+      "images": false,
+      "stream": true
+    }
   }
 }

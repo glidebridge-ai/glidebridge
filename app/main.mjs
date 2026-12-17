@@ -568,7 +568,7 @@ async function boot(){
     sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(base,'account','stt-keys.json'),safeStorage,validate:validateStt});
     sttRouter=createStt({settings:sttSettings});
     liveFactory=createLive({settings:providerSettings});
-    router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace});
+    router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace,live:liveFactory});
     adapters={provider:router};
   }
   if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});
