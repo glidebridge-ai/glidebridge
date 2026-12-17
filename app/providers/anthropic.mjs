@@ -85,7 +85,7 @@ export function createAnthropic({config,getKey=()=>undefined,fetch=globalThis.fe
     if(!key)throw new ProviderError('auth','No key is saved for '+label+'.');
     return {...keyHeaders(config.headerStyle??'x-api-key',key),'anthropic-version':VERSION};
   };
-  async function models(signal){
+  async function models(signal,{limit=500}={}){
     const {res,guard}=await send({fetch,url:endpoint(config,'/models?limit=1000'),method:'GET',headers:{accept:'application/json',...auth()},signal,timeout:15000,label});
     let data;
     try{data=await res.json();}catch(err){throw interrupted(err,signal,guard,label);}
@@ -93,8 +93,8 @@ export function createAnthropic({config,getKey=()=>undefined,fetch=globalThis.fe
     for(const m of Array.isArray(data?.data)?data.data.slice(0,1000):[]){
       if(typeof m?.id!=='string'||!/^[\x21-\x7e]{1,200}$/.test(m.id)||!m.id.startsWith('claude'))continue;
       const name=typeof m.display_name==='string'&&m.display_name.length<=80&&!/[\x00-\x1f\x7f]/.test(m.display_name)?m.display_name:m.id;
-      out.push({remoteId:m.id,label:name});
-      if(out.length>=500)break;
+      out.push({remoteId:m.id,label:name,chat:true});
+      if(out.length>=limit)break;
     }
     return out;
   }

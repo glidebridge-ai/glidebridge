@@ -41,17 +41,19 @@ export function createResponses({config,getKey=()=>undefined,fetch=globalThis.fe
     if(!key)throw new ProviderError('auth','No key is saved for '+label+'.');
     return keyHeaders(config.headerStyle,key);
   };
-  async function models(signal){
+  // `all` (the checklist) also returns names the chat list drops, with `chat:false`; a realtime name has `live:true`.
+  async function models(signal,{all=false,limit=500}={}){
     const {res,guard}=await send({fetch,url:endpoint(config,'/models'),method:'GET',headers:{accept:'application/json',...auth()},signal,timeout:15000,label});
     let data;
     try{data=await res.json();}catch(err){throw interrupted(err,signal,guard,label);}
     const out=[];
-    for(const m of Array.isArray(data?.data)?data.data.slice(0,1000):[]){
+    for(const m of Array.isArray(data?.data)?data.data.slice(0,all?limit:1000):[]){
       const id=m?.id;
       if(typeof id!=='string'||!/^[\x21-\x7e]{1,200}$/.test(id))continue;
-      if(!/^(gpt-|o\d|chatgpt-)/.test(id)||/audio|realtime|tts|transcribe|image|embedding|moderation|search/.test(id))continue;
-      out.push({remoteId:id,label:id});
-      if(out.length>=500)break;
+      const chat=/^(gpt-|o\d|chatgpt-)/.test(id)&&!/audio|realtime|tts|transcribe|image|embedding|moderation|search/.test(id);
+      if(!all&&!chat)continue;
+      out.push({remoteId:id,label:id,...(all?{chat}:{}),...(all&&/realtime/.test(id)?{live:true}:{})});
+      if(out.length>=(all?limit:500))break;
     }
     return out;
   }

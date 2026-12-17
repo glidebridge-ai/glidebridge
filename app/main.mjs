@@ -23,7 +23,8 @@ import {createStt,validateStt} from './stt.mjs';
 import {createLive} from './live.mjs';
 import {Speaker} from './speaker.mjs';
 import {createRouter} from './providers/router.mjs';
-import {demoAdapter,demoFetch,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
+import {parseModelURL} from './providers/formats.mjs';
+import {demoAdapter,demoFetch,demoCatalog,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -50,7 +51,7 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null,liveFactory=null;
+let providerBusy=false,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null,liveFactory=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
@@ -402,7 +403,9 @@ async function request(name,p={}) {
     }
     case 'signIn':case 'disconnect':case 'refresh':return assistant.connect(name);
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
-    case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':{
+    // Add a model by URL: only reads the text. No request, no key, nothing saved.
+    case 'parseModelURL':return parseModelURL(p.url,providerSettings.list());
+    case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':case 'listServerModels':case 'addModelByURL':{
       if(name==='providers')return providerSettings.publicView();
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
       // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
@@ -411,6 +414,13 @@ async function request(name,p={}) {
       if(name==='removeProvider')return changed(providerSettings.remove(p.id));
       if(name==='setProviderKey')return changed(providerSettings.setKey(p.id,p.key));
       if(name==='clearProviderKey')return changed(providerSettings.clearKey(p.id));
+      if(name==='listServerModels'||name==='addModelByURL'){
+        // One list or add at a time; a second press while one runs is refused.
+        if(providerBusy)throw Error('Another server request is running. Wait for it to finish.');
+        providerBusy=true;
+        try{return name==='addModelByURL'?changed(providerSettings.addByURL(p)):await router.list(p.id);}
+        finally{providerBusy=false;}
+      }
       return router.test(p.id);
     }
     // #25 speech servers. Replies never contain a key; only hasKey. Nothing changes while the microphone is on.
@@ -559,6 +569,8 @@ async function boot(){
     const keyDir=mkdtempSync(join(managedRoot(tmpdir()),'gb-demo-keys-'));
     providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(keyDir,'provider-keys.json'),safeStorage:demoSafeStorage});
     if(!providerSettings.list().length)providerSettings.save(demoProvider);
+    // A second demo server with a long model list for the checklist; its models are chosen, so it adds nothing to the picker.
+    if(!providerSettings.get(demoCatalog.id))providerSettings.save(demoCatalog);
     sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(keyDir,'stt-keys.json'),safeStorage:demoSafeStorage,validate:validateStt});
     if(!sttSettings.list().length)sttSettings.save(demoStt);
     sttRouter=createStt({settings:sttSettings,fetch:demoFetch()});

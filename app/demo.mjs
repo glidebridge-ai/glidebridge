@@ -5,6 +5,20 @@ import {setTimeout as sleep} from 'node:timers/promises';
 // #17: an offline stand-in for a Chat Completions server and its key store. The real settings, router and adapter run on top of them; nothing touches the network or the OS key store.
 export const demoProvider={id:'demo-server',preset:'ollama',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{'demo-chat':{label:'Demo Chat',context:32768}}};
 // The same server as an old (Phase 3, version 1) providers.json holds it; the migrated smoke seeds this so the real migration runs.
+// A server that lists 1,000 models (Azure-style hints on most of them) for the checklist and its filter.
+export const demoCatalog={id:'demo-catalog',preset:'other',label:'Demo catalog',baseURL:'http://127.0.0.1:11436/v1',auth:'none',remote:false,enabled:true,defaultFormat:'chat',modelMode:'chosen',options:{},models:{}};
+export const demoRequests=[];
+function catalogList(){
+  const data=[{id:'demo-chat'}];
+  for(let i=1;data.length<1000;i++){
+    const n=String(i).padStart(4,'0');
+    if(i%5===0)data.push({id:'demo-embed-'+n,capabilities:{chat_completion:false,embeddings:true}});
+    else if(i%97===0)data.push({id:'demo-old-'+n,capabilities:{chat_completion:true},lifecycle_status:'deprecated'});
+    else if(i%7===0)data.push({id:'demo-whisper-'+n});
+    else data.push({id:'demo-model-'+n,capabilities:{chat_completion:true}});
+  }
+  return data;
+}
 export const demoProviderV1={version:1,providers:[{id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{'demo-chat':{label:'Demo Chat',context:32768}}}]};
 export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>Buffer.from(bytes).toString('utf8')};
 // #25: an offline stand-in for a speech-to-text server (OpenAI-compatible); it answers with one fixed transcript.
@@ -44,7 +58,7 @@ export class DemoRealtimeSocket{
 export function demoFetch(){
   return async(url,init)=>{
     const path=new URL(url).pathname,sse=events=>new Response(events.map(e=>'data: '+(typeof e==='string'?e:JSON.stringify(e))+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
-    if(path.endsWith('/models'))return Response.json({data:[{id:'demo-chat'}]});
+    if(path.endsWith('/models')){demoRequests.push(new URL(url).host+path);return Response.json({data:new URL(url).port==='11436'?catalogList():[{id:'demo-chat'}]});}
     if(path.endsWith('/audio/transcriptions')&&init?.method==='POST')return Response.json({text:'Hello from the demo speech server.'});
     if(!path.endsWith('/chat/completions')||init?.method!=='POST')return new Response('',{status:404});
     const text='This is a simulated reply from the demo server. No network request was made.';

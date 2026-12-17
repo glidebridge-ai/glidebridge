@@ -69,3 +69,37 @@ export function headerFor(server,format){
 export const viewFor=(server,format)=>({...server,format,baseURL:baseFor(server,format),headerStyle:headerFor(server,format)});
 // Which capabilities.json section describes a model of this preset and format.
 export const sectionFor=(preset,format)=>format==='anthropic'?'anthropic':(preset==='openai'||preset==='azure')&&(format==='chat'||format==='responses')?'openai-api':'openai-chat';
+
+// Add a model by URL (E4): the pasted address of one model endpoint → server, API format and base. Pure: no request, no key. `servers` (the saved list) only lets it say which server the model would join.
+const AZURE_HOST=/^([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\.(?:openai|services\.ai|cognitiveservices)\.azure\.com$/;
+const HOST_PRESET={'api.openai.com':'openai','api.anthropic.com':'anthropic','openrouter.ai':'openrouter','api.groq.com':'groq'};
+export const MODEL_NAME=/^[\x21-\x7e]{1,200}$/;
+const SUFFIXES=[['/chat/completions','chat'],['/responses','responses'],['/messages','anthropic'],['/realtime','realtime'],['/live/sessions','gpt-live']];
+export function parseModelURL(text,servers=[]){
+  const fail=message=>{throw Error(message);};
+  const raw=typeof text==='string'?text.trim():'';
+  raw&&raw.length<=500||fail('Paste a model address of up to 500 characters.');
+  let url;try{url=new URL(raw);}catch{fail('This is not a web address.');}
+  ['http:','https:','ws:','wss:'].includes(url.protocol)||fail('The address must start with https://, http:// or wss://.');
+  !url.username&&!url.password||fail('Remove the user name and password from the address.');
+  const secure=url.protocol==='https:'||url.protocol==='wss:',path=url.pathname.replace(/\/+$/,'');
+  let format,before,name='',classic=false,m;
+  if(m=/^(.*)\/openai\/deployments\/([^/]+)\/chat\/completions$/.exec(path)){format='chat';before=m[1]+'/openai/v1';classic=true;try{name=decodeURIComponent(m[2]);}catch{name='';}}
+  else{
+    const hit=SUFFIXES.find(([suffix,f])=>path.endsWith(suffix)&&(f!=='anthropic'||path.endsWith('/v1/messages')));
+    hit||fail('This address does not end in a known API path. Use the server address and Add server instead.');
+    [,format]=hit;before=path.slice(0,-hit[0].length);
+    if(format==='realtime')name=url.searchParams.get('model')??'';
+    if(format==='gpt-live')name='gpt-live-1';
+  }
+  name=MODEL_NAME.test(name)?name:'';
+  const host=url.hostname.toLowerCase(),azure=AZURE_HOST.exec(host);
+  const preset=azure?'azure':HOST_PRESET[host]??'other',def=PRESETS[preset],resource=azure?.[1];
+  def.formats.includes(format)||fail(def.label+' does not offer this API format at this address.');
+  const free=Boolean(def.editable),loopback=loopbackHost(url.hostname);
+  free&&!loopback&&!secure&&fail('A server on another computer must use https.');
+  const base=azure?azureBase(resource,format):free?(secure?'https':'http')+'://'+url.host+before:def.base;
+  const server=servers.find(s=>s.preset===preset&&(azure?s.resource===resource:free?s.baseURL===base:true))??(free?servers.find(s=>PRESETS[s.preset]?.editable&&s.baseURL===base):undefined);
+  return {host:url.host,preset,presetName:def.label,format,formatName:FORMATS[format].name,base,name,...(resource?{resource}:{}),server:server?{id:server.id,label:server.label}:null,needsRemote:free&&!loopback,
+    ...(classic&&azure?{note:'Saved as the new v1 address; no api-version is needed.'}:{})};
+}
