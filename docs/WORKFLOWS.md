@@ -59,11 +59,19 @@ In Preferences → Voice, turn on **Read hands-free replies aloud** (off by defa
 
 ## Add a local model server
 
-Install Ollama or LM Studio and start it. In **Preferences → Models** choose **Add server**, keep the type **Chat Completions server**, use `http://127.0.0.1:11434/v1` (Ollama) or `http://127.0.0.1:1234/v1` (LM Studio) and Save. Choose **Test**: it lists the models and sends no chat. Open the model picker and choose a model with the server name. Ask a plain text question. Nothing leaves this PC. A model that has no image setting is text only: for a screen task, set `images: true` for that model in `providers.json` (see the [Guide](GUIDE.md)). Choose the ChatGPT model again to go back.
+Install Ollama or LM Studio and start it. In **Preferences → Models** choose **Add server**, set **Type** to **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) and Save. Choose **Test**: it lists the models and sends no chat. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, open the model in the server detail, turn on **images** and choose **Save model**. Choose the ChatGPT model again to go back.
 
 ## Use an OpenAI or Anthropic key
 
-In **Preferences → Models → Add server** choose **OpenAI API** or **Anthropic API**, Save, paste the key in **Key text** and choose **Set key**. The box empties and the card says "A key is saved on this PC." The key is never shown again; **Clear key** removes it. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
+In **Preferences → Models → Add server** set **Type** to **OpenAI** or **Anthropic**, Save, paste the key in **Key text** and choose **Set key**. The box empties and the card says "A key is saved on this PC." The key is never shown again; **Clear key** removes it. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
+
+## Add an Azure deployment and check it
+
+Add a server with **Type** **Azure (Microsoft Foundry)**, type the **Azure resource name**, set the key. Choose **Add by name**, type the deployment name and pick **Chat Completions** (a Claude deployment: **Anthropic Messages**). Choose **Check models**. **Works** means the deployment answers. **Not found on this server (not deployed?)** means the name is wrong or not deployed in Azure. It costs a few tokens. Or use **Add model by URL**, paste the full address and read the **API format** and **Host** before you choose **Add model**.
+
+## Find a model fast
+
+Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there. **Recent** lists your last five models. Use arrow keys and Enter.
 
 ## Use a speech server
 
@@ -71,7 +79,7 @@ In **Preferences → Voice → Speech engine** choose **Add server**, then **Ope
 
 ## Try Live voice
 
-Add an OpenAI API or Google Gemini key (above). In **Preferences → Voice → Live voice** choose the provider, **Headset** and 5 minutes. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
+Add an OpenAI, Google Gemini or Azure key (above). In **Preferences → Voice → Live voice** choose the provider, a **Model** and a **Voice**, **Headset** and 5 minutes. For Azure `gpt-live-1`, choose a Responses model as **Backend for tools**, or it only talks. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
 
 ## Start desktop steps early
 

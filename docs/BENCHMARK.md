@@ -189,6 +189,34 @@ Use a headset first, then speakers.
 
 Unknowns to settle with a real key (from the Live design record): **L1** `gpt-realtime-2.1` with server voice detection, tools and image items together, and image cost; **L2** exact `response.done` usage fields; **L3** an answer request while a response runs; **L4** status of an interrupted tool call; **L5** transcription model name and ordering; **L6** Gemini model id, `speechConfig` and voice names; **L7** the Gemini WebSocket accepting the `x-goog-api-key` header; **L8** Gemini screenshot with a tool result; **L9** Gemini usage per turn or total; **L10** blocking tool calls with thinking; **L11** the Electron 42 global `WebSocket` with headers (only checked in plain Node 24.24.0); **L12** `waveOut` start time, `waveOutReset` speed and position accuracy; **L13** real echo with laptop speakers; **L14** Gemini 120 s inactivity; **L15** a realtime model staying silent for speech not meant for it; **L16** rate limits; **L17** Gemini `goAway` timing within 15 minutes; **L18** the Windows microphone prompt for the PowerShell child.
 
+## Phase 4 manual checks (not yet done with real keys)
+
+Use a disposable account and keys with a small spending limit. Never paste a key into a chat or a log. The code was built from API documents and fake servers, so wire details may still need fixes.
+
+### Model servers, Azure and Check
+
+| Check | Expected result |
+| --- | --- |
+| Azure chat deployment (**Azure (Microsoft Foundry)**, resource name, key, **Add by name**, **Chat Completions**) then **Check models** | **Works**. A tool call and a screenshot task work. A wrong name gives **Not found on this server (not deployed?)**. |
+| Azure Claude deployment (**Anthropic Messages**) | Works at `https://<res>.services.ai.azure.com/anthropic/v1` with `x-api-key`. A tool call and a thinking level work. |
+| Azure realtime deployment (**OpenAI Realtime (Live)**) | Live starts with the `api-key` header. **Check** opens a session and closes it with no audio. |
+| Azure `gpt-live-1` and **Add model by URL** with `.../live/sessions` | The app shows the format and host, no request is sent before **Check** or use. |
+| Local servers: Ollama, LM Studio, llama.cpp, vLLM (and a LiteLLM gateway) with **Get models**, **Check models** | Models list, streaming works, one tool call, an image on an image model. Note which formats each server accepts (Chat Completions, Responses, Anthropic Messages). |
+| **Check** cost | Run **Check models** on 5 models and read the usage rows. It should be a few tokens per model. Live models should cost almost nothing. |
+| Change the address of a server | The saved key is cleared. |
+| Upgrade a Phase 3 profile | `providers.json` becomes version 2 at the first save and `providers.v1.json` exists once. |
+
+### Live model, voice and gpt-live (U1 to U7)
+
+Unknowns to settle with a real Azure key (from the Phase 4 design record): **U1** the gpt-live key header (`api-key` by default; Bearer might be needed) for `/live/sessions`; **U2** voices other than `marin` on gpt-live; **U3** images in the `response.item.create` user message (if it fails, the next tool result says the image was not sent); **U4** no turn events, so the turn ends after 1.2 s of quiet (reply text may be split or joined oddly in the chat record); **U5** clicked answers and notes sent with `thinking.append` (the model may not react until you speak); **U6** nested terminal events besides `response.completed` (the app also ends on a nested `error`, and the 2-minute idle end is the last resort); **U7** the Azure realtime transcription model name (`gpt-4o-mini-transcribe` may need its own deployment; without it there is no user transcript in the chat).
+
+| Check | Expected result |
+| --- | --- |
+| Live voice and model lists with **Other…** | A listed and an unlisted model and voice both start. A wrong voice gives a start error, with no fallback. |
+| `gpt-live-1` with **None - talk only (no tools)** | It talks. A task request gets an answer that it cannot run tasks. |
+| `gpt-live-1` with a Responses deployment as **Backend for tools** | A desktop task runs through `decode` with the usual checks. The backend tokens appear in the usage. Stop works at once. |
+| `live` diagnostics rows | Counts and codes only, no audio or text. |
+
 ## Compare builds fairly
 
 For a comparison, use the same PC, microphone distance, input, language setting, account, model, task, permissions, screen scale and initial window placement. Separate cold launches from warm turns. Alternate order and use at least ten repetitions per scenario for a useful first look. Record the build and test conditions. A missing feature or incompatible Windows version is **not comparable**, not a zero or a win.
