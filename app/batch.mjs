@@ -1,4 +1,5 @@
 import {setTimeout as pause} from 'node:timers/promises';
+import {StepStream} from './step-stream.mjs';
 
 const integer=(lo,hi,description)=>({type:'integer',minimum:lo,maximum:hi,description});
 const string=(max,description)=>({type:'string',maxLength:max,description});
@@ -43,34 +44,133 @@ export function validSchema(v,s) {
   if(s.type==='integer')return Number.isSafeInteger(v)&&v>=s.minimum&&v<=s.maximum;
   return typeof v==='string'&&v.length>0&&(s.maxLength===undefined||v.length<=s.maxLength)&&(!s.enum||s.enum.includes(v));
 }
-export function validateBatch(args,frame) {
-  if(!validSchema(args,batchSchema))throw Error('Invalid batch schema. No steps started.');
-  if(!frame||args.frame!==frame.id)throw Object.assign(Error('Stale or missing frame. Capture again before acting.'),{code:'frame-stale',effect:'none'});
-  const width=frame.width,height=frame.height;
-  let waiting=0,hasClick=false;
-  for(const [i,step] of args.steps.entries()){
-    if(step.kind==='screenshot'){
-      if(i!==args.steps.length-1) throw Error('Screenshot may appear only once, at the end of a batch.');
-      waiting+=(step.delayMs??0)+(step.waitForChangeMs??0);
-      if(step.waitForChangeMs&&step.region&&
-        Object.keys(step.region).some(k=>step.region[k]!==frame.region?.[k]))
-        throw Error('Wait for change needs the original crop. Omit region or request a different view without waiting. No steps started.');
-      if(step.region&&frame.display&&(step.region.x+step.region.width>frame.display.width||step.region.y+step.region.height>frame.display.height))
-        throw Error('Screenshot crop exceeds the selected monitor.');
+const noSteps=()=>Error('Invalid batch schema. No steps started.');
+const tooLong=()=>Error('Batch may wait for at most 6.5 seconds.');
+/** One source of truth for the batch rules. validateBatch runs it over a whole batch; a streamed batch (#18) feeds it one step at a time.
+ *  deferWait: report the 6.5 s wait total at end() only (the full path), instead of at the step that crosses it (the streamed path, which must not run a step the full batch would refuse). */
+export function batchChecker(frame,{deferWait=false}={}) {
+  let waiting=0,hasClick=false,count=0,shot=false;
+  const stepSchema={anyOf:stepSchemas};
+  return {
+    frame(id){
+      if(!frame||id!==frame.id)throw Object.assign(Error('Stale or missing frame. Capture again before acting.'),{code:'frame-stale',effect:'none'});
+    },
+    // The fields seen before "steps" opens: only frame (and later steps) belong in a batch, and the frame must be the newest one.
+    header(fields){
+      if(fields===null||typeof fields!=='object'||Object.keys(fields).some(k=>k!=='frame'&&k!=='steps')||!validSchema(fields.frame,batchSchema.properties.frame))throw noSteps();
+      this.frame(fields.frame);
+    },
+    // last: true or false when the position is known (full batch); leave it out while streaming, where a screenshot is held and any later step is refused.
+    step(step,{last}={}) {
+      if(!validSchema(step,stepSchema)||count>=batchSchema.properties.steps.maxItems)throw noSteps();
+      if(shot||(step.kind==='screenshot'&&last===false))throw Error('Screenshot may appear only once, at the end of a batch.');
+      const width=frame?.width,height=frame?.height;
+      if(step.kind==='screenshot'){
+        shot=true;
+        waiting+=(step.delayMs??0)+(step.waitForChangeMs??0);
+        if(step.waitForChangeMs&&step.region&&
+          Object.keys(step.region).some(k=>step.region[k]!==frame.region?.[k]))
+          throw Error('Wait for change needs the original crop. Omit region or request a different view without waiting. No steps started.');
+        if(step.region&&frame.display&&(step.region.x+step.region.width>frame.display.width||step.region.y+step.region.height>frame.display.height))
+          throw Error('Screenshot crop exceeds the selected monitor.');
+      }
+      if(step.kind==='click')hasClick=true;
+      else if(['move','drag','scroll','rightClick','doubleClick'].includes(step.kind))hasClick=false;
+      if(step.guard==='editableFocused'&&(!hasClick||step.expected===false))
+        throw Error('editableFocused needs a prior plain click at the same point and a positive check. No steps started.');
+      if(step.kind==='wait')waiting+=step.ms;
+      if(step.kind==='wait_until')waiting+=step.timeoutMs;
+      if(step.kind==='scroll'&&step.delta===0)throw Error('Scroll must specify a nonzero delta.');
+      if((step.x!==undefined&&(step.x>=width||step.y>=height))||
+         (step.toX!==undefined&&(step.toX>=width||step.toY>=height))) throw Error('A point is outside the observed image. No steps started.');
+      if(step.kind==='key'&&!/^[A-Z0-9 +]{1,60}$/i.test(step.keys))throw Error('Invalid chord. No steps started.');
+      count++;
+      if(!deferWait&&waiting>6500)throw tooLong();
+    },
+    // The steps array is closed: at least one step, and the whole wait budget.
+    end() {
+      if(count<1)throw noSteps();
+      if(waiting>6500)throw tooLong();
     }
-    if(step.kind==='click')hasClick=true;
-    else if(['move','drag','scroll','rightClick','doubleClick'].includes(step.kind))hasClick=false;
-    if(step.guard==='editableFocused'&&(!hasClick||step.expected===false))
-      throw Error('editableFocused needs a prior plain click at the same point and a positive check. No steps started.');
-    if(step.kind==='wait')waiting+=step.ms;
-    if(step.kind==='wait_until')waiting+=step.timeoutMs;
-    if(step.kind==='scroll'&&step.delta===0)throw Error('Scroll must specify a nonzero delta.');
-    if((step.x!==undefined&&(step.x>=width||step.y>=height))||
-       (step.toX!==undefined&&(step.toX>=width||step.toY>=height))) throw Error('A point is outside the observed image. No steps started.');
-    if(step.kind==='key'&&!/^[A-Z0-9 +]{1,60}$/i.test(step.keys))throw Error('Invalid chord. No steps started.');
-  }
-  if(waiting>6500)throw Error('Batch may wait for at most 6.5 seconds.');
+  };
+}
+export function validateBatch(args,frame) {
+  if(!validSchema(args,batchSchema))throw noSteps();
+  const check=batchChecker(frame,{deferWait:true});
+  check.frame(args.frame);
+  for(const [i,step] of args.steps.entries())check.step(step,{last:i===args.steps.length-1});
+  check.end();
   return args.steps;
+}
+/** #18 step source for a streaming `desktop_batch` call. Feed it the argument text as it arrives; it parses, checks each step with the
+ *  same rules as validateBatch (batchChecker) and hands steps to runSteps/runBatch ({source: feed}) only after they, and every step before
+ *  them, passed. On the first problem (bad JSON, a rule, a stale or late frame, the call ending early, fail()) the feed drops the steps that
+ *  were not taken yet and next()/rest() reject, so nothing unchecked ever runs.
+ *    feed.write(text)   argument text so far           feed.end()      the argument is complete (an early end is an error)
+ *    feed.fail(error)   the stream broke               feed.error      first problem, or null
+ *    feed.ready         "frame" was valid before "steps" opened (the first step may be taken)
+ *    feed.accepted      every step that passed the checker, in order     feed.closed   the steps array is complete and valid
+ *    feed.total         number of steps once closed, otherwise undefined   feed.fields   top-level fields seen so far */
+export function stepFeed({frame,signal}={}) {
+  const check=batchChecker(frame),parser=new StepStream();
+  const queue=[],accepted=[],fields={},listeners=[];
+  let error=null,closed=false,ready=false;
+  const notify=()=>{for(const wake of listeners.splice(0))wake();};
+  const fail=err=>{if(error)return;error=err instanceof Error?err:Error(String(err));queue.length=0;notify();};
+  const stopped=()=>Object.assign(Error('Stopped.'),{code:'aborted'});
+  signal?.addEventListener('abort',notify,{once:true});
+  function handle(event) {
+    try{
+      if(event.type==='error')throw Error(event.message+' No further steps will run.');
+      if(event.type==='field'){
+        fields[event.key]=event.value;
+        if(!event.beforeSteps)throw Error('Fields after "steps" are not allowed. No further steps will run.');
+      }else if(event.type==='steps-start'){
+        if(!('frame' in fields))throw Error('The frame ID must come before the steps. No steps started.');
+        check.header(fields);ready=true;
+      }else if(event.type==='step'){
+        check.step(event.value);accepted.push(event.value);queue.push(event.value);
+      }else if(event.type==='steps-end'){
+        check.end();closed=true;
+      }
+    }catch(err){fail(err);return false;}
+    return true;
+  }
+  const take=events=>{for(const event of events){if(error||!handle(event))break;}notify();};
+  const wait=()=>new Promise(resolve=>listeners.push(resolve));
+  return {
+    write(text){if(!error)take(parser.push(text));},
+    end(){
+      if(error)return;
+      take(parser.end());
+      if(!error&&!closed)fail(Error('The tool call ended before the steps were complete.'));
+    },
+    fail,
+    get error(){return error;},
+    get ready(){return ready;},
+    get closed(){return closed;},
+    get accepted(){return [...accepted];},
+    get fields(){return {...fields};},
+    get total(){return closed?accepted.length:undefined;},
+    async next(){
+      for(;;){
+        if(signal?.aborted)throw stopped();
+        if(queue.length)return {done:false,value:queue.shift()};
+        if(error)throw error;
+        if(closed)return {done:true};
+        await wait();
+      }
+    },
+    // Waits for the steps array to close and returns the steps not taken yet, without taking them.
+    async rest(){
+      for(;;){
+        if(signal?.aborted)throw stopped();
+        if(error)throw error;
+        if(closed)return [...queue];
+        await wait();
+      }
+    }
+  };
 }
 export const canReobserveAbsentEffect = err=>err?.effect==='none'&&['cursor-stale','focus-stale','frame-stale','user-active'].includes(err.code);
 const resultError=e=>String(e?.message??e).slice(0,300);
@@ -80,19 +180,35 @@ export const takeoverText={
 
 // #11 takeover watch around the batch. Only the resident helper can watch (input hooks);
 // without it (spawn fallback, tests, demo without the seam) the batch runs unwatched.
+const watchFor=o=>typeof o.windows.watchUser==='function'&&Promise.resolve(o.windows.watchUser({signal:o.signal})).then(v=>v===true,()=>false);
+// A whole batch, or (o.source, #18) a step source such as stepFeed whose steps were already checked one by one. With a source the watch is armed when the first step is ready.
 export async function runBatch(o){
-  const steps=validateBatch(o.args,o.frame);
-  const watching=typeof o.windows.watchUser==='function'&&await Promise.resolve(o.windows.watchUser({signal:o.signal})).then(v=>v===true,()=>false);
-  try{return await runSteps({...o,steps,watching});}
-  finally{if(watching)await Promise.resolve(o.windows.unwatchUser?.()).catch(()=>{});}
+  let watching=false,armed=false;
+  try{
+    if(o.source)return await runSteps({...o,arm:async()=>{armed=true;return watching=await watchFor(o)}});
+    const steps=validateBatch(o.args,o.frame);
+    watching=armed=await watchFor(o);
+    return await runSteps({...o,source:steps,watching});
+  }
+  finally{if(armed&&watching)await Promise.resolve(o.windows.unwatchUser?.()).catch(()=>{});}
 }
 
-async function runSteps({steps,watching,frame,windows,signal,hardSignal=signal,observe,onStep=()=>{},delay=pause}){
+// A step source is an array, or an async iterator {next()} with optional rest() (waits until the list is closed and returns the steps not yet taken, without taking them) and total (known once closed).
+function toSource(source){
+  if(!Array.isArray(source))return {next:()=>source.next(),rest:()=>source.rest?.()??[],get total(){return source.total}};
+  let at=0;
+  return {next:async()=>at<source.length?{done:false,value:source[at++]}:{done:true},rest:async()=>source.slice(at),total:source.length};
+}
+
+export async function runSteps({source,arm,watching=false,frame,windows,signal,hardSignal=signal,observe,onStep=()=>{},delay=pause}){
+  const steps=toSource(source);
   const results=[];
-  let fresh=frame,shot=null,blockedAnchor=null,status='complete';
+  let fresh=frame,shot=null,blockedAnchor=null,status='complete',sourceError,idle=0,armedYet=!arm;
   let keyboardAnchored=false,canCompare=true;
   const started=Date.now();
   const pauseFor=ms=>delay(ms,undefined,{signal});
+  // Waiting for the model to write the next step is not execution time.
+  const waitFor=async work=>{const t=Date.now();try{return await work();}finally{idle+=Date.now()-t;}};
   // Never widen a crop by default. A model may request a different view
   // explicitly, but it cannot compare different regions as if unchanged.
   const {region,display}=frame;
@@ -117,9 +233,21 @@ async function runSteps({steps,watching,frame,windows,signal,hardSignal=signal,o
     signal.throwIfAborted();
     return typeof state?.[name]==='boolean' && state[name]===expected;
   }
-  for(const [index,step] of steps.entries()){
+  for(let index=0;;index++){
     if(signal.aborted){status='interrupted';break;}
-    if(Date.now()-started>22000){status='failed';break;}
+    let step;
+    try{
+      const next=await waitFor(()=>steps.next());
+      if(next.done)break;
+      step=next.value;
+    }catch(err){
+      if(signal.aborted||hardSignal.aborted)status='interrupted';
+      else{status='failed';sourceError=resultError(err);}
+      break;
+    }
+    if(signal.aborted){status='interrupted';break;}
+    if(Date.now()-started-idle>22000){status='failed';break;}
+    if(!armedYet){armedYet=true;watching=await arm();}
     const kind=step.kind;
     // Real user input since the watch started: stop before this step; nothing of it is sent.
     if(watching&&windows.userActive()){
@@ -180,12 +308,18 @@ async function runSteps({steps,watching,frame,windows,signal,hardSignal=signal,o
       done={index:index+1,kind,ok:false,message:resultError(err),effect,...(stale?{code:err.code}:{})};
     }
     results.push(done);onStep(done);
-    if(lostAnchor&&index<steps.length-1){
+    if(lostAnchor){
       // Focus change can be the intended effect (for example opening a window).
       // Never deliver more input against an unknown anchor. A bounded wait and
       // final passive capture on the still-armed display may finish normally.
-      const remaining=steps.slice(index+1);
-      if(remaining.at(-1)?.kind!=='screenshot'||remaining.some(x=>!['wait','screenshot'].includes(x.kind))){
+      let remaining;
+      try{remaining=await waitFor(()=>steps.rest());}
+      catch(err){
+        if(signal.aborted||hardSignal.aborted)status='interrupted';
+        else{status='failed';sourceError=resultError(err);}
+        break;
+      }
+      if(remaining.length&&(remaining.at(-1)?.kind!=='screenshot'||remaining.some(x=>!['wait','screenshot'].includes(x.kind)))){
         status='failed';break;
       }
     }
@@ -217,6 +351,6 @@ async function runSteps({steps,watching,frame,windows,signal,hardSignal=signal,o
   }
   if(signal.aborted||hardSignal.aborted)status='interrupted';
   const withShot=status==='complete'||status==='paused-by-user';
-  return {status,results,completed:results.filter(r=>r.ok).length,unstarted:steps.length-results.length,
-    shot:withShot?shot:null,...(autoView&&status==='complete'?{autoView}:{}),...(takeover&&status==='paused-by-user'?{takeover}:{}),blockedAnchor};
+  return {status,results,completed:results.filter(r=>r.ok).length,unstarted:Math.max(0,(steps.total??results.length)-results.length),
+    shot:withShot?shot:null,...(autoView&&status==='complete'?{autoView}:{}),...(takeover&&status==='paused-by-user'?{takeover}:{}),blockedAnchor,...(sourceError?{sourceError}:{})};
 }
