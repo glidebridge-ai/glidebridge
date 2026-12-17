@@ -627,3 +627,8 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 .sourceRefs { display:inline-flex; gap:4px; padding:0 5px; vertical-align:middle; }
 .sourceRef { display:inline-grid; place-items:center; background:var(--blue); color:var(--bright); min-width:1.35rem; min-height:1.35rem; padding:0 .28rem; margin:0 .16rem; border:1px solid var(--line); border-radius:999px; cursor:pointer; font-size:.68rem; line-height:1; font-weight:700; vertical-align:baseline; }
 .sourceRef:hover,.sourceRef:focus-visible { background:var(--hover); }
+
+.checkPill {display:block; font-size:12px}
+.checkPill.ok {color:var(--ok, #2e7d32)}
+.checkPill.warn {color:var(--warn, #b26a00)}
+.checkPill.bad {color:var(--bad, #c62828)}

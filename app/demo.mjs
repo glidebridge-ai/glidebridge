@@ -61,6 +61,13 @@ export function demoFetch(){
     if(path.endsWith('/models')){demoRequests.push(new URL(url).host+path);return Response.json({data:new URL(url).port==='11436'?catalogList():[{id:'demo-chat'}]});}
     if(path.endsWith('/audio/transcriptions')&&init?.method==='POST')return Response.json({text:'Hello from the demo speech server.'});
     if(!path.endsWith('/chat/completions')||init?.method!=='POST')return new Response('',{status:404});
+    // Check (a short request that is not streamed). On the catalog server one model is "not deployed" and one "not this API format".
+    let sent={};try{sent=JSON.parse(init.body);}catch{}
+    if(sent.stream===false){
+      if(new URL(url).port==='11436'&&sent.model==='demo-model-0001')return Response.json({error:{code:'DeploymentNotFound',message:'The deployment does not exist.'}},{status:404});
+      if(new URL(url).port==='11436'&&sent.model==='demo-model-0002')return Response.json({error:{message:'The chatCompletion operation does not work with the specified model.'}},{status:400});
+      return Response.json({choices:[{index:0,message:{role:'assistant',content:'OK'},finish_reason:'stop'}]});
+    }
     const text='This is a simulated reply from the demo server. No network request was made.';
     return sse([...text.match(/.{1,9}/gs).map(piece=>({choices:[{index:0,delta:{content:piece},finish_reason:null}]})),
       {choices:[{index:0,delta:{},finish_reason:'stop'}]},{choices:[],usage:{prompt_tokens:12,completion_tokens:14}},'[DONE]']);

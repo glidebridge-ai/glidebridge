@@ -405,7 +405,7 @@ async function request(name,p={}) {
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
     // Add a model by URL: only reads the text. No request, no key, nothing saved.
     case 'parseModelURL':return parseModelURL(p.url,providerSettings.list());
-    case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':case 'listServerModels':case 'addModelByURL':{
+    case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':case 'listServerModels':case 'addModelByURL':case 'checkModels':{
       if(name==='providers')return providerSettings.publicView();
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
       // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
@@ -414,11 +414,19 @@ async function request(name,p={}) {
       if(name==='removeProvider')return changed(providerSettings.remove(p.id));
       if(name==='setProviderKey')return changed(providerSettings.setKey(p.id,p.key));
       if(name==='clearProviderKey')return changed(providerSettings.clearKey(p.id));
-      if(name==='listServerModels'||name==='addModelByURL'){
+      if(name==='listServerModels'||name==='addModelByURL'||name==='checkModels'){
         // One list or add at a time; a second press while one runs is refused.
         if(providerBusy)throw Error('Another server request is running. Wait for it to finish.');
         providerBusy=true;
-        try{return name==='addModelByURL'?changed(providerSettings.addByURL(p)):await router.list(p.id);}
+        try{
+          if(name==='checkModels'){
+            const result=await router.check(p.id,p.models);
+            assistant.diagnostics?.record({stage:'provider-check',count:result.count,works:result.works,failed:result.failed});
+            assistant.push();
+            return result;
+          }
+          return name==='addModelByURL'?changed(providerSettings.addByURL(p)):await router.list(p.id);
+        }
         finally{providerBusy=false;}
       }
       return router.test(p.id);

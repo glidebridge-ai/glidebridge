@@ -1389,7 +1389,10 @@ const providerPresets = {
 const presetName = id => providerPresets[id]?.name || id;
 const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), a cloud API such as OpenAI, Anthropic, Azure or OpenRouter, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
 let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '', serverSelected = null, modelEdit = null;
-const providerResults = {}, providerTesting = new Set();
+const providerResults = {}, providerTesting = new Set(), checking = new Set();
+// Check (E6): the text of each result code, and of a runtime warning. Our own words only.
+const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad']};
+const warningText = {'not-found': 'The last request failed: not found. Press Check.', rejected: 'The last request failed: rejected. Press Check.'};
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
 function isLoopback(url) { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return true; } }
 function providerMessage(text, error = false) {
@@ -1537,8 +1540,11 @@ function renderServerModels(provider) {
     const entry = provider?.models?.[remoteId] ?? {};
     const row = node('div', null, 'modelRow');
     const name = node('span', entry.label ?? model?.label ?? remoteId, 'modelName');
+    const checkKey = provider ? provider.id + '/' + remoteId : '', result = state.modelChecks?.[checkKey], warning = state.modelWarnings?.[checkKey];
     const bits = [remoteId, model ? (model.images ? 'Text + images' : 'Text only') : null, model?.context && formatNumber(model.context) + ' tokens', model?.reasoning && 'Thinking', entry.hidden && 'Hidden'];
     name.append(node('small', bits.filter(Boolean).join(' · ')));
+    if (result) { const [text, tone] = checkText[result.code] ?? checkText.error; name.append(node('small', text + (result.code === 'error' && result.status ? ' (HTTP ' + result.status + ')' : ''), 'checkPill ' + tone)); }
+    if (warning && warningText[warning]) name.append(node('small', '! ' + warningText[warning], 'checkPill warn'));
     row.append(name);
     if (provider) {
       const edit = node('button', modelEdit === remoteId ? 'Close' : 'Edit', 'modelEditButton');
@@ -1555,7 +1561,7 @@ function renderServerModels(provider) {
 function renderProviders() {
   setText('providerHelp', state.demo ? 'Demo only. The server is simulated and nothing is sent anywhere. Use any text as a key.' : providerHelpText);
   const selected = serverChoice();
-  const signature = JSON.stringify([providerData, state.providers, state.models, providerEdit, providerConfirm, providerResults, selected, modelEdit, checklistRev]);
+  const signature = JSON.stringify([providerData, state.providers, state.models, providerEdit, providerConfirm, providerResults, selected, modelEdit, checklistRev, [...checking], state.modelChecks, state.modelWarnings]);
   if (signature === providerSignature) return;
   providerSignature = signature;
   renderServerList(selected);
@@ -1590,7 +1596,9 @@ function renderServerTools(provider) {
   get.onclick = () => getModels(provider.id);
   const add = node('button', 'Add by name'); add.type = 'button'; add.id = 'addByName';
   add.onclick = () => openChecklist(provider, false);
-  holder.append(get, add);
+  const check = node('button', checking.has(provider.id) ? 'Checking…' : 'Check models'); check.type = 'button'; check.id = 'checkModels'; check.disabled = checking.has(provider.id);
+  check.onclick = () => checkModels(provider);
+  holder.append(get, add, check);
   if (!preset.azure) {
     const mode = document.createElement('select'); mode.id = 'serverMode'; mode.setAttribute('aria-label', 'Model list');
     mode.append(new Option('All from server', 'all'), new Option('Only the ones I choose', 'chosen'));
@@ -1602,6 +1610,24 @@ function renderServerTools(provider) {
     };
     holder.append(mode);
   } else holder.append(node('small', 'Azure: only the models you choose.', 'providerNote'));
+  holder.append(node('p', 'Check sends one short request to each chosen model. It can cost a few tokens. Live models open a session for about one second.', 'providerNote'));
+}
+async function checkModels(provider) {
+  if (checking.has(provider.id)) return;
+  const names = serverModelRows(provider).map(r => r.remoteId).filter(n => modelNameRule.test(n)).slice(0, 50);
+  if (!names.length) { providerResults[provider.id] = {text: 'No models to check. Choose models first.', error: true}; renderProviders(); return; }
+  checking.add(provider.id);
+  providerResults[provider.id] = {text: 'Checking ' + names.length + (names.length === 1 ? ' model…' : ' models…')};
+  renderProviders();
+  try {
+    const result = await app.call('checkModels', {id: provider.id, models: names});
+    providerResults[provider.id] = {text: 'Checked ' + result.count + (result.count === 1 ? ' model: ' : ' models: ') + result.works + ' work' + (result.works === 1 ? 's' : '') + ', ' + result.failed + ' need attention.' + (result.truncated ? ' Only the first 50 were checked.' : ''), error: result.failed > 0};
+  } catch (error) {
+    providerResults[provider.id] = {text: error.message || 'The check failed.', error: true};
+  } finally {
+    checking.delete(provider.id);
+    renderProviders();
+  }
 }
 // The picks start from the saved entries, plus (for an "all" server) what the picker shows now, up to the limit.
 function initialPicks(provider) {

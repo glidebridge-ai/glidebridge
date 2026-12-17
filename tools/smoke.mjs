@@ -165,14 +165,22 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await run('document.querySelector("#checklistRows input").click()');
   await setValue('checklistSearch','demo-model-0001');
   await run('document.querySelector("#checklistRows input").click()');
-  assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 2 chosen")'),true);
+  await setValue('checklistSearch','demo-model-0002');
+  await run('document.querySelector("#checklistRows input").click()');
+  assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 3 chosen")'),true);
   await screen('prefs-models-checklist');
   await click('checklistSave');
-  await until(()=>agent.state.models.some(m=>m.id==='demo-catalog/demo-chat')&&agent.state.models.some(m=>m.id==='demo-catalog/demo-model-0001')&&!agent.state.authBusy,'the picker shows the two chosen models');
-  assert.equal(agent.state.models.filter(m=>m.provider==='demo-catalog').length,2);
+  await until(()=>agent.state.models.some(m=>m.id==='demo-catalog/demo-chat')&&agent.state.models.some(m=>m.id==='demo-catalog/demo-model-0001')&&!agent.state.authBusy,'the picker shows the chosen models');
+  assert.equal(agent.state.models.filter(m=>m.provider==='demo-catalog').length,3);
   const calls=catalogCalls();
   await run('window.bridge.call("refresh")');
   assert.equal(catalogCalls(),calls,'Refresh made no listing call for the chosen server');
+  // Check (P4): one model works, one is not deployed, one does not take this API format. Only our own labels are shown.
+  await click('checkModels');
+  await until(()=>run('document.querySelectorAll("#serverModels .checkPill").length===3'),'three check results');
+  assert.equal(await run('JSON.stringify([...document.querySelectorAll("#serverModels .modelRow")].map(r=>[r.querySelector(".modelName").firstChild.textContent,r.querySelector(".checkPill").textContent]).sort())'),JSON.stringify([['Demo Chat','Works'],['demo-model-0001','Not found on this server (not deployed?)'],['demo-model-0002','This model does not take this API format']].map(([a,b])=>[a==='Demo Chat'?'demo-chat':a,b]).sort()));
+  assert.equal(await run('document.getElementById("providerList").textContent.includes("Checked 3 models: 1 works, 2 need attention.")'),true);
+  assert.doesNotMatch(await run('document.getElementById("serverModels").innerText'),/DeploymentNotFound|does not exist|chatCompletion/);
   // Add model by URL: the format and the host are shown before anything is saved; an unknown path is refused; no request is sent.
   await click('addByURL');
   await until(()=>run('!document.getElementById("urlForm").hidden'),'URL form');

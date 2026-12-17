@@ -198,7 +198,7 @@ export class Assistant {
         this.diagnostics?.record({stage:'provider-usage',usage:result.usage,model:options.model,
           route:demo?'offline':result.route??'siwc-http-v1',requestKind,reasoning:options.reasoning});
         this.push();return result;
-      }catch(err){if(!traced)end?.(undefined,false);this.logError('provider-error',err);throw err;}
+      }catch(err){if(!traced)end?.(undefined,false);this.logError('provider-error',err);this.push();throw err;}
     };
     // A refused thinking level is retried once without it, only before any streamed text; the model is remembered. Covers chat, workers and summaries.
     this.provider={...provider,run:async request=>{
@@ -291,7 +291,7 @@ export class Assistant {
   get model(){return this.state.models.find(m=>m.id===this.state.model);}
   thinking(model,kind){return this.reasoningRefused.has(model?.id)?undefined:levelFor(model,kind,this.state.reasoning[model?.id]);}
   snapshot(){
-    return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
+    return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),modelWarnings:this.provider.warnings?.()??{},modelChecks:this.provider.checkResults?.()??{},usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
       timing:this.timing?.snapshot()??null,
       workers:Array.from(this.pool.values(),({id,model,status})=>({id,model,status}))};
   }

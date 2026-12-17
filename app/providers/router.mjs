@@ -2,10 +2,11 @@ import catalog from '../capabilities.json' with {type:'json'};
 import {describe} from '../provider.mjs';
 import {safeText} from '../history.mjs';
 import {ProviderError,plainInput} from './common.mjs';
+import {MODEL_NAME} from './formats.mjs';
 import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,sectionFor,viewFor} from './formats.mjs';
 import {ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
 
-const MAX_LIST=1000;
+const MAX_LIST=1000,MAX_CHECK=50;
 // Opaque provider state (`_carry`) is read only by the Anthropic adapter; ChatGPT and the other adapters see plain items.
 const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,input:plainInput(options.input)}:options;
 
@@ -13,6 +14,8 @@ const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,in
 // ChatGPT model IDs stay bare; every other ID is `providerId/remoteId`. Routing is a table lookup, never string parsing.
 export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null,now=Date.now}){
   let table=new Map(),statuses=[];
+  // Check results and runtime warnings live in memory only (a restart shows "not checked").
+  const checks=new Map(),warns=new Map();
   const made=new Map();
   // One adapter per saved configuration and API format, so its warm-up window survives between calls. The adapter sees a view of the server with the base address and key header of that format.
   const adapterFor=(server,format)=>{
@@ -91,8 +94,44 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       }
       if(entry.chatgpt){const result=await chatgpt.run(withoutCarry(options));return {...result,route:result.route??'siwc-http-v1'};}
       const {requestKind,traceSessionId}=options;
-      return entry.adapter.run({...(entry.route===ANTHROPIC_ROUTE?options:withoutCarry(options)),model:entry.remoteId,webSearch:false,
-        onTraceRequest:payload=>trace?.begin(payload,{sessionId:traceSessionId,requestKind,route:entry.route})});
+      try{
+        const result=await entry.adapter.run({...(entry.route===ANTHROPIC_ROUTE?options:withoutCarry(options)),model:entry.remoteId,webSearch:false,
+          onTraceRequest:payload=>trace?.begin(payload,{sessionId:traceSessionId,requestKind,route:entry.route})});
+        warns.delete(options.model);
+        return result;
+      }catch(err){
+        // A 404 or a 400 in normal use marks the model; the next success or a good Check clears it.
+        if(err?.code==='model_not_found'||err?.code==='invalid_request'&&err.status===400)warns.set(options.model,{code:err.code==='model_not_found'?'not-found':'rejected',at:now()});
+        throw err;
+      }
+    },
+    checkResults:()=>Object.fromEntries(checks),
+    warnings:()=>Object.fromEntries([...warns].map(([k,v])=>[k,v.code])),
+    // Check (E6): one tiny request per model, one after the other, at most 50 per press. No retry and no format switching.
+    async check(id,remoteIds,{signal}={}){
+      const config=settings.get(id);
+      if(!config)throw Error('That provider does not exist.');
+      if(config.auth==='key'&&!settings.hasKey(id))throw Error('Save a key for this server first.');
+      const wanted=Array.isArray(remoteIds)&&remoteIds.length?remoteIds:Object.entries(config.models).filter(([,e])=>!e.hidden).map(([k])=>k);
+      const names=[...new Set(wanted)];
+      if(!names.every(n=>typeof n==='string'&&MODEL_NAME.test(n)))throw Error('A model name is not valid.');
+      const list=names.slice(0,MAX_CHECK),results=[];
+      for(const name of list){
+        signal?.throwIfAborted?.();
+        const format=config.models[name]?.format??config.defaultFormat;
+        let result;
+        try{
+          result=CHAT_FORMATS.has(format)?await adapterFor(config,format).check({model:name,signal}):live?await live.check(id,name,format,{signal}):{code:'error'};
+        }catch(err){
+          if(err?.code==='cancelled')throw err;
+          result={code:err?.code==='auth'?'auth':'error'};
+        }
+        const key=id+'/'+name;
+        checks.set(key,{code:result.code,...(result.status?{status:result.status}:{}),at:now()});
+        if(result.code==='works')warns.delete(key);
+        results.push({remoteId:name,code:result.code,...(result.status?{status:result.status}:{})});
+      }
+      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>r.code!=='works').length,truncated:names.length>MAX_CHECK};
     },
     // "Test" in the settings: list the models of one saved provider. Throws our own error text.
     async test(id){

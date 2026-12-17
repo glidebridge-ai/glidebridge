@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProviderError,anthropicUsage,endpoint,interrupted,keyHeaders,parseDataUrl,plainInput,send} from './common.mjs';
+import {PROBE,ProviderError,anthropicUsage,endpoint,interrupted,keyHeaders,parseDataUrl,plainInput,probe,send} from './common.mjs';
 import {sseEvents} from './sse.mjs';
 
 export const ROUTE='anthropic-messages-v1';
@@ -183,5 +183,9 @@ export function createAnthropic({config,getKey=()=>undefined,fetch=globalThis.fe
     warmedAt=now;
     try{await models();return true;}catch{return false;}
   }
-  return {run,models,warm};
+  async function check({model,signal}){
+    const tools=config.models?.[model]?.tools===false?[]:toTools([PROBE]);
+    return probe({fetch,url:endpoint(config,'/messages'),headers:auth(),signal,body:{model,max_tokens:16,messages:[{role:'user',content:'Reply with OK.'}],...(tools.length?{tools}:{})}});
+  }
+  return {run,models,warm,check};
 }

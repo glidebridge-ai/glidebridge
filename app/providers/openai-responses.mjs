@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProviderError,endpoint,interrupted,keyHeaders,parseDataUrl,plainInput,responsesUsage,send} from './common.mjs';
+import {PROBE,ProviderError,endpoint,interrupted,keyHeaders,parseDataUrl,plainInput,probe,responsesUsage,send} from './common.mjs';
 import {sseEvents} from './sse.mjs';
 
 export const ROUTE='openai-responses-v1';
@@ -143,5 +143,9 @@ export function createResponses({config,getKey=()=>undefined,fetch=globalThis.fe
     warmedAt=now;
     try{await models();return true;}catch{return false;}
   }
-  return {run,models,warm};
+  async function check({model,signal}){
+    const tools=config.models?.[model]?.tools===false?[]:toTools([PROBE]);
+    return probe({fetch,url:endpoint(config,'/responses'),headers:auth(),signal,body:{model,input:'Reply with OK.',max_output_tokens:16,store:false,...(tools.length?{tools}:{})}});
+  }
+  return {run,models,warm,check};
 }

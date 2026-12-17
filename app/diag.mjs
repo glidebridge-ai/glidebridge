@@ -21,7 +21,7 @@ function providerUsage({usage,model,route,requestKind,reasoning}){
 
 const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
-  'provider-request','provider-usage','provider-error','stream-error','voice-error','app-error',
+  'provider-request','provider-usage','provider-error','provider-check','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
   'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
@@ -74,6 +74,12 @@ function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns}){
   for(const [key,value] of Object.entries({turns,toolCalls,bargeIns}))if(Number.isSafeInteger(value)&&value>=0&&value<=100000)safe[key]=value;
   return safe;
 }
+// Check: counts only.
+function checkStat({count,works,failed}){
+  const safe={};
+  for(const [key,value] of Object.entries({count,works,failed}))if(Number.isSafeInteger(value)&&value>=0&&value<=50)safe[key]=value;
+  return safe;
+}
 const turnOutcomes=new Set(['completed','stopped','error','steered','ignored']);
 function voiceTurn({ordinal,phase,elapsedMs,afterSpeechMs,outcome}){
   if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>1_000_000||
@@ -118,6 +124,7 @@ export class Diagnostics{
         ...(stage==='desktop-capture'?captureStat(input):{}),
         ...(stage==='desktop-stream'?streamStat(input):{}),
         ...(stage==='live'?liveStat(input):{}),
+        ...(stage==='provider-check'?checkStat(input):{}),
         ...((stage==='desktop-helper'||stage==='speech-out')&&Number.isSafeInteger(input.startMs)&&input.startMs>=0&&input.startMs<=120_000?{startMs:input.startMs}:{}),
         ...(codes.has(code)?{code}:{}),
         ...(typeof retryable==='boolean'?{retryable}:{}),
