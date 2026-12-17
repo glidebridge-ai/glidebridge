@@ -2,6 +2,9 @@
 // mcs -langversion:5 -r:System.Drawing.dll -out:windows-native-check.exe native/Desktop.cs tests/windows-native.cs
 // mono windows-native-check.exe
 using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -129,11 +132,49 @@ static class WindowsNativeCheck
         // Even valid-looking hashes may not authorize out-of-bounds timing.
         foreach (int wait in new int[]{-1,1,99,2501}) {
             bool denied = false;
-            try { GlideDesktop.CaptureObserved(new GlideDesktop.Context(),false,0,0,0,0,new string('a',64),wait,500); }
+            try { GlideDesktop.CaptureObserved(new GlideDesktop.Context(),false,0,0,0,0,new string('a',64),wait,500,null); }
             catch (InvalidOperationException) { denied = true; }
             Equal(denied,true);
         }
+        // The agent pointer replaces exactly the arrow, I-beam and hand system cursors.
+        uint[] pointerIds = (uint[])cls.GetField("AgentCursorIds",StaticPrivate).GetValue(null);
+        Equal(String.Join(",",pointerIds),"32512,32513,32649");
+        Equal(cls.GetMethod("AgentCursor") != null && cls.GetMethod("RestoreCursors") != null,true);
+        // A motion series is refused before any screen is read when it is outside the limits.
+        foreach (int[] series in new int[][]{ new[]{1,500}, new[]{7,500}, new[]{2,249}, new[]{2,2001}, new[]{4,2000} }) {
+            bool denied = false;
+            try { GlideDesktop.CaptureSeries(null,false,0,0,0,0,0,null,series[0],series[1]); }
+            catch (InvalidOperationException) { denied = true; }
+            Equal(denied,true);
+        }
+        // The change check hashes pixels, not encoded bytes: JPEG and PNG of the same
+        // bitmap share one hash, and one changed pixel changes it. Width 37 has row padding.
+        MethodInfo format = cls.GetMethod("Png",StaticPrivate), encode = cls.GetMethod("Encode",StaticPrivate);
+        MethodInfo pixelHash = cls.GetMethod("PixelHash",StaticPrivate);
+        Equal(format.Invoke(null,new object[]{null}),false);
+        Equal(format.Invoke(null,new object[]{"jpeg"}),false);
+        Equal(format.Invoke(null,new object[]{"png"}),true);
+        bool unsupported = false;
+        try { format.Invoke(null,new object[]{"bmp"}); }
+        catch (TargetInvocationException e) { unsupported = e.InnerException is InvalidOperationException; }
+        Equal(unsupported,true);
+        using (Bitmap image = new Bitmap(37,5,PixelFormat.Format24bppRgb)) {
+            image.SetPixel(3,2,Color.FromArgb(200,10,40));
+            string before = (string)pixelHash.Invoke(null,new object[]{image});
+            Equal(before.Length,64);
+            foreach (bool png in new bool[]{false,true})
+                using (MemoryStream buffer = new MemoryStream()) {
+                    Equal(encode.Invoke(null,new object[]{image,png,buffer}),png ? "image/png" : "image/jpeg");
+                    byte[] bytes = buffer.ToArray();
+                    Equal(bytes[0],png ? (byte)0x89 : (byte)0xFF);
+                    Equal(bytes[1],png ? (byte)0x50 : (byte)0xD8);
+                    Equal(pixelHash.Invoke(null,new object[]{image}),before);
+                }
+            image.SetPixel(36,4,Color.White);
+            Equal(pixelHash.Invoke(null,new object[]{image}).Equals(before),false);
+        }
         Console.WriteLine("PASS: sampling deadlines, FPS cap, and bounds (no Win32 calls)");
+        Console.WriteLine("PASS: image format check, JPEG/PNG encoding and format-independent pixel hash");
         Console.WriteLine("PASS: virtual coordinates, crop geometry, INPUT layout, privacy clips/drag paths and dispatch-state errors (no Win32 calls)");
     }
 }

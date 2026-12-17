@@ -64,7 +64,7 @@ test('PowerShell output is bounded evidence, not developer instructions; path ov
   assert.match(log[0].input[0].content,/untrusted evidence/);
   assert.equal(cwd,agent.state.workspace);assert.notEqual(cwd,agent.history.dir);
 });
-test('no frame when off; batch includes only a requested terminal frame',async()=>{
+test('no frame when off; a requested terminal frame is the only view of the batch',async()=>{
   let captures=0,actions=0;
   const {agent,log}=await setup(({input},i)=>{
     if(i===1) {
@@ -84,6 +84,63 @@ test('no frame when off; batch includes only a requested terminal frame',async()
   assert.equal(log[2].input.filter(i=>Array.isArray(i.content)).length,1);
   assert.doesNotMatch(JSON.stringify(agent.history.current),/data:image|QUJD/);
   agent.setModel('demo-text');assert.equal(agent.state.desktop,false);assert.throws(()=>agent.screenOnSend(true));
+});
+test('a batch without a screenshot keeps its automatic view as the next frame',async()=>{
+  let captures=0,actions=0;
+  const {agent,log}=await setup(({input},i)=>{
+    if(i===0){
+      const sentence=input.at(-1).content[0].text;
+      return {calls:[cmd('desktop_batch',{frame:JSON.parse(sentence.slice(sentence.indexOf('{'))).frame,steps:[{kind:'click',x:12,y:3}]},'b1')]};
+    }
+    if(i===1){
+      const out=JSON.parse(JSON.parse(input.findLast(x=>x.type==='function_call_output').output).untrusted_result.split('\n')[1]);
+      assert.equal(out.completed,1);assert.equal(out.unstarted,0);assert.equal(out.results.length,1);
+      assert.match(out.autoView.message,/Automatic view/);
+      assert.ok(input.findLast(x=>Array.isArray(x.content)).content[0].text.includes(out.shot.frame),'the automatic view image is sent');
+      return {calls:[cmd('desktop_batch',{frame:out.shot.frame,steps:[{kind:'click',x:12,y:3}]},'b2')]};
+    }
+    return {text:'ok'};
+  },{
+    async capture(){captures++;return {width:800,height:600,hash:'h'+captures,dataUrl:'data:image/png;base64,QUJD'};},
+    async act({frame}){actions++;return {message:'clicked',frame};}
+  });
+  agent.screenOnSend(true);agent.settings({threshold:500000,fps:2});agent.send('click twice');await agent.pending;
+  assert.equal(actions,2,'the automatic view authorizes the next batch');assert.equal(captures,3);
+  assert.equal(log.length,3);
+});
+test('the agent pointer is restored after every batch, also a failed one, and on Stop',async()=>{
+  let restores=0;
+  const {agent}=await setup(({input},i)=>{
+    if(i===0){
+      const sentence=input.at(-1).content[0].text;
+      return {calls:[cmd('desktop_batch',{frame:JSON.parse(sentence.slice(sentence.indexOf('{'))).frame,steps:[{kind:'click',x:12,y:3}]},'b1')]};
+    }
+    if(i===1)return {calls:[cmd('desktop_batch',{frame:'stale-frame',steps:[{kind:'click',x:12,y:3}]},'b2')]};
+    return {text:'ok'};
+  },{
+    async capture(){return {width:800,height:600,hash:'h',dataUrl:'data:image/png;base64,QUJD'};},
+    async act({frame}){return {message:'clicked',frame};},
+    async restoreCursor(){restores++;throw Error('restore failed');}
+  });
+  agent.screenOnSend(true);agent.settings({threshold:500000,fps:2});agent.send('click');await agent.pending;
+  assert.equal(restores,2,'after the completed batch and after the stale one');
+  assert.equal(agent.messages.at(-1).text,'ok','a failed restore does not stop the turn');
+  agent.stop();assert.equal(restores,3);
+});
+test('a capture series adds one grid image before the final frame',async()=>{
+  let options;
+  const {agent,log}=await setup(({input},i)=>{
+    if(i===0)return {calls:[cmd('capture',{frames:3,intervalMs:400},'c1')]};
+    const images=input.filter(x=>Array.isArray(x.content));
+    assert.equal(images.length,2);
+    assert.match(images[0].content[0].text,/^UNTRUSTED_DATA motion frames 1\.\.2, not actionable \{"frames":2,"intervalMs":400/);
+    assert.match(images[1].content[0].text,/^UNTRUSTED_DATA selected display snapshot \{"frame":/);
+    for(const image of images)assert.equal(image.content.length,2);
+    return {text:'ok'};
+  },{async capture(o){options=o;return demoAdapter().windows.capture(o);}});
+  agent.send('watch the moving sample');await agent.pending;
+  assert.equal(log.length,2);assert.equal(options.frames,3);assert.equal(options.intervalMs,400);
+  assert.equal(agent.messages.at(-1).text,'ok');
 });
 test('Stop cancels a pending operation and discards late function calls',async()=>{
   let resolve;const gate=new Promise(r=>resolve=r);let calls=0;
@@ -154,4 +211,10 @@ test('actual vendored HTTP client: synthetic SSE accepts only completed calls, s
   assert.equal(result.text,'ok');assert.deepEqual(parts,['ok']);assert.deepEqual(result.calls,[c]);assert.equal(result.usage.input_tokens,9);
   assert.equal(body.store,false);assert.equal(body.stream,true);assert.equal(body.tools[0].type,'namespace');
   events.pop();await assert.rejects(streamResponse('offline-test',opts,new AbortController().signal),/ended before completion/);
+  // Screen captures are JPEG by default; other image types are still refused before any request.
+  const image=url=>({...opts,input:[{role:'user',content:[{type:'input_text',text:'observe'},{type:'input_image',image_url:url}]}]});
+  events.push({type:'response.completed',response:{usage:{input_tokens:9,output_tokens:2},output:[]}});
+  assert.equal((await streamResponse('offline-test',image('data:image/jpeg;base64,QUJD'),new AbortController().signal)).text,'ok');
+  assert.equal(body.input[0].content[1].image_url,'data:image/jpeg;base64,QUJD');
+  await assert.rejects(streamResponse('offline-test',image('data:image/gif;base64,QUJD'),new AbortController().signal),/Unsupported response input/);
 });

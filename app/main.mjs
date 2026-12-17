@@ -5,6 +5,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync} f
 import {tmpdir,homedir} from 'node:os';
 import {discoverSkills,loadSkills} from './skills.mjs';
 import {Assistant} from './engine.mjs';
+import {widgetReplyChars} from './tools.mjs';
 import {safeText,atomic} from './history.mjs';
 import {Attachments} from './attachments.mjs';
 import {Diagnostics} from './diag.mjs';
@@ -43,11 +44,13 @@ const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceC
 const defaultHotkey='Ctrl+Alt+Backspace';
 const hotkeyChoices=new Set([defaultHotkey,'Ctrl+Shift+Backspace','Ctrl+Alt+Space','F9']);
 const shortcutPath=join(base,'shortcut.json');
+// Exists while the agent pointer may be set; a leftover file means the app ended before restore.
+const cursorMarker=join(base,'agent-cursor.json');
 let hotkey={requested:defaultHotkey,effective:null,registered:false};
 // Hands-free widget: only messages from this hands-free run are shown, so an
 // earlier reply never appears as the answer to a new phrase.
 let widgetSince='';
-const widgetWidth=560,widgetHeight=82,widgetTalkHeight=214;
+const widgetWidth=560,widgetHeight=82,widgetTalkHeight=214,widgetAskHeight=132;
 let skillsRoot=null,skillList=[],selectedSkills=new Map();
 const skillConfig=()=>({cwd:assistant.state.workspace,home:demo?base:homedir(),configured:skillsRoot});
 function publishSkills(){
@@ -132,22 +135,24 @@ const widgetText=(value,max)=>{
 // The latest spoken phrase and the reply to it (newest first, stops at the phrase).
 function widgetTalk(a){
   const list=[...(a?.messages??[]),...(a?.draft?[a.draft]:[])];
-  let reply='',replying=false;
+  let reply='',replying=false,ignored=false;
   for(let i=list.length-1;i>=0;i--){
     const m=list[i];
     if(!m||typeof m.at!=='string'||m.at<widgetSince)break;
-    if(m.role==='user')return {heard:widgetText(m.text,220),reply:widgetText(reply,700),replying};
+    if(m.role==='user')return {heard:widgetText(m.text,220),reply:widgetText(reply,widgetReplyChars),replying,ignored};
+    if(m.role==='assistant'&&m.ignored===true){ignored=true;continue;}
     if(m.role==='assistant'&&!reply&&m.text?.trim()){reply=m.text;replying=m===a.draft&&!!a.main;}
   }
-  return {heard:'',reply:'',replying:false};
+  return {heard:'',reply:'',replying:false,ignored:false};
 }
 function widgetState(a){
   const detail=a?.state.voiceDetail??{}, phase=detail.status;
   const level=detail.levelObserved&&Number.isFinite(detail.level)?Math.max(0,Math.min(100,detail.level)):null;
+  const talk=widgetTalk(a);
   const status=phase==='error'?'error':detail.code==='queue-full'?'queue-full':detail.code==='expired'?'expired':
     ['speech','queued','transcribing','rejected'].includes(phase)?phase:
     phase==='no-signal'||a?.state.voice==='off'?'paused':
-    a?.main?'acting':a?.state.voice==='starting'?'starting':'listening';
+    a?.main?'acting':talk.ignored?'ignored':a?.state.voice==='starting'?'starting':'listening';
   const detailText={
     error:'The local microphone stopped. Restore Glidebridge for details.',
     'queue-full':'Voice stopped. Pending phrases cleared. Restore and restart.',
@@ -157,18 +162,21 @@ function widgetState(a){
     transcribing:'Converting speech to text on this device.',
     acting:'Working on the current instruction. You can steer or stop.',
     rejected:detail.code==='too-long'?'Too long. Try a phrase under 20 seconds.':detail.code==='soft-tail'?'Unclear ending. Repeat the whole phrase.':'No text was sent. Try a shorter phrase.',
+    ignored:'Not for me. Say "Glide" first if it was.',
     paused:phase==='no-signal'?'No microphone signal. Check the default input.':'Microphone stopped.',
     starting:'Preparing your local speech model.',
     listening:'Speak, then pause. Only finalized text is sent.'
   }[status];
+  // Only an open hands-free question (it has expiresAt) is shown and answerable in the widget.
+  const ask=a?.state.ask?.expiresAt?a.state.ask:null;
   return {active:!!widgetRef,status,detail:detailText,level,depth:detail.depth??0,expiresAt:detail.expiresAt,code:detail.code,
-    ...widgetTalk(a),shortcut:hotkey.effective};
+    ...talk,ask,shortcut:hotkey.effective};
 }
 function publishWidget(a){
   if(!widgetRef||widgetRef.isDestroyed()||widgetRef.webContents.isDestroyed()||quitting)return;
   const state=widgetState(a);
-  // Grow downward only while there is a phrase/reply to show.
-  const height=state.heard?widgetTalkHeight:widgetHeight;
+  // Grow downward only while there is a phrase/reply or a question to show.
+  const height=(state.heard?widgetTalkHeight:widgetHeight)+(state.ask?widgetAskHeight:0);
   if(widgetRef.getSize()[1]!==height)widgetRef.setSize(widgetWidth,height);
   widgetRef.webContents.send('gb:event',{type:'state',state});
 }
@@ -237,7 +245,7 @@ function sessionMetadata(a) {
 function newAssistant(){
   const rootDir=store.activeRoot;
   const w=windowRef;
-  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir}),voice:new Voice({nativeDir})};
+  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker}),voice:new Voice({nativeDir})};
   let next=null;
   const id=store.activeId;
   const mediaBase=join(rootDir,'media');
@@ -381,10 +389,13 @@ async function request(name,p={}) {
       // (which was explicitly loaded and frozen at selection), not new disk content.
       const picked=[...selectedSkills.values()];
       const result=assistant.send(p.text,{skills:picked,dictated:p.dictated===true});
+      // A typed answer to a waiting question is not a new message, so selected skills stay for the next one.
+      if(result.answered)return result;
       for(const {id} of picked) selectedSkills.delete(id);
       publishSkills();
       return result;
     }
+    case 'answerAsk':return assistant.answerAsk(p);
     case 'listSkills':return scanSkills();
     case 'selectSkill':
       if(typeof p.id!=='string'||typeof p.on!=='boolean')throw Error('Invalid skill selection.');
@@ -468,6 +479,9 @@ async function boot(){
     dialog.showErrorBox('Glidebridge','Live mode requires Windows. Run with --demo for the offline experience.');
     app.quit();return;
   }
+  // A crash or kill during a batch can leave the agent pointer on; put the user's pointer back first.
+  let cursorRepair=null;
+  if(!demo)try{await new Windows({nativeDir,cursorMarker}).restoreCursor();}catch(err){cursorRepair=err;}
   if(smoke)console.log('Loading the renderer');
   const w=windowRef=new BrowserWindow({
     width:1060,height:790,minWidth:360,minHeight:420,show:false,
@@ -485,6 +499,7 @@ async function boot(){
   w.on('minimize',()=>{if(widgetRef||widgetStarting)return;if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images)stop();});
   w.on('closed',()=>{windowRef=null;app.quit();});
   diagnostics=new Diagnostics({dir:base});diagnostics.record({stage:'app-start'});
+  if(cursorRepair)diagnostics.record({stage:'app-error'});
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
   adapters=demo?demoAdapter():{provider:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace})};
@@ -514,7 +529,12 @@ async function boot(){
         // Return before the renderer receiving the response is destroyed.
         setImmediate(()=>stop());return {ok:true,value:{stopped:true}};
       }
-      return {ok:false,message:'The widget only controls Stop and Restore.'};
+      // Decision D1: the widget may also answer the open hands-free question. The engine checks the ID and the option indexes.
+      if(name==='answerAsk'){
+        try{return {ok:true,value:assistant.answerAsk(payload??{},{widget:true})};}
+        catch(err){return {ok:false,message:safeText(err?.message||'Request failed.').slice(0,400)};}
+      }
+      return {ok:false,message:'The widget only controls Stop, Restore and its question.'};
     }
     if(ev.sender!==w.webContents||ev.senderFrame!==w.webContents.mainFrame||ev.senderFrame.url!==pathToFileURL(page).href)
       return {ok:false,message:'Unexpected caller.'};
@@ -541,7 +561,12 @@ async function boot(){
     app.quit();
   }
 }
-app.on('before-quit',()=>{quitting=true;stop({restore:false});diagrams?.close();trace?.clear('app-quit');});
+app.on('before-quit',()=>{
+  quitting=true;stop({restore:false});
+  // Synchronous: the app may exit before an async restore finishes. Only runs when the marker exists.
+  if(!demo)try{new Windows({nativeDir,cursorMarker}).restoreCursorSync();}catch{/* the marker stays; the next start retries */}
+  diagrams?.close();trace?.clear('app-quit');
+});
 app.on('will-quit',()=>globalShortcut.unregisterAll());
 if(!smoke&&!app.requestSingleInstanceLock())app.quit();
 else{

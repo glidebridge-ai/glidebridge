@@ -4,9 +4,10 @@ import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
-import {MediaStore,MEDIA_LIMITS} from '../app/media.mjs';
+import {MediaStore,MEDIA_LIMITS,jpegSize} from '../app/media.mjs';
 
 const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
+const jpeg='data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z';
 function setup(t){
   const directory=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'glidebridge-media-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
@@ -44,6 +45,20 @@ test('rejects invalid images, invalid IDs, unavailable encryption and image tamp
   assert.throws(()=>s.get(id),/missing/);
   assert.throws(()=>s.get('../key.sealed'));
   assert.throws(()=>new MediaStore({directory,chatId:'no',safeStorage:{isEncryptionAvailable:()=>false}}).put(png),/unavailable/);
+});
+test('retains exact JPEG beside PNG; refuses fake, truncated, mislabelled or oversized JPEG',t=>{
+  const {open}=setup(t), s=open('one'), b=Buffer.from(jpeg.split(',')[1],'base64');
+  assert.deepEqual(jpegSize(b),[1,1]);
+  const a=s.put(png), id=s.put(jpeg);
+  assert.equal(open('one').get(id),jpeg);
+  assert.equal(open('one').get(a),png);
+  const sof=b.indexOf(Buffer.from('ffc0','hex')), zero=Buffer.from(b), wide=Buffer.from(b);
+  zero.writeUInt16BE(0,sof+7);wide.writeUInt16BE(9000,sof+7);
+  for(const bytes of [Buffer.from('ffd8ffd9','hex'),Buffer.from('ffd8ffe000','hex'),b.subarray(0,-2),
+    Buffer.concat([b,Buffer.from([0])]),zero,wide,Buffer.from(png.split(',')[1],'base64')])
+    assert.throws(()=>s.put('data:image/jpeg;base64,'+bytes.toString('base64')));
+  assert.throws(()=>s.put('data:image/png;base64,'+b.toString('base64')));
+  assert.throws(()=>s.put('data:image/gif;base64,R0lGODlh'),/PNG or JPEG/);
 });
 test('count limit fails explicitly; prune expires only unreferenced regular images',t=>{
   const {open,dir,directory}=setup(t), s=open('one');

@@ -17,7 +17,17 @@ html,body {margin:0; width:100%; height:100%; overflow:hidden; background:var(--
   -webkit-app-region:drag; app-region:drag; user-select:none;
 }
 .bar {display:flex; align-items:center; gap:10px; flex:1; min-height:0}
-#widget.talking .bar {flex:none; height:64px}
+#widget:is(.talking,.asking) .bar {flex:none; height:64px}
+/* Open hands-free question: fixed height at the bottom (app/main.mjs widgetAskHeight). */
+#widgetAsk {flex:none; display:flex; flex-direction:column; gap:5px; margin-top:4px; padding-top:7px; border-top:1px solid var(--outline)}
+.askHead {display:flex; align-items:baseline; gap:8px}
+#widgetQuestion {flex:1; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+#widgetAskTimer {color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums}
+#widgetOptions {display:flex; flex-wrap:wrap; gap:5px; max-height:66px; overflow-y:auto}
+#widgetOptions button {min-height:28px; max-width:100%; padding:3px 10px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#widgetOptions button[aria-pressed=true] {border-color:var(--active); background:var(--active); color:var(--surface)}
+.askFoot {display:flex; align-items:center; gap:8px; color:var(--muted); font-size:11px}
+#widgetAskSend {margin-left:auto; min-height:26px; padding:2px 12px}
 /* Conversation: kept apart from the status line so the AI reply is easy to find. */
 #widgetTalk {flex:1; min-height:0; display:flex; flex-direction:column; gap:6px; margin-top:4px; padding-top:7px;
   border-top:1px solid var(--outline)}
@@ -26,6 +36,8 @@ html,body {margin:0; width:100%; height:100%; overflow:hidden; background:var(--
 .who {font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding-top:2px; white-space:nowrap}
 .ai .who {color:var(--active); padding-top:7px}
 #widgetHeard {margin:0; font-style:italic; -webkit-line-clamp:1}
+#widget[data-status=ignored] #widgetHeard {color:var(--muted); opacity:.65}
+#widget[data-status=ignored] .turn.ai {display:none}
 #widgetReply {height:100%; overflow-y:auto; padding:6px 9px; border-left:3px solid var(--active); border-radius:8px;
   background:var(--button); color:var(--ink); font-size:13px; line-height:17px; overflow-wrap:anywhere; text-align:start;
   -webkit-app-region:no-drag; app-region:no-drag; user-select:text}

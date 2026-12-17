@@ -1,7 +1,9 @@
 // Main process only. No resident worker, hooks, background capture, files or clipboard.
-import { spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { spawn, execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { win32 } from 'node:path'
+import { jpegSize } from './media.mjs'
 
 const system = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
 const powershell = win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -52,13 +54,16 @@ try {
     }
     $id = $q.displayId
     if ($q.probe -eq $true) { $id = $null } # Probe the current primary, not a display that recently lost that role.
-    $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid)
+    $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format)
     if ($q.probe -eq $true) {
       if (-not $v.display.primary -or $v.display.id -ne $q.displayId) { throw 'The primary display changed; try again.' }
       if ($v.excludedRegions.Length -ne 0) { throw 'The desktop test area is covered by Glidebridge.' }
-      # The PNG never leaves this disposable PowerShell process.
+      # The image never leaves this disposable PowerShell process.
       $v = @{width=$v.width; height=$v.height}
     }
+  } elseif ($q.op -eq 'series') {
+    $r = $q.region
+    $v = [GlideDesktop]::CaptureSeries($q.displayId, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format, $q.frames, $q.intervalMs)
   } elseif ($q.op -eq 'inspect' -or $q.op -eq 'act' -or $q.op -eq 'observe') {
     $f = $q.frame
     $r = $f.region
@@ -93,11 +98,12 @@ try {
     if ($q.op -eq 'observe') {
       $r = $q.region
       $v = [GlideDesktop]::CaptureObserved($context, ($null -ne $r), $r.x, $r.y, $r.width, $r.height,
-          $f.hash, $q.waitMs, $q.intervalMs)
+          $f.hash, $q.waitMs, $q.intervalMs, $q.format)
     } elseif ($q.op -eq 'inspect') {
       $v = [GlideDesktop]::Inspect($context)
     } else {
       $a = $q.action
+      if ($q.agentCursor -eq $true) { [void][GlideDesktop]::AgentCursor() }
       $v = [GlideDesktop]::Act($context, $q.batch, $a.kind,
           $a.x, $a.y, $a.toX, $a.toY, $a.delta, $a.text, [int[]]$a.keys)
     }
@@ -114,6 +120,14 @@ try {
   exit 1
 }
 `
+
+// Fixed text, run through runCommand. It only reloads the user's own pointer scheme
+// (SPI_SETCURSORS) and does not compile Desktop.cs, so it stays small and quick.
+const restoreCursorScript = `Add-Type -Namespace Glidebridge -Name Pointer -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint update);'
+if (-not $?) { exit 1 }
+if (-not [Glidebridge.Pointer]::SystemParametersInfo(0x57, 0, [IntPtr]::Zero, 0)) { exit 1 }
+`
+const hostArgs = ['-NoLogo','-NoProfile','-NonInteractive']
 
 function childEnv() {
   const env = { ...process.env }
@@ -209,7 +223,7 @@ function frameExclusions(value,width,height) {
   })
 }
 function parseFrame(raw, requested, now) {
-  const { width, height, at, foreground, png, desktopState, displayState, focusOutsideAssistant } = raw
+  const { width, height, at, foreground, mime, data:image, pixelHash, desktopState, displayState, focusOutsideAssistant } = raw
   const d = display(raw.display), r = crop(raw.region, 16384)
   const scale = Math.min(1, 1440 / Math.max(r.width, r.height))
   if (!within(width,1,1440) || !within(height,1,1440) ||
@@ -221,17 +235,30 @@ function parseFrame(raw, requested, now) {
     Math.abs(height - scale * r.height) > 0.5 && !(height === 1 && scale*r.height < 1) ||
     !Number.isSafeInteger(at) || at > now || now - at > FRAME_MS ||
     !opaque(foreground,256) || !opaque(displayState,256) || !opaque(desktopState,8192) ||
-    typeof focusOutsideAssistant !== 'boolean' ||
-    typeof png !== 'string' || !png.startsWith('iVBORw0KGgo') || png.length % 4 !== 0) {
+    typeof focusOutsideAssistant !== 'boolean' || mime !== 'image/' + requested.format ||
+    typeof image !== 'string' || !image.startsWith(mime === 'image/png' ? 'iVBORw0KGgo' : '/9j/') || image.length % 4 !== 0 ||
+    typeof pixelHash !== 'string' || !/^[a-f0-9]{64}$/.test(pixelHash)) {
     throw Error('Invalid or expired Windows capture.')
   }
-  const data = Buffer.from(png, 'base64')
-  if (data.length < 33 || data.readUInt32BE(16) !== width || data.readUInt32BE(20) !== height ||
-    data.toString('base64') !== png) throw Error('Invalid Windows PNG.')
-  const hash = createHash('sha256').update(data).digest('hex')
+  const data = Buffer.from(image, 'base64')
+  const size = mime === 'image/png' ? data.length >= 33 && [data.readUInt32BE(16), data.readUInt32BE(20)] : jpegSize(data)
+  if (!size || size[0] !== width || size[1] !== height || data.toString('base64') !== image) throw Error('Invalid Windows image.')
+  // The change check compares native pixel hashes, so it is the same for JPEG and PNG.
   return { nonce:randomUUID(), width,height,screenWidth:d.width,screenHeight:d.height, displayId:d.id, display:d,
-    region:r, at, foreground, hash, desktopState, displayState, cursor:point(raw.cursor), focusOutsideAssistant,
+    region:r, at, foreground, hash:pixelHash, desktopState, displayState, cursor:point(raw.cursor), focusOutsideAssistant,
     excludedRegions:frameExclusions(raw.excludedRegions,width,height), pointedTarget:'' }
+}
+
+function motionGrid(raw, frames, intervalMs) {
+  const { width, height, mime, data:image } = raw ?? {}
+  const data = typeof image === 'string' ? Buffer.from(image, 'base64') : null
+  const size = data && jpegSize(data)
+  if (!data || !within(width,1,1440) || !within(height,1,1440) || mime !== 'image/jpeg' || raw.frames !== frames-1 ||
+      raw.intervalMs !== intervalMs || !image.startsWith('/9j/') || image.length % 4 !== 0 ||
+      !size || size[0] !== width || size[1] !== height || data.toString('base64') !== image) {
+    throw Error('Invalid Windows motion frames.')
+  }
+  return { frames:frames-1, intervalMs, width, height, dataUrl:'data:image/jpeg;base64,' + image }
 }
 
 // Never infer delivery from localized/free-form error text, timeouts, or exit
@@ -262,9 +289,16 @@ export class Windows {
   #latest = null // Only metadata. No retained image.
   #clicked = null
   #edit = null // Opaque, local-only identity, never part of a public frame.
-  constructor({ nativeDir, platform = process.platform, spawnImpl = spawn, now = Date.now, shellTimeoutMs = 120_000 }) {
+  #marker // Profile file that says the agent pointer may still be set.
+  #cursor = false
+  #restoring = null
+  #execSync
+  constructor({ nativeDir, platform = process.platform, spawnImpl = spawn, now = Date.now, shellTimeoutMs = 120_000,
+    cursorMarker = null, execFileSyncImpl = execFileSync }) {
     this.#source = win32.join(nativeDir, 'Desktop.cs')
     this.#spawn = spawnImpl
+    this.#marker = cursorMarker
+    this.#execSync = execFileSyncImpl
     this.#platform = platform
     this.#timeout = shellTimeoutMs
     this.#now = now
@@ -286,10 +320,10 @@ export class Windows {
     } catch { direct() }
   }
 
-  async #run({ input, desktop = false, isAct = false, signal, cwd, onChunk }) {
+  async #run({ input, desktop = false, isAct = false, signal, cwd, onChunk, timeoutMs = desktop ? 20_000 : this.#timeout }) {
     if (signal?.aborted) throw abortError()
     if (this.#platform !== 'win32') throw Error('This operation requires a local Windows desktop.')
-    const child = this.#spawn(powershell, ['-NoLogo','-NoProfile','-NonInteractive',...(desktop?['-Mta']:[]),'-Command', desktop ? runDesktop : runCommand],
+    const child = this.#spawn(powershell, [...hostArgs,...(desktop?['-Mta']:[]),'-Command', desktop ? runDesktop : runCommand],
       { windowsHide:true, shell:false, cwd, env:childEnv(), stdio:'pipe' })
     return new Promise((resolve, reject) => {
       let done = false, output = '', clipped = false
@@ -311,8 +345,7 @@ export class Windows {
         child.stderr.destroy()
       }
       const cancel = () => stop(abortError())
-      const timer = setTimeout(() => stop(Error('Windows operation timed out. Check the current state before retrying.')),
-        desktop ? 20_000 : this.#timeout)
+      const timer = setTimeout(() => stop(Error('Windows operation timed out. Check the current state before retrying.')), timeoutMs)
       signal?.addEventListener('abort', cancel, {once:true})
       child.on('error', () => finish(Error('Could not start PowerShell. Check Windows and the working directory.')))
       child.stdin.on('error', () => stop(Error('PowerShell stopped reading the request.')))
@@ -370,8 +403,12 @@ export class Windows {
     return displays
   }
 
-  async capture({ displayId, region, signal, confirmation, fps = 1, probe = false } = {}) {
+  async capture({ displayId, region, format = 'jpeg', signal, confirmation, fps = 1, probe = false, frames, intervalMs:every } = {}) {
     if (displayId != null && !validId(displayId)) throw Error('Invalid display ID.')
+    if (format !== 'jpeg' && format !== 'png') throw Error('Invalid image format.')
+    const series = frames != null || every != null
+    if (series && (!within(frames,2,6) || !within(every,250,2000) || frames*every > 6000 || confirmation != null || probe === true))
+      throw Error('A capture series needs frames 2-6 and intervalMs 250-2000, at most 6 seconds in total.')
     if (this.#busy) throw Error('Another desktop operation is in progress.')
     if (probe === true) {
       const r = crop(region, DESKTOP_PROBE_EDGE)
@@ -383,7 +420,7 @@ export class Windows {
       return {width:r.width,height:r.height}
     }
     const baseline = confirmation ? this.#frame(confirmation,signal) : null
-    const requested = { displayId:displayId ?? baseline?.displayId ?? null, region:region==null ? null : crop(region) }
+    const requested = { displayId:displayId ?? baseline?.displayId ?? null, region:region==null ? null : crop(region), format }
     const waitMs = confirmation?.waitForChangeMs ?? 0
     if (![0.25,0.5,1,2].includes(fps) || (waitMs !== 0 && !within(waitMs,100,2500))) {
       throw Error('Invalid capture timing.')
@@ -403,11 +440,14 @@ export class Windows {
     // Intermediate images never leave that process, even on Stop/steering.
     const result = await this.#desktop(baseline ?
       { op:'observe', ...requested, frame:baseline, maxAge:FRAME_MS, waitMs, intervalMs } :
-      { op:'capture', ...requested }, signal)
+      series ? { op:'series', ...requested, frames, intervalMs:every } : { op:'capture', ...requested }, signal)
     if (signal?.aborted) throw abortError()
-    const raw = baseline ? result.snapshot : result
+    const raw = baseline ? result.snapshot : series ? result.frame : result
     if (!raw) throw Error('Missing Windows screenshot.')
     const next = parseFrame(raw, requested, this.#now())
+    // Earlier frames come back as one JPEG grid. It is evidence only: it has no
+    // nonce and never becomes #latest, so it cannot authorize input.
+    const grid = series ? motionGrid(result.grid, frames, every) : null
     let observation
     if (baseline) {
       const {samples,elapsedMs} = result
@@ -424,7 +464,8 @@ export class Windows {
       observation = {change,samples,elapsedMs}
     }
     this.#latest = next
-    return { ...structuredClone(next), ...(observation?{observation}:{}), dataUrl:'data:image/png;base64,' + raw.png }
+    return { ...structuredClone(next), ...(observation?{observation}:{}), dataUrl:'data:' + raw.mime + ';base64,' + raw.data,
+      ...(within(raw.encodeMs,0,60_000)?{encodeMs:raw.encodeMs}:{}), ...(grid?{grid}:{}) }
   }
 
   #frame(frame, signal) {
@@ -461,7 +502,43 @@ export class Windows {
     return Object.fromEntries(keys.map(k=>[k,result[k]]))
   }
 
+  // Puts the user's pointer scheme back. It never waits for #busy: Stop must be able
+  // to restore while an input process is being killed. Idempotent; without a set
+  // pointer or a marker it does nothing and starts no process.
+  restoreCursor() {
+    if (this.#restoring) return this.#restoring
+    if (!this.#cursor && !this.#marked()) return Promise.resolve(false)
+    this.#cursor = false
+    const restoring = this.#run({ input:restoreCursorScript, timeoutMs:5000 }).then(out => {
+      if (!out.startsWith('Exit code: 0\n')) throw Error('Could not restore the mouse pointer.')
+      this.#unmark()
+      return true
+    }).finally(() => { if (this.#restoring === restoring) this.#restoring = null })
+    return this.#restoring = restoring
+  }
+
+  // For app quit: synchronous, at most 3 seconds.
+  restoreCursorSync() {
+    if (!this.#cursor && !this.#marked()) return false
+    this.#cursor = false
+    if (this.#platform !== 'win32') return false
+    this.#execSync(powershell, [...hostArgs,'-Command',runCommand], { input:restoreCursorScript, timeout:3000,
+      windowsHide:true, env:childEnv(), stdio:['pipe','pipe','ignore'] })
+    this.#unmark()
+    return true
+  }
+
+  #marked() { return Boolean(this.#marker) && existsSync(this.#marker) }
+  #unmark() { if (this.#marker) rmSync(this.#marker, { force:true }) }
+  // The marker is written before the pointer changes, so a crash is repaired at the next start.
+  #mark() {
+    if (!this.#marker) return false
+    try { writeFileSync(this.#marker, JSON.stringify({ at:this.#now() })); return true } catch { return false }
+  }
+
   async act({ action, frame, signal, batch = false }) {
+    // A restore that is still running must finish before a new batch sets the pointer again.
+    if (this.#restoring) await this.#restoring.catch(() => {})
     const f = this.#frame(frame,signal)
     const a = normalize(action, f)
     if (batch && (a.kind === 'type' || a.kind === 'key') && !f.pointedTarget)
@@ -471,7 +548,11 @@ export class Windows {
     const keyboard = a.kind==='type' || a.kind==='key'
     const verify = keyboard && this.#edit ? {editable:true,expectedEdit:this.#edit} : {}
     if (!keyboard) this.#clicked = this.#edit = null
-    const result = await this.#desktop({ op:'act', frame:f, maxAge:FRAME_MS, batch:batch===true, action:a, ...verify }, signal)
+    // The first input of a batch shows the agent pointer until the batch ends.
+    const agentCursor = batch === true && !this.#cursor && this.#mark()
+    if (agentCursor) this.#cursor = true
+    const result = await this.#desktop({ op:'act', frame:f, maxAge:FRAME_MS, batch:batch===true, action:a, ...verify,
+      ...(agentCursor ? {agentCursor:true} : {}) }, signal)
     if (signal?.aborted) throw abortError()
     if (result.sent !== true) throw Error('Windows did not confirm input; capture again before retrying.')
     const message = a.kind + ' sent to Windows.'

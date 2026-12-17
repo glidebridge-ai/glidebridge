@@ -26,6 +26,7 @@ export function demoAdapter(){
       if(webSearch&&!last&&/public source/i.test(prompt))text='This is a simulated web-search reply with a sample cited source. No network request was made.';
       else if(last?.name==='worker_create') text='The worker is running independently. You can keep chatting while it completes.';
       else if(last?.name==='desktop_batch') text='The simulated click changed the sample screen. No real mouse input was sent.';
+      else if(last?.name==='ask') text='Thanks. The simulated answer was recorded. Nothing else ran.';
       else if(last?.name==='powershell') text='The simulated workspace contains two items: plan.md for the outline and src for the implementation. No real files were read.';
       else if(image&&allowed('desktop_batch')&&image.content[0].text.startsWith('UNTRUSTED_DATA selected')){
         const info=JSON.parse(image.content[0].text.slice(image.content[0].text.indexOf('{')));
@@ -35,6 +36,8 @@ export function demoAdapter(){
         calls.push(call('desktop_displays',{}));text='I’ll check which sample displays are available.';
       } else if(allowed('capture')&&last?.name==='desktop_displays'){
         calls.push(call('capture',{displayId:'sample-2'}));text='I’ll take one view of the second sample display.';
+      } else if(allowed('ask')&&/sample question/i.test(prompt)&&!last){
+        calls.push(call('ask',{question:'Which sample color should I use?',options:['Blue','Green','Orange'],multi:false}));text='One quick question first.';
       } else if(worker && allowed('powershell')||allowed('powershell')&&/shell|files|folder|directory/i.test(prompt)){
         calls.push(call('powershell',{command:'Get-ChildItem -Name'}));text='I’ll inspect the sample workspace.';
       } else if(allowed('worker_create')&&/worker|delegate/i.test(prompt)) {
@@ -52,13 +55,19 @@ export function demoAdapter(){
   const windows={
     async shell({signal,onChunk}){await sleep(680,undefined,{signal});onChunk?.('plan.md\nsrc');return 'Exit code: 0\nplan.md\nsrc';},
     async listDisplays(){return displays;},
-    async capture({displayId,region}={}){
+    async capture({displayId,region,format='jpeg',frames,intervalMs}={}){
       const display=displays.find(i=>i.id===displayId)??displays[0];
+      const jpeg='data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z';
+      if((frames!=null||intervalMs!=null)&&!(frames>=2&&frames<=6&&intervalMs>=250&&intervalMs<=2000&&frames*intervalMs<=6000))
+        throw Error('A capture series needs frames 2-6 and intervalMs 250-2000, at most 6 seconds in total.');
       return {displayId:display.id,display,region,hash:'sample-'+counter,width:region?.width??display.width,
-        height:region?.height??display.height,dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='};
+        height:region?.height??display.height,dataUrl:format==='png'?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=':jpeg,
+        ...(frames?{grid:{frames:frames-1,intervalMs,width:1,height:1,dataUrl:jpeg}}:{})};
     },
     async inspect(){return {desktopStable:true,displayStable:true,windowStable:true,cursorStable:true,focusOutsideAssistant:true};},
-    async act({frame}){counter++;return {message:'Simulated click.',frame};}
+    async act({frame}){counter++;return {message:'Simulated click.',frame};},
+    // The demo never changes the system pointer.
+    async restoreCursor(){return false;},restoreCursorSync(){return false;}
   };
   const voice={
     async listLanguages(){return {cultures:['en','fa'],defaultCulture:'auto'};},

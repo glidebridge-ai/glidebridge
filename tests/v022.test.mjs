@@ -86,7 +86,8 @@ test('2048 mock: cursor guard stops input, supplies one current view, continues 
     return {text:'The latest board view was available. I replanned without repeating the earlier move.'};
   };
   const a=await run('Observe and play the sample 2048 board.',fake);
-  assert.equal(a.state.connected,true);assert.equal(a.state.sendScreen,false);assert.equal(captures,3);
+  // capture, terminal screenshot, recovery view, and the automatic view after the last batch.
+  assert.equal(a.state.connected,true);assert.equal(a.state.sendScreen,false);assert.equal(captures,4);
   assert.deepEqual(moves,['click:12','key:UP','cursor-drift','click:401','key:RIGHT']);
   assert.match(a.messages.at(-1).text,/latest board view/);
 });

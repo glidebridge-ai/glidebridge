@@ -85,3 +85,8 @@ test('turn timing does not enter sent tool payloads or accumulate through a seco
   assert.deepEqual(f.assistant.snapshot().timing,{status:'completed',elapsedMs:30,requestMs:0,firstTextMs:30});
   assert.doesNotMatch(JSON.stringify(payloads),/firstTextMs|elapsedMs|voiceDecodeMs|requestMs/);
 });
+test('a turn can finish as ignored once; later finishes do not change it',()=>{
+  const timing=new TurnTiming({clock:()=>100,start:100});
+  timing.finish('ignored');timing.finish('completed');
+  assert.equal(timing.status,'ignored');
+});

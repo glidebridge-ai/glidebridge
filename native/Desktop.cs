@@ -83,6 +83,72 @@ public static class GlideDesktop
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", CharSet=CharSet.Unicode, ExactSpelling=true)]
     static extern bool UserObjectInfo(IntPtr obj, int index, StringBuilder output, uint capacity, out uint required);
+    [DllImport("user32.dll")] static extern bool SetSystemCursor(IntPtr cursor, uint id);
+    [DllImport("user32.dll")] static extern IntPtr CopyIcon(IntPtr icon);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] static extern IntPtr CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr icon, out IconInfo info);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint update);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct IconInfo { public bool Icon; public int HotspotX, HotspotY; public IntPtr Mask, Color; }
+
+    // While Glidebridge sends input, the system pointer has a distinct look, so the user
+    // can see who moves the mouse. Screenshots do not change: BitBlt never draws the
+    // pointer. Best effort only: a failure here never blocks or classifies input.
+    static readonly uint[] AgentCursorIds = { 32512, 32513, 32649 }; // OCR_NORMAL, OCR_IBEAM, OCR_HAND
+    public static bool AgentCursor() {
+        IntPtr shape = IntPtr.Zero;
+        try {
+            shape = AgentCursorShape();
+            bool all = true;
+            foreach (uint id in AgentCursorIds) {
+                // SetSystemCursor takes ownership of the handle and destroys it: one copy per ID.
+                IntPtr copy = CopyIcon(shape);
+                if (copy != IntPtr.Zero && SetSystemCursor(copy,id)) continue;
+                if (copy != IntPtr.Zero) DestroyIcon(copy);
+                all = false;
+            }
+            return all;
+        } catch (Exception) { return false; }
+        finally { if (shape != IntPtr.Zero) DestroyIcon(shape); }
+    }
+
+    // Reloads the user's own pointer scheme (SPI_SETCURSORS). Safe when nothing was changed.
+    public static bool RestoreCursors() {
+        return SystemParametersInfo(0x57,0,IntPtr.Zero,0);
+    }
+
+    // A violet arrow with a white edge and an orange dot, drawn in code (no binary asset).
+    static IntPtr AgentCursorShape() {
+        using (Bitmap image = new Bitmap(32,32,PixelFormat.Format32bppArgb)) {
+            using (Graphics g = Graphics.FromImage(image))
+            using (SolidBrush fill = new SolidBrush(System.Drawing.Color.FromArgb(255,124,58,237)))
+            using (SolidBrush dot = new SolidBrush(System.Drawing.Color.FromArgb(255,255,140,0)))
+            using (Pen edge = new Pen(System.Drawing.Color.White,2f)) {
+                g.Clear(System.Drawing.Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Point[] arrow = { new Point(1,1), new Point(1,23), new Point(7,18), new Point(11,27),
+                    new Point(15,25), new Point(11,17), new Point(18,17) };
+                g.FillPolygon(fill,arrow);
+                g.DrawPolygon(edge,arrow);
+                g.FillEllipse(dot,19,19,11,11);
+                g.DrawEllipse(edge,19,19,11,11);
+            }
+            IntPtr icon = image.GetHicon();
+            try {
+                IconInfo info;
+                Require(GetIconInfo(icon,out info),"Could not read the agent cursor.");
+                try {
+                    info.Icon = false; info.HotspotX = 1; info.HotspotY = 1;
+                    IntPtr cursor = CreateIconIndirect(ref info);
+                    Require(cursor != IntPtr.Zero,"Could not create the agent cursor.");
+                    return cursor;
+                } finally { DeleteObject(info.Mask); DeleteObject(info.Color); }
+            } finally { DestroyIcon(icon); }
+        }
+    }
 
     public sealed class Context {
         public string DisplayId, DisplayState, DesktopState, WindowState, PointedTarget, EditableStamp;
@@ -360,8 +426,45 @@ public static class GlideDesktop
         return new Rect { Left = d.Bounds.Left+x, Top = d.Bounds.Top+y, Right = d.Bounds.Left+x+w, Bottom = d.Bounds.Top+y+h };
     }
 
-    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid) {
-        return CaptureOnce(id,crop,x,y,w,h,ownPid,null);
+    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format) {
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,null,Png(format));
+    }
+
+    // JPEG at a fixed quality unless PNG is requested; the model cannot choose the quality.
+    static bool Png(string format) {
+        Require(format == null || format == "jpeg" || format == "png", "Unsupported image format.");
+        return format == "png";
+    }
+
+    static string Encode(Bitmap image, bool png, Stream buffer) {
+        if (png) { image.Save(buffer,ImageFormat.Png); return "image/png"; }
+        ImageCodecInfo jpeg = Array.Find(ImageCodecInfo.GetImageEncoders(), e => e.MimeType == "image/jpeg");
+        Require(jpeg != null, "Windows has no JPEG encoder.");
+        using (EncoderParameters quality = new EncoderParameters(1)) {
+            quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,70L);
+            image.Save(buffer,jpeg,quality);
+        }
+        return "image/jpeg";
+    }
+
+    // Hash of the final pixels (size, then each row without stride padding), so
+    // "changed" does not depend on the image encoding.
+    static string PixelHash(Bitmap image) {
+        int row = image.Width * 3;
+        BitmapData bits = image.LockBits(new Rectangle(0,0,image.Width,image.Height),ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
+        try {
+            using (SHA256 sha = SHA256.Create()) {
+                byte[] line = new byte[row];
+                byte[] size = BitConverter.GetBytes(((long)image.Width << 32) | (uint)image.Height);
+                sha.TransformBlock(size,0,size.Length,null,0);
+                for (int y = 0; y < image.Height; y++) {
+                    Marshal.Copy(new IntPtr(bits.Scan0.ToInt64() + (long)y * bits.Stride),line,0,row);
+                    sha.TransformBlock(line,0,row,null,0);
+                }
+                sha.TransformFinalBlock(line,0,0);
+                return BitConverter.ToString(sha.Hash).Replace("-","").ToLowerInvariant();
+            }
+        } finally { image.UnlockBits(bits); }
     }
 
     sealed class Observation {
@@ -375,10 +478,11 @@ public static class GlideDesktop
     // recorder. FPS and the wait budget both apply. If only a single frame
     // fits, spend the requested pause before that one frame instead.
     public static object CaptureObserved(Context c, bool crop, int x, int y, int w, int h,
-        string digest, int waitMs, int intervalMs) {
+        string digest, int waitMs, int intervalMs, string format) {
         Require((waitMs == 0 || (waitMs >= 100 && waitMs <= 2500)) &&
             (intervalMs == 500 || intervalMs == 1000 || intervalMs == 2000 || intervalMs == 4000),
             "Invalid observation timing.");
+        bool png = Png(format);
         Require(!String.IsNullOrEmpty(digest) && digest.Length == 64,"No comparison frame.");
         if (waitMs > 0 && crop)
             Require(x == c.RegionX && y == c.RegionY && w == c.RegionW && h == c.RegionH,
@@ -389,7 +493,7 @@ public static class GlideDesktop
         long deadline = 0;
         object last;
         for (;;) {
-            last = CaptureOnce(c.DisplayId,crop,x,y,w,h,c.OwnPid,watch);
+            last = CaptureOnce(c.DisplayId,crop,x,y,w,h,c.OwnPid,watch,png);
             ++samples;
             if (watch.Digest != digest || samples >= 1 + waitMs / intervalMs) break;
             if (samples == 1) deadline = watch.SampleAt + waitMs;
@@ -414,7 +518,67 @@ public static class GlideDesktop
         while ((remaining = target - clock.ElapsedMilliseconds) > 0) Thread.Sleep((int)remaining);
     }
 
-    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch) {
+    // A short, explicitly requested motion series in one process. Earlier frames
+    // are only evidence: they are joined into one JPEG grid (left to right, then
+    // top to bottom) that never becomes a frame. Only the last capture is a normal,
+    // actionable frame. Each image already has Glidebridge areas blacked out.
+    public static object CaptureSeries(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format,
+        int frames, int intervalMs) {
+        Require(frames >= 2 && frames <= 6 && intervalMs >= 250 && intervalMs <= 2000 && (long)frames*intervalMs <= 6000,
+            "Invalid capture series.");
+        bool png = Png(format);
+        Stopwatch clock = Stopwatch.StartNew();
+        List<byte[]> earlier = new List<byte[]>();
+        object last = null;
+        for (int i = 0; i < frames; i++) {
+            if (i > 0) SleepUntil(clock,(long)i*intervalMs);
+            byte[] encoded;
+            object shot = CaptureOnce(id,crop,x,y,w,h,ownPid,null,png && i == frames-1,out encoded);
+            if (i < frames-1) earlier.Add(encoded); else last = shot;
+        }
+        int count = earlier.Count, cols = count <= 2 ? count : count <= 4 ? 2 : 3, rows = (count+cols-1)/cols;
+        int tile = Math.Min(720,1440/Math.Max(cols,rows));
+        using (MemoryStream buffer = new MemoryStream()) {
+            int gridW = 0, gridH = 0, tileW = 0, tileH = 0;
+            Bitmap grid = null;
+            try {
+                for (int i = 0; i < count; i++)
+                    using (MemoryStream source = new MemoryStream(earlier[i]))
+                    using (Image frame = Image.FromStream(source)) {
+                        if (grid == null) {
+                            double scale = Math.Min(1.0,(double)tile/Math.Max(frame.Width,frame.Height));
+                            tileW = Math.Max(1,(int)Math.Round(frame.Width*scale));
+                            tileH = Math.Max(1,(int)Math.Round(frame.Height*scale));
+                            gridW = tileW*cols; gridH = tileH*rows;
+                            grid = new Bitmap(gridW,gridH,PixelFormat.Format24bppRgb);
+                            using (Graphics g = Graphics.FromImage(grid)) g.Clear(Color.Black);
+                        }
+                        using (Graphics g = Graphics.FromImage(grid))
+                        using (Font font = new Font(FontFamily.GenericSansSerif,14,FontStyle.Bold,GraphicsUnit.Pixel)) {
+                            int left = (i % cols)*tileW, top = (i / cols)*tileH;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.DrawImage(frame,new Rectangle(left,top,tileW,tileH));
+                            g.FillRectangle(Brushes.Black,left,top,22,20);
+                            g.DrawString((i+1).ToString(),font,Brushes.White,left+4,top+1);
+                        }
+                    }
+                Encode(grid,false,buffer);
+            } finally { if (grid != null) grid.Dispose(); }
+            return new { frame = last, elapsedMs = clock.ElapsedMilliseconds,
+                grid = new { width = gridW, height = gridH, frames = count, intervalMs = intervalMs, mime = "image/jpeg",
+                    data = Convert.ToBase64String(buffer.ToArray()) } };
+        }
+    }
+
+    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png) {
+        byte[] encoded;
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,watch,png,out encoded);
+    }
+
+    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png,
+        out byte[] encoded) {
+        encoded = null;
         InitDpi();
         Layout layout = ReadLayout();
         Display d = layout.Find(id);
@@ -470,22 +634,26 @@ public static class GlideDesktop
                 SameClips(exclusions,OwnClips(ownPid,area)),
                 "Desktop, focus, cursor or Glidebridge window changed during capture. Try again.");
             var imageExclusions = exclusions.ConvertAll(r => ImageClip(r,area,imageW,imageH));
-            if (scale == 1) {
-                screen.Save(buffer,ImageFormat.Png);
-            } else using (Bitmap preview = new Bitmap(imageW,imageH,PixelFormat.Format24bppRgb)) {
-                using (Graphics g = Graphics.FromImage(preview)) {
+            Bitmap image = scale == 1 ? screen : new Bitmap(imageW,imageH,PixelFormat.Format24bppRgb);
+            string pixels, mime;
+            long encodeMs;
+            try {
+                if (image != screen) using (Graphics g = Graphics.FromImage(image)) {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.DrawImage(screen,new Rectangle(0,0,imageW,imageH),0,0,w,h,GraphicsUnit.Pixel);
                     foreach (Rect r in imageExclusions)
                         g.FillRectangle(Brushes.Black,r.Left,r.Top,r.Width,r.Height);
                 }
-                preview.Save(buffer,ImageFormat.Png);
-            }
-            byte[] png = buffer.ToArray();
+                pixels = PixelHash(image);
+                Stopwatch clock = Stopwatch.StartNew();
+                mime = Encode(image,png,buffer);
+                encodeMs = clock.ElapsedMilliseconds;
+            } finally { if (image != screen) image.Dispose(); }
+            byte[] data = buffer.ToArray();
+            encoded = data;
             if (watch != null) {
-                using (SHA256 sha = SHA256.Create())
-                    watch.Digest = BitConverter.ToString(sha.ComputeHash(png)).Replace("-","").ToLowerInvariant();
+                watch.Digest = pixels;
                 Require(ReadLayout().Stamp == layout.Stamp && SameClips(exclusions,OwnClips(ownPid,area)),
                     "Display or overlay changed during observation.");
                 Check(watch.Anchor,d,false,false);
@@ -493,7 +661,8 @@ public static class GlideDesktop
             return new { width = imageW, height = imageH, at = at, display = d.Public, desktopState = layout.Stamp,
                 displayState = d.Stamp, foreground = fg.Stamp, focusOutsideAssistant = fg.FocusOutsideAssistant,
                 region = new { x = x,y = y,width = w,height = h }, cursor = CursorObject(cursor),
-                excludedRegions = imageExclusions.ConvertAll(ClipObject).ToArray(), png = Convert.ToBase64String(png) };
+                excludedRegions = imageExclusions.ConvertAll(ClipObject).ToArray(), mime = mime, pixelHash = pixels,
+                encodeMs = encodeMs, data = Convert.ToBase64String(data) };
         }
     }
 

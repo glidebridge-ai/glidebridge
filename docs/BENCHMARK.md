@@ -37,6 +37,25 @@ First open **Preferences → Device check**. Verify the screen probe reports a s
 
 Use short test instructions such as “List three colors”, “Actually, just two”, “سه رنگ بگو” and “فقط دو تا”. First test in **Dictate**. Do not use Hands-free for sensitive or consequential tasks. Test with your actual microphone and accent, not only synthetic speech.
 
+## Phase 1 manual checks (not yet done on a real PC)
+
+Use a disposable account and the practice form from the first section.
+
+| Check | Expected result |
+| --- | --- |
+| Agent cursor during a real batch | The system cursor changes while input is sent and returns to your normal cursor when the batch ends. |
+| Stop during a batch | Input stops, the cursor returns to normal at once. |
+| Quit during a batch, then reopen | Normal cursor after quit. |
+| Kill the app (Task Manager) during a batch, then start it | The cursor is wrong after the kill, and is restored at the next start (marker `agent-cursor.json` in the profile folder). Check Windows Settings → Mouse pointers too. |
+| Hands-free question: ask for a risky step ("send this email") | The widget shows a question with buttons and a countdown. A click sends an `Answer to qN` message and the task continues or stops as chosen. |
+| Hands-free question: wait 60 seconds | The question closes with no action. No answer is assumed. |
+| Hands-free question: answer in words | The model closes the question (`ask_close`) and acts on your words. |
+| Chat question | The main window waits with no time limit for a click or typed answer. Stop ends it. |
+| `[not-for-me]` with side talk (TV, a second person, a phone call) | The widget shows **Not for me**, no tools run, a running task continues. Count wrong ignores of a real request too. |
+| Automatic view after real input | A batch without a final screenshot still returns one view (JPEG). Check it after a click and after a focus change. |
+| Small text | Ask the model to read a small label. It should request PNG with a region. |
+| Capture series | Ask it to watch a short animation. It should return one grid and one final frame, and only the final frame can be clicked. |
+
 ## Compare builds fairly
 
 For a comparison, use the same PC, microphone distance, input, language setting, account, model, task, permissions, screen scale and initial window placement. Separate cold launches from warm turns. Alternate order and use at least ten repetitions per scenario for a useful first look. Record the build and test conditions. A missing feature or incompatible Windows version is **not comparable**, not a zero or a win.

@@ -147,6 +147,15 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await queryClick('.assistant .reply .sourceRef');
   const allowedSource=agent.messages.at(-1);
   assert.equal(allowedSource.citations[0].url,'https://example.com/');
+  // The ask tool: the turn waits for the question card, a click answers it inside the same turn.
+  await ask('Ask me a sample question.');
+  await until(()=>run('!document.querySelector("#askCard").hidden&&document.querySelectorAll("#askOptions input[type=radio]").length===3'),'question card');
+  await screen('question');
+  await queryClick('#askOptions input[value="1"]');
+  await click('askSend');
+  await until(()=>!agent.main&&!agent.state.ask,'answered question');
+  assert.ok(seen('"choices":["Green"]'));assert.match(agent.messages.at(-1).text,/simulated answer/);
+  await until(()=>run('document.querySelector("#askCard").hidden&&[...document.querySelectorAll(".message.tool summary")].some(s=>s.textContent.includes("your answer: Green"))'),'answer shown in chat');
   await ask('Locate the sample tab; let me steer.');
   await until(()=>run('!document.querySelector("#stop").hidden'),'stop replaces send');
   await ask('Steer to a different tab.');
@@ -181,6 +190,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(captureCount,0);
   assert.equal(await widgetRun('typeof process'),'undefined');
   assert.equal(await widgetRun('window.bridge.call("send",{text:"must fail"}).then(()=>false,e=>e.message.includes("only controls"))'),true);
+  assert.equal(await widgetRun('window.bridge.call("answerAsk",{id:"q99",choices:[0]}).then(()=>false,e=>e.message.includes("no longer open"))'),true);
   const state=await widgetRun('window.bridge.call("state")');
   assert.equal(state.shortcut,'F9');assert.equal(state.messages,undefined);
   await until(()=>agent.state.voiceDetail.level>0,'simulated native audio level');
@@ -270,5 +280,5 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   if(await run('document.querySelector("#panel").open'))await click('close');
   await click('activity');
   await screen('usage');
-  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, steering, direct dictation, hands-free widget Stop/Restore, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
+  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, direct dictation, hands-free widget Stop/Restore, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
 }

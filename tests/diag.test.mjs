@@ -46,6 +46,19 @@ test('blocked or redirected diagnostic storage never alters app state',t=>{
   assert.equal(readFileSync(real.path,'utf8'),original);
 });
 
+test('capture diagnostics keep only bounded image size and encode time',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-capture-diag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const diag=new Diagnostics({dir});
+  diag.record({stage:'desktop-capture',imageBytes:183402,encodeMs:21,dataUrl:'data:image/jpeg;base64,secret'});
+  diag.record({stage:'desktop-capture',imageBytes:-1,encodeMs:'21'});
+  diag.record({stage:'powershell',imageBytes:5,encodeMs:5});
+  const [first,second,third]=readFileSync(diag.path,'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(Object.keys(first),['at','stage','imageBytes','encodeMs']);
+  assert.equal(first.imageBytes,183402);assert.equal(first.encodeMs,21);
+  assert.deepEqual(Object.keys(second),['at','stage']);
+  assert.deepEqual(Object.keys(third),['at','stage']);
+});
 test('provider cache diagnostics contain only allowlisted metadata and field statuses',t=>{
   const dir=mkdtempSync(join(tmpdir(),'gb-usage-diag-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -69,3 +82,12 @@ test('provider cache diagnostics contain only allowlisted metadata and field sta
   assert.deepEqual(Object.keys(second),['at','stage','fields']);
   assert.deepEqual(second.fields,{input:'invalid',output:'missing',cacheRead:'invalid',cacheWrite:'positive'});
 });
+test('ignored voice turns are counted by outcome only, never with text',t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-diagnostics-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const d=new Diagnostics({dir:root})
+  d.record({stage:'voice-turn',phase:'turn-end',ordinal:1,elapsedMs:50,outcome:'ignored',text:'[not-for-me] private talk'})
+  const s=readFileSync(d.path,'utf8')
+  assert.equal(JSON.parse(s.trim()).outcome,'ignored')
+  assert.doesNotMatch(s,/private|not-for-me/)
+})

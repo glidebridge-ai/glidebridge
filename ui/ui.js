@@ -44,6 +44,7 @@ let rejectedSpeech = 0;
 let voiceLanguageSignature = '';
 let lookedUpLanguages = false;
 let frame;
+let askKey = '';
 const devices = mountDeviceCheck({
   bridge:app,
   appState:() => state,
@@ -400,8 +401,11 @@ function controls() {
   $('send').setAttribute('aria-label', sendAction);
   $('send').classList.toggle('steerAction',busy);
   $('send').querySelector('use').setAttribute('href', busy ? '#steerIcon' : '#arrow');
+  // A chat-mode question waits for the answer: Enter answers it instead of steering.
+  const waitingAsk = Boolean(state.ask && !state.ask.expiresAt);
   show('steering', busy && (steering || draftReady));
-  setText('steering', steering ? 'Steering queued' : 'Enter to steer this task');
+  setText('steering', steering ? 'Steering queued' : waitingAsk ? 'Enter to answer the question' : 'Enter to steer this task');
+  $('askSend').disabled = pending.has('answerAsk') || !askChoices().length;
   $('model').disabled = locked || !connected || pending.has('model');
   $('attachFiles').disabled = !ready || editingChat || pending.has('send') || pending.has('attachFiles') || attachments.length >= 6;
   $('attachFiles').title = attachments.length >= 6 ? 'Attachment limit: 6 files' :
@@ -456,6 +460,51 @@ function controls() {
   setText('taskLabel', pending.has('stop') ? 'Stopping…' : steering ? 'Updating task…' : busy ? 'Working…' : 'Worker active');
   show('composeHint', !active() && !desktop && ready && $('voicePill').hidden);
   devices.refresh();
+}
+// The open question from the ask tool (snapshot().ask). Rebuilt only when the question changes,
+// so a choice in progress is kept. The answer goes to main as option indexes.
+function renderAsk() {
+  const ask = state.ask;
+  const valid = typeof ask?.id === 'string' && typeof ask.question === 'string' && Array.isArray(ask.options) &&
+    ask.options.every(option => typeof option === 'string');
+  const key = valid ? JSON.stringify([ask.id, ask.question, ask.options, ask.multi === true]) : '';
+  show('askCard', Boolean(key));
+  if (key === askKey) return;
+  askKey = key;
+  $('askOptions').replaceChildren();
+  if (!key) return;
+  setText('askQuestion', ask.question);
+  $('askOptions').setAttribute('role', ask.multi === true ? 'group' : 'radiogroup');
+  setText('askHint', ask.multi === true ? 'Choose one or more, or type your answer' : 'Choose one, or type your answer');
+  ask.options.forEach((option, index) => {
+    const label = node('label', null, 'askOption');
+    const input = node('input');
+    input.type = ask.multi === true ? 'checkbox' : 'radio';
+    input.name = 'askChoice';
+    input.value = String(index);
+    input.onchange = controls;
+    const caption = node('span', option);
+    caption.dir = 'auto';
+    label.append(input, caption);
+    $('askOptions').append(label);
+  });
+}
+function askChoices() { return [...$('askOptions').querySelectorAll('input:checked')].map(input => Number(input.value)); }
+$('askSend').onclick = () => {
+  const id = state?.ask?.id, choices = askChoices();
+  if (id && choices.length) call('answerAsk', {id, choices});
+};
+// The saved ask result (app/engine.mjs) as a short summary line in the chat.
+function askReceipt(text) {
+  if (!text.startsWith('Question\n')) return '';
+  const body = text.split('\n', 2)[1];
+  if (body.startsWith('Interrupted')) return 'Question · closed with no answer';
+  let result;
+  try { result = JSON.parse(body); } catch { return ''; }
+  if (result?.status === 'shown') return 'Question · shown in the hands-free widget';
+  if (result?.status !== 'answered') return '';
+  const answer = Array.isArray(result.choices) ? result.choices.join(', ') : typeof result.text === 'string' ? result.text : '';
+  return 'Question · your answer: ' + answer.slice(0, 200);
 }
 function formatNumber(value) {
   return Number.isFinite(value) ? value.toLocaleString('en-US') : '—';
@@ -512,7 +561,7 @@ function render(next) {
   $('activity').setAttribute('aria-label', 'Activity · ' + usageLabel + (workers.length ? ' · ' + workers.length + ' workers' : ''));
   $('activity').title = usageLabel + ' · View usage and workers';
   composer.disabled = false;
-  composer.placeholder = busy ? 'Add instructions to this task…' : demo ? 'Try a demo message…' : 'Message Glidebridge…';
+  composer.placeholder = state.ask && !state.ask.expiresAt ? 'Type your answer…' : busy ? 'Add instructions to this task…' : demo ? 'Try a demo message…' : 'Message Glidebridge…';
   const noticeKey = JSON.stringify([state.notice,state.noticeKind,state.noticeDetails]);
   if (noticeKey !== lastNotice) {
     lastNotice = noticeKey;
@@ -526,6 +575,7 @@ function render(next) {
   show('skillCount',Boolean(state.skillChips.length));
   $('skills').setAttribute('aria-label', state.skillChips.length ? 'Skills · ' + state.skillChips.length + ' selected' : 'Skills');
   renderVoice();
+  renderAsk();
   controls();
   renderMessages(messages);
   if (panel.open) renderPanel();
@@ -952,7 +1002,7 @@ function desktopReceipt(text, demo) {
   const count = sent ? sent + (sent === 1 ? ' input' : ' inputs') + (demo ? ' simulated' : ' sent') :
     completed + (completed === 1 ? ' step' : ' steps');
   const change = shot?.observation?.change;
-  const captured = results.at(-1)?.kind === 'screenshot' && typeof shot?.frame === 'string';
+  const captured = (results.at(-1)?.kind === 'screenshot' || batch.autoView) && typeof shot?.frame === 'string';
   const evidence = !captured ? 'not verified' : change === 'changed' ? 'screen changed' :
     change === 'unchanged' ? 'no visible change' : change === 'not-comparable' ? 'different view' : 'screen captured';
   return {summary:lead + count + ' · ' + evidence, stopped,
@@ -964,12 +1014,23 @@ function renderMessages(messages) {
   for (const [id, entry] of displayed) {
     if (!ids.has(id)) { entry.line.remove(); displayed.delete(id); }
   }
-  messages.forEach(({id, text, role, attachments = [], citations = []}, index) => {
+  messages.forEach(({id, text, role, attachments = [], citations = [], ignored}, index) => {
     let item = displayed.get(id);
     if (!item) {
       item = lineFor(messages[index]);
       displayed.set(id, item);
       $('messages').insertBefore(item.line, $('messages').children[index] || null);
+    }
+    if (role === 'assistant' && ignored === true) {
+      // The model decided the phrase was not for it: no reply bubble; grey the phrase it answered.
+      item.line.hidden = true;
+      const phrase = messages.slice(0, index).findLast(m => m.role === 'user');
+      const line = phrase && displayed.get(phrase.id)?.line;
+      if (line && !line.classList.contains('ignored')) {
+        line.classList.add('ignored');
+        line.append(node('small', 'Not for me', 'ignoredTag'));
+      }
+      return;
     }
     const signature = JSON.stringify(attachments);
     if (signature !== item.attachmentSignature) {
@@ -1029,7 +1090,7 @@ function renderMessages(messages) {
     }
     if (role === 'tool' || role === 'worker') {
       const receipt = role === 'tool' ? desktopReceipt(text,state.demo) : null;
-      item.summary.textContent = receipt?.summary || text.split('\n', 1)[0].slice(0,240);
+      item.summary.textContent = receipt?.summary || (role === 'tool' && askReceipt(text)) || text.split('\n', 1)[0].slice(0,240);
       item.line.classList.toggle('pausedBatch',Boolean(receipt?.stopped));
       item.receipt?.remove();
       if (receipt) {

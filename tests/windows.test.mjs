@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { createHash } from 'node:crypto'
 import { PassThrough } from 'node:stream'
 import { Windows } from '../app/windows.mjs'
 import { mkdtemp } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runBatch, validateBatch } from '../app/batch.mjs'
@@ -11,21 +13,33 @@ import { Assistant } from '../app/engine.mjs'
 import { demoAdapter } from '../app/demo.mjs'
 
 // No operating-system processes, screenshots, real mouse or keyboard activity.
-// A PNG signature + header is enough for testing the transport metadata checks.
+// A PNG signature + header, or a JPEG marker skeleton (SOI, SOF0, SOS, EOI), is
+// enough for testing the transport metadata checks. The native pixel hash follows color.
 const primary = {id:'display-1', left:0, top:0, width:2880, height:1620, dpiX:144, dpiY:144, primary:true}
 const secondary = {id:'display-2', left:-1920, top:-150, width:1920, height:1080, dpiX:96, dpiY:96, primary:false}
 const cursor = {x:154,y:162}
-function fakeFrame(at, color = 1, d = primary, r = {x:0,y:0,width:d.width,height:d.height}) {
+function fakeImage(width, height, color, format) {
+  if (format === 'png') {
+    const data = Buffer.alloc(40)
+    Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(data)
+    data.writeUInt32BE(width, 16)
+    data.writeUInt32BE(height, 20)
+    data[30] = color
+    return data
+  }
+  const size = Buffer.alloc(4)
+  size.writeUInt16BE(height, 0)
+  size.writeUInt16BE(width, 2)
+  return Buffer.concat([Buffer.from('ffd8ffc0000b08', 'hex'), size, Buffer.from('01011100ffda000801010000003f00', 'hex'),
+    Buffer.from([color, 0, 0xff, 0xd9])])
+}
+const pixelHash = color => createHash('sha256').update('pixels:' + color).digest('hex')
+function fakeFrame(at, color = 1, d = primary, r = {x:0,y:0,width:d.width,height:d.height}, format = 'jpeg') {
   const scale = Math.min(1,1440/Math.max(r.width,r.height))
   const width = Math.round(r.width*scale), height = Math.round(r.height*scale)
-  const data = Buffer.alloc(40)
-  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(data)
-  data.writeUInt32BE(width, 16)
-  data.writeUInt32BE(height, 20)
-  data[30] = color
   return { at,width,height,display:d,region:r,cursor,focusOutsideAssistant:true,excludedRegions:[],
     foreground:'127:22:1:2:0:0:1440:900:144', displayState:d.id+':stamp', desktopState:'stable-layout',
-    png:data.toString('base64') }
+    mime:'image/' + format, data:fakeImage(width, height, color, format).toString('base64'), pixelHash:pixelHash(color), encodeMs:3 }
 }
 
 function setup({respond,...options} = {}) {
@@ -63,7 +77,7 @@ function setup({respond,...options} = {}) {
 test('frames hash pixels, not timestamps, and cannot be replayed', async () => {
   const { w, tick, capture, last } = setup()
   const first = await capture()
-  assert.match(first.dataUrl, /^data:image\/png;base64,iVBOR/)
+  assert.match(first.dataUrl, /^data:image\/jpeg;base64,\/9j\//)
   tick(500)
   const fresh = await capture()
   assert.equal(first.hash, fresh.hash)
@@ -79,7 +93,162 @@ test('frames hash pixels, not timestamps, and cannot be replayed', async () => {
   tick(45_001)
   await assert.rejects(w.act({ frame:changed, action }), /fresh/)
   await assert.rejects(capture(2, { width:1600 }), /Invalid/)
-  await assert.rejects(capture(2, { png:'bad' }), /Invalid/)
+  await assert.rejects(capture(2, { data:'bad' }), /Invalid/)
+})
+
+test('captures are JPEG by default and PNG on request; the change hash is the pixel hash, not the encoded bytes', async () => {
+  const { w, jobs, last, capture } = setup()
+  await assert.rejects(w.capture({ format:'gif' }), /format/)
+  assert.equal(jobs.length, 0)
+  const jpeg = await capture()
+  assert.equal(JSON.parse(last().input).format, 'jpeg')
+  assert.match(jpeg.dataUrl, /^data:image\/jpeg;base64,\/9j\//)
+  assert.equal(jpeg.hash, pixelHash(1))
+  assert.equal(jpeg.encodeMs, 3)
+  let pending = w.capture({ format:'png' })
+  assert.equal(JSON.parse(last().input).format, 'png')
+  last().reply(fakeFrame(1750000000000, 1, primary, undefined, 'png'))
+  const png = await pending
+  assert.match(png.dataUrl, /^data:image\/png;base64,iVBOR/)
+  assert.equal(png.hash, jpeg.hash, 'same pixels, other encoding, same hash')
+  // A timed observation may change the format and still compares pixels.
+  pending = w.capture({ confirmation:{nonce:png.nonce,waitForChangeMs:0} })
+  const observe = JSON.parse(last().input)
+  assert.equal(observe.op, 'observe')
+  assert.equal(observe.format, 'jpeg')
+  assert.equal(observe.frame.hash, pixelHash(1))
+  last().reply({ snapshot:fakeFrame(1750000000000, 1), samples:1, elapsedMs:0 })
+  assert.equal((await pending).observation.change, 'unchanged')
+  // The returned type must match the request, the header size must match the
+  // metadata, the JPEG must be complete and the pixel hash must be 64 hex digits.
+  const frame = fakeFrame(1750000000000)
+  const bytes = Buffer.from(frame.data, 'base64')
+  for (const [request, patch] of [
+    [{ format:'png' }, {}],
+    [{}, { mime:'image/png' }],
+    [{}, { data:fakeImage(1439, 810, 1, 'jpeg').toString('base64') }],
+    [{}, { data:bytes.subarray(0, -2).toString('base64') }],
+    [{}, { data:fakeImage(1440, 810, 1, 'png').toString('base64') }],
+    [{}, { pixelHash:undefined }], [{}, { pixelHash:'A'.repeat(64) }], [{}, { pixelHash:'ab' }]
+  ]) {
+    pending = w.capture(request)
+    last().reply({ ...frame, ...patch })
+    await assert.rejects(pending, /Invalid/)
+  }
+  pending = w.capture()
+  last().reply({ ...frame, encodeMs:-1 })
+  assert.equal((await pending).encodeMs, undefined)
+})
+
+test('a capture series runs in one process; the grid is evidence and only the last frame can be acted on', async () => {
+  const { w, jobs, last } = setup()
+  const now = 1750000000000, action = { kind:'click', x:0, y:0 }
+  for (const o of [{frames:1,intervalMs:500},{frames:7,intervalMs:500},{frames:2,intervalMs:249},{frames:2,intervalMs:2001},
+    {frames:4,intervalMs:2000},{frames:3},{intervalMs:500},{frames:2.5,intervalMs:500},{frames:2,intervalMs:500,probe:true},
+    {frames:2,intervalMs:500,confirmation:{nonce:'x'}}]) await assert.rejects(w.capture(o), /series/)
+  assert.equal(jobs.length, 0, 'limits are checked before spawning')
+  const grid = { width:1440, height:405, frames:2, intervalMs:1000, mime:'image/jpeg', data:fakeImage(1440, 405, 9, 'jpeg').toString('base64') }
+  const series = async (reply, options = {frames:3,intervalMs:1000}) => { const p = w.capture(options); last().reply(reply); return p }
+  const shot = await series({ frame:fakeFrame(now, 2), grid, elapsedMs:2010 })
+  const request = JSON.parse(jobs[0].input)
+  assert.deepEqual([request.op,request.frames,request.intervalMs,request.format], ['series',3,1000,'jpeg'])
+  assert.equal(jobs.length, 1, 'one native process takes all frames')
+  assert.equal(shot.hash, pixelHash(2))
+  assert.match(shot.dataUrl, /^data:image\/jpeg;base64,\/9j\//)
+  assert.deepEqual({...shot.grid, dataUrl:undefined}, { frames:2, intervalMs:1000, width:1440, height:405, dataUrl:undefined })
+  assert.match(shot.grid.dataUrl, /^data:image\/jpeg;base64,\/9j\//)
+  await assert.rejects(w.act({ frame:shot.grid, action }), /fresh/)
+  assert.equal(jobs.length, 1)
+  const acting = w.act({ frame:shot, action })
+  last().reply({ sent:true })
+  assert.match(await acting, /click sent/)
+  // A PNG final frame is allowed; the grid stays JPEG.
+  const png = await series({ frame:fakeFrame(now, 3, primary, undefined, 'png'), grid:{...grid,frames:1,intervalMs:500}, elapsedMs:500 },
+    { frames:2, intervalMs:500, format:'png' })
+  assert.match(png.dataUrl, /^data:image\/png/)
+  for (const patch of [{frames:3},{intervalMs:500},{mime:'image/png'},{width:1441},{data:fakeImage(1439, 405, 9, 'jpeg').toString('base64')},
+    {data:fakeImage(1440, 405, 9, 'png').toString('base64')}, {data:undefined}]) {
+    await assert.rejects(series({ frame:fakeFrame(now, 2), grid:{...grid,...patch}, elapsedMs:2000 }), /Invalid Windows motion/)
+  }
+  await assert.rejects(series({ grid, elapsedMs:2000 }), /Missing/)
+  await assert.rejects(w.act({ frame:png, action }), /fresh/, 'a failed series leaves no actionable frame')
+})
+
+test('the first act of a batch sets the agent pointer; restore is idempotent and never waits for a busy act', async () => {
+  const marker = join(await mkdtemp(join(tmpdir(), 'gb-cursor-')), 'agent-cursor.json')
+  const synced = []
+  const { w, jobs, last, capture } = setup({ cursorMarker:marker, execFileSyncImpl:(...a) => { synced.push(a); return '' } })
+  const action = { kind:'click', x:5, y:5 }
+  const anchored = f => ({ sent:true, reanchored:true, foreground:f.foreground, pointedTarget:'', focusOutsideAssistant:true, cursor:{x:10,y:10} })
+  assert.equal(await w.restoreCursor(), false, 'nothing set: no process')
+  assert.equal(w.restoreCursorSync(), false)
+  assert.equal(jobs.length, 0); assert.equal(synced.length, 0)
+  // A single (non-batch) act never changes the pointer.
+  let frame = await capture()
+  let pending = w.act({ frame, action })
+  assert.equal(JSON.parse(last().input).agentCursor, undefined)
+  last().reply({ sent:true }); await pending
+  // First act of a batch: the marker is written before the native process starts.
+  frame = await capture()
+  pending = w.act({ frame, action, batch:true })
+  assert.equal(JSON.parse(last().input).agentCursor, true)
+  assert.ok(existsSync(marker))
+  last().reply(anchored(frame))
+  const next = (await pending).frame
+  // Later acts of the same batch do not set it again. Stop restores while that act is still busy.
+  const stop = new AbortController()
+  pending = w.act({ frame:next, action, batch:true, signal:stop.signal })
+  const busy = last()
+  assert.equal(JSON.parse(busy.input).agentCursor, undefined)
+  stop.abort()
+  await assert.rejects(pending, /Stopped/)
+  const restoring = w.restoreCursor()
+  const restore = last()
+  assert.notEqual(restore, busy, 'restore starts its own process at once')
+  assert.ok(!restore.args.includes('-Mta'))
+  assert.match(restore.input, /SystemParametersInfo\(0x57, 0, \[IntPtr\]::Zero, 0\)/)
+  assert.equal(w.restoreCursor(), restoring, 'one restore at a time')
+  restore.reply('', 0)
+  assert.equal(await restoring, true)
+  assert.ok(!existsSync(marker))
+  const count = jobs.length
+  assert.equal(await w.restoreCursor(), false); assert.equal(jobs.length, count, 'idempotent')
+  // A failed restore keeps the marker; the synchronous quit path retries it.
+  frame = await capture()
+  pending = w.act({ frame, action, batch:true })
+  assert.equal(JSON.parse(last().input).agentCursor, true)
+  last().reply({ sent:true }); await pending
+  const failing = w.restoreCursor()
+  last().reply('', 1)
+  await assert.rejects(failing, /pointer/)
+  assert.ok(existsSync(marker))
+  assert.equal(w.restoreCursorSync(), true)
+  assert.equal(synced.length, 1); assert.equal(synced[0][2].timeout, 3000); assert.match(synced[0][2].input, /0x57/)
+  assert.ok(!existsSync(marker))
+  // A new batch waits for a running restore before it sets the pointer again.
+  frame = await capture()
+  pending = w.act({ frame, action, batch:true })
+  last().reply({ sent:true }); await pending
+  frame = await capture()
+  const slow = w.restoreCursor(), slowJob = last()
+  pending = w.act({ frame, action, batch:true })
+  assert.equal(last(), slowJob, 'no input process while restore runs')
+  slowJob.reply('', 0); await slow
+  for (let i = 0; i < 20 && last() === slowJob; i++) await new Promise(r => setImmediate(r))
+  assert.equal(JSON.parse(last().input).agentCursor, true)
+  last().reply({ sent:true }); await pending
+  // Start-up repair: a fresh instance restores when a marker was left behind.
+  const boot = setup({ cursorMarker:marker })
+  const repair = boot.w.restoreCursor()
+  assert.equal(boot.jobs.length, 1)
+  boot.last().reply('', 0)
+  assert.equal(await repair, true); assert.ok(!existsSync(marker))
+  // Without a marker path the pointer is never changed.
+  const plain = setup()
+  frame = await plain.capture()
+  pending = plain.w.act({ frame, action, batch:true })
+  assert.equal(JSON.parse(plain.last().input).agentCursor, undefined)
+  plain.last().reply({ sent:true }); await pending
 })
 
 test('desktop limits and normalized physical pixel/chord payloads', async () => {
@@ -468,6 +637,7 @@ test('timed verification preserves negative-origin crop, compares only equally m
     assert.equal(request.displayId,displayId)
     assert.equal(request.waitMs,1500)
     assert.equal(request.intervalMs,500)
+    assert.equal(request.format,'jpeg')
     const snapshot={...fakeFrame(1750000000000,color,secondary,region),excludedRegions}
     last().reply({snapshot,samples:3,elapsedMs:1214,unused:'must not propagate'})
     const final=await shot
@@ -552,6 +722,36 @@ test('chat entry: one model batch gets field verification, dispatch receipts and
   const info=JSON.parse(text.slice(text.indexOf('{')))
   assert.equal(info.unchangedPixels,true)
   assert.deepEqual(info.observation,{change:'unchanged',samples:3,elapsedMs:1100})
+})
+
+test('capture tool and final batch screenshot pass format; the capture diagnostics row gets only size and encode time',async()=>{
+  const {provider,windows}=demoAdapter(), formats=[], rows=[]
+  const call=(name,args)=>({calls:[{type:'function_call',name,namespace:'glidebridge',call_id:name+'-'+turn,arguments:JSON.stringify(args)}]})
+  let turn=0
+  provider.run=async ({input})=>{
+    turn++
+    if (turn===1) return call('capture',{format:'png',region:{x:0,y:0,width:40,height:20}})
+    if (turn===2) {
+      const txt=input.findLast(x=>Array.isArray(x.content)).content[0].text
+      return call('desktop_batch',{frame:JSON.parse(txt.slice(txt.indexOf('{'))).frame,steps:[{kind:'click',x:1,y:1},{kind:'screenshot',format:'png'}]})
+    }
+    if (turn===3) return call('capture',{})
+    return {text:'Done.'}
+  }
+  assert.equal(validateBatch({frame:'A',steps:[{kind:'screenshot',format:'jpeg'}]},{...fakeFrame(0),id:'A'}).length,1)
+  assert.throws(()=>validateBatch({frame:'A',steps:[{kind:'screenshot',format:'gif'}]},{...fakeFrame(0),id:'A'}),/schema/)
+  const agent=new Assistant({root:await mkdtemp(join(tmpdir(),'gb-format-')),provider,emit(){},demo:true,
+    diagnostics:{record:row=>rows.push(row)},
+    windows:{...windows,async capture(o){formats.push(o.format);return {...await windows.capture(o),encodeMs:4};}}})
+  await agent.connect()
+  agent.settings({fps:2,threshold:500000})
+  agent.send('Read the small label.')
+  await agent.pending
+  assert.equal(agent.messages.at(-1).text,'Done.')
+  assert.deepEqual(formats,['png','png',undefined])
+  const shots=rows.filter(r=>r.stage==='desktop-capture')
+  assert.deepEqual(shots.map(r=>r.imageBytes),[68,68,159])
+  assert.ok(shots.every(r=>r.encodeMs===4))
 })
 
 test('device check: real Windows adapter selects one 32px probe, serializes only its dimensions and leaves latest anchor intact',async()=>{
