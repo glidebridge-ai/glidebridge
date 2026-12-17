@@ -561,7 +561,7 @@ export class Assistant {
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,host,models,voices})=>({id,label,kind,format,model,voice,host,models,voices}));}
+    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,host,models,voices,backend,backends})=>({id,label,kind,format,model,voice,host,models,voices,backend,backends}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -578,9 +578,9 @@ export class Assistant {
       next.provider=p.provider;
     }
     // The Live model and voice belong to the chosen server and are saved in its settings. The factory refuses a bad name with its own text.
-    if(p.model!==undefined||p.voice!==undefined){
+    if(p.model!==undefined||p.voice!==undefined||p.backend!==undefined){
       requireThat(next.provider&&this.refreshLive().some(o=>o.id===next.provider),'Choose a Live provider first.');
-      this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice});this.refreshLive();
+      this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,backend:p.backend});this.refreshLive();
     }
     if(p.echo!==undefined){requireThat(['speakers','headset'].includes(p.echo),'Echo protection is speakers or headset.');next.echo=p.echo;}
     if(p.limitMin!==undefined){requireThat(LIVE_LIMITS.includes(p.limitMin),'The Live time limit is 5, 10 or 15 minutes.');next.limitMin=p.limitMin;}
@@ -634,8 +634,8 @@ export class Assistant {
         else this.push();
       }
     };
-    const session=new LiveSession({provider:info,adapter:chosen,voice:this.voice,speaker:this.speaker,host,model:info.model,voiceName:info.voice,transcribe:info.transcribe,
-      instructions:liveInstructions({cwd,earlier}),tools:toolset({worker:false,model:{images:true},live:true}),echo,limitMs:limitMin*60000});
+    const session=new LiveSession({provider:info,adapter:chosen,voice:this.voice,speaker:this.speaker,host,model:info.model,voiceName:info.voice,transcribe:info.transcribe,backend:info.backend,
+      instructions:liveInstructions({cwd,earlier})+(info.format==='gpt-live'&&!info.backend?'\nThis session is talk only: you cannot run tasks or tools. Say so if asked to act.':''),tools:toolset({worker:false,model:{images:true},live:true}),echo,limitMs:limitMin*60000});
     this.live=session;this.voiceControl=control;
     this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,live:true};
     this.state.live={provider:{id:info.id,label:info.label,kind:info.kind},model:info.model,startedAt:null,expiresAt:null,status:'starting',echo};

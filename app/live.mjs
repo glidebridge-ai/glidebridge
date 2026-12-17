@@ -2,16 +2,19 @@
 // Every side effect goes through an injected adapter (voice, speaker, adapter.connect) or a host callback, so tests use fakes.
 // Never retries, never reconnects, never replays input that may have been sent, never falls back to another engine.
 import {createOpenAiRealtime,ROUTE as OPENAI_ROUTE} from './providers/openai-realtime.mjs';
+import {createGptLive,ROUTE as GPT_LIVE_ROUTE} from './providers/azure-gpt-live.mjs';
 import {createGeminiLive,ROUTE as GEMINI_ROUTE} from './providers/gemini-live.mjs';
 import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
 import {PRESETS,viewFor} from './providers/formats.mjs';
 
-// Live formats (realtime and Gemini Live; Azure gpt-live comes later). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
+// Live formats (OpenAI Realtime, Azure gpt-live and Gemini Live). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
 export const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
 export const GEMINI_VOICES=['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'];
 export const LIVE_FORMATS={
   realtime:{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',voices:OPENAI_VOICES,create:createOpenAiRealtime},
+  // gpt-live: the voices and the model name need a real key to confirm (U2). Tools go through a Responses backend (O1), else talk only.
+  'gpt-live':{short:'gpt-live',route:GPT_LIVE_ROUTE,model:'gpt-live-1',voice:'marin',transcribe:undefined,voices:OPENAI_VOICES,create:createGptLive},
   // L6: the model id and the voice names need a real key to confirm.
   'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,voices:GEMINI_VOICES,create:createGeminiLive}
 };
@@ -33,8 +36,8 @@ export function liveInstructions({cwd,earlier=''}={}){
 }
 
 export class LiveSession{
-  constructor({provider,adapter,voice,speaker,host,model,voiceName,transcribe,instructions:prompt,tools,echo='speakers',limitMs=10*60000,idleMs=120000}){
-    Object.assign(this,{provider,adapter,voice,speaker,host,model,voiceName,transcribe,prompt,tools,echo,limitMs,idleMs});
+  constructor({provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,instructions:prompt,tools,echo='speakers',limitMs=10*60000,idleMs=120000}){
+    Object.assign(this,{provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,prompt,tools,echo,limitMs,idleMs});
     this.hard=new AbortController();this.soft=null;this.mic=new AbortController();
     this.conn=null;this.began=false;this.ended=false;this.startedAt=0;this.last=0;
     this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;
@@ -47,7 +50,7 @@ export class LiveSession{
   // Resolves when the connection, the speaker and the microphone are ready. On failure everything is closed and the error is thrown (no event, no retry).
   async start(){
     this.status('starting');
-    const [played,linked]=await Promise.allSettled([this.speaker.open(),this.adapter.connect({model:this.model,voice:this.voiceName,transcribe:this.transcribe,
+    const [played,linked]=await Promise.allSettled([this.speaker.open(),this.adapter.connect({model:this.model,voice:this.voiceName,transcribe:this.transcribe,backend:this.backend,
       instructions:this.prompt,tools:this.tools,signal:this.hard.signal,onEvent:e=>this.onEvent(e)})]);
     if(linked.status==='fulfilled')this.conn=linked.value;
     if(played.status==='rejected'||linked.status==='rejected'){
@@ -245,23 +248,27 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
     const first=entriesOf(c)[0];
     return {model:first?.name,format:first?.format};
   };
+  // The tools backend of an Azure gpt-live server: a Responses model of the same server. A name that is no longer one means talk only.
+  const backendsOf=c=>Object.entries(c.models??{}).filter(([,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden).map(([name])=>name);
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
   const usable=c=>c.enabled&&resolve(c).format&&settings.hasKey(c.id);
   const view=c=>{
     const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live;
     let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
     const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i);
-    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short,host,models,voices:d.voices};
+    const backends=format==='gpt-live'?backendsOf(c):[];
+    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short,host,models,voices:d.voices,
+      backends,...(backends.includes(o.backend)?{backend:o.backend}:{})};
   };
   return {
     list:()=>settings.list().filter(usable).map(view),
     adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,resolve(c).format).connect(o)}:null;},
-    // Voice settings: the Live model and voice of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model.
+    // Voice settings: the Live model, voice and (gpt-live) tools backend of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model.
     setOptions(id,patch){
       const c=settings.get(id);
       if(!c||!usable(c))throw Error('Choose a provider that offers Live voice and has a saved key.');
       const live={...(c.options?.live??{})},before=resolve(c).format;
-      for(const k of ['model','voice']){
+      for(const k of ['model','voice','backend']){
         if(patch[k]===undefined)continue;
         if(patch[k]===null||patch[k]==='')delete live[k];
         else if(typeof patch[k]==='string')live[k]=patch[k];
@@ -270,6 +277,7 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
       const next={...c,options:{...c.options,live}};
       const after=resolve(next).format;
       if(!after)throw Error('This model has no Live format on this server. Add it under Models and choose a Live API format first.');
+      if(patch.backend&&(after!=='gpt-live'||!backendsOf(c).includes(patch.backend)))throw Error('The tools backend must be a Responses model of this server, and only Azure gpt-live uses one.');
       if(after!==before){if(patch.voice===undefined)delete live.voice;delete live.transcribe;}
       settings.save(next);
       return view(settings.get(id));

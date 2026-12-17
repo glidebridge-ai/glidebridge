@@ -234,6 +234,11 @@
                 <label for="liveVoice">Voice</label>
                 <select id="liveVoice"></select>
                 <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
+                <div id="liveBackendRow" hidden>
+                  <label for="liveBackend">Backend for tools</label>
+                  <select id="liveBackend" aria-describedby="liveBackendHelp"></select>
+                  <p id="liveBackendHelp">Tools (PowerShell, screenshots, desktop actions) run through this Responses model on the same server, and its tokens are charged as usual. With none, Live only talks and cannot run tasks.</p>
+                </div>
               </div>
               <p id="liveModel" hidden></p>
               <label for="liveEcho">Echo guard</label>

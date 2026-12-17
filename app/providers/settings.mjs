@@ -78,6 +78,7 @@ function validateLive(preset,v){
   plain(v)||fail('The Live options are not valid.');
   const name=(x,what)=>typeof x==='string'&&/^[\x21-\x7e]{1,100}$/.test(x)?x:fail('The Live '+what+' is 1 to 100 characters, with no spaces.');
   return {...(v.model!==undefined?{model:name(v.model,'model')}:{}),
+    ...(v.backend!==undefined?{backend:preset.formats.includes('gpt-live')?name(v.backend,'tools backend'):fail('Only an Azure server has a tools backend for Live.')}:{}),
     ...(v.transcribe!==undefined?{transcribe:name(v.transcribe,'transcription model')}:{}),
     ...(v.voice!==undefined?{voice:typeof v.voice==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(v.voice)?v.voice:fail('The Live voice is a short name such as marin.')}:{})};
 }
