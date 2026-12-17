@@ -111,7 +111,25 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('document.activeElement.id+":"+document.querySelector("#settingsPages [role=tabpanel]:not([hidden])").id'),'tab-privacy:sec-privacy');
   await tab('models');
   assert.equal(await sections(),'sec-models');
-  assert.equal(await run('["providerList","providerForm","sttProvider"].every(id=>document.getElementById(id)&&document.getElementById(id).children.length===0)&&document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")&&document.getElementById("sttProvider").hidden'),true);
+  assert.equal(await run('document.getElementById("sttProvider").children.length===0&&document.getElementById("sttProvider").hidden&&document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")'),true);
+  // Model servers (#17): the demo server card shows up without a key; the key box is write-only; Test shows a result; the model then joins the list.
+  await until(()=>run('document.querySelectorAll("#providerList .providerCard").length===1'),'demo server card');
+  assert.equal(await run('(()=>{const t=document.querySelector("#providerList .providerCard").textContent;return t.includes("Demo server")&&t.includes("127.0.0.1:11434")&&t.includes("Key needed")&&t.includes("No key saved yet")})()'),true);
+  assert.equal(agent.state.models.some(m=>m.provider==='demo-server'),false,'no model from a server without its key');
+  await queryClick('#providerList .providerEditButton');
+  await until(()=>run('!!document.getElementById("providerKey")&&!document.getElementById("providerForm").hidden'),'edit form with key box');
+  assert.equal(await run('(()=>{const k=document.getElementById("providerKey");return k.type==="password"&&k.value===""&&document.getElementById("providerKeyClear").disabled})()'),true);
+  await run('(()=>{const k=document.getElementById("providerKey");k.value="demo-key-12345";})()');
+  await click('providerKeySet');
+  await until(()=>run('document.getElementById("providerKey").value===""&&document.getElementById("providerList").textContent.includes("A key is saved on this PC.")'),'key saved and box emptied');
+  assert.doesNotMatch(await run('document.getElementById("panel").innerText'),/demo-key-12345/);
+  assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v).includes("demo-key")||v.providers[0].hasKey===true?JSON.stringify([JSON.stringify(v).includes("demo-key"),v.providers[0].hasKey]):"")'),'[false,true]','the key never comes back to the page');
+  await until(()=>agent.state.connected&&!agent.state.authBusy&&agent.state.models.some(m=>m.id==='demo-server/demo-chat'),'model list refreshed after the key');
+  await until(()=>run('document.querySelector("#providerList .providerPill").textContent.startsWith("Ready")'),'server ready');
+  await queryClick('#providerList .providerTest');
+  await until(()=>run('document.querySelector("#providerList .providerResult")?.textContent.includes("1 model found")'),'test result');
+  assert.equal(await run('document.getElementById("providerKey").placeholder.includes("saved")&&document.getElementById("providerKey").value===""'),true);
+  await screen('prefs-models-servers');
   await screen('prefs-models');
   const threshold=await run('document.querySelector("#threshold").value');
   await run('(()=>{const t=document.querySelector("#threshold");t.value="5000";t.dispatchEvent(new Event("input",{bubbles:true}));})()');

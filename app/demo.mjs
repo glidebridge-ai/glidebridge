@@ -2,6 +2,19 @@
 import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 
+// #17: an offline stand-in for a Chat Completions server and its key store. The real settings, router and adapter run on top of them; nothing touches the network or the OS key store.
+export const demoProvider={id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{'demo-chat':{label:'Demo Chat',context:32768}}};
+export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>Buffer.from(bytes).toString('utf8')};
+export function demoFetch(){
+  return async(url,init)=>{
+    const path=new URL(url).pathname,sse=events=>new Response(events.map(e=>'data: '+(typeof e==='string'?e:JSON.stringify(e))+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+    if(path.endsWith('/models'))return Response.json({data:[{id:'demo-chat'}]});
+    if(!path.endsWith('/chat/completions')||init?.method!=='POST')return new Response('',{status:404});
+    const text='This is a simulated reply from the demo server. No network request was made.';
+    return sse([...text.match(/.{1,9}/gs).map(piece=>({choices:[{index:0,delta:{content:piece},finish_reason:null}]})),
+      {choices:[{index:0,delta:{},finish_reason:'stop'}]},{choices:[],usage:{prompt_tokens:12,completion_tokens:14}},'[DONE]']);
+  };
+}
 export function demoAdapter(){
   let connected=true;
   const model={id:'demo-vision',label:'Demo Vision',context:32768,images:true,stream:true,webSearchPotential:true,

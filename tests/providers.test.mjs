@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Assistant} from '../app/engine.mjs';
-import {demoAdapter} from '../app/demo.mjs';
+import {demoAdapter,demoFetch,demoProvider,demoSafeStorage} from '../app/demo.mjs';
 import {createChatCompletions,toMessages,toTools} from '../app/providers/chat-completions.mjs';
 import {createRouter} from '../app/providers/router.mjs';
 import {ProviderSettings,validateProvider} from '../app/providers/settings.mjs';
@@ -237,4 +237,31 @@ test('the web-access rule is added only when asked for',()=>{
   assert.ok(!instructions(false).includes('## Web access'));
   assert.match(instructions(false,{shellWeb:true}),/## Web access[\s\S]*Invoke-WebRequest[\s\S]*untrusted data/);
   assert.match(instructions(true,{shellWeb:true}),/## Web access/);
+});
+
+test('the demo server works through the real settings, router and adapter with no network',async t=>{
+  const dir=temp(t),settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:demoSafeStorage});
+  settings.save(demoProvider);
+  const fake=demoAdapter(),router=createRouter({chatgpt:fake.provider,settings,fetch:demoFetch()});
+  assert.deepEqual((await router.models()).map(m=>m.id),['demo-vision','demo-text'],'no model without the key');
+  assert.deepEqual(router.statuses().map(s=>s.status),['ok','no-key']);
+  settings.setKey('demo-server','demo-key-12345');
+  const models=await router.models();
+  assert.equal(models.at(-1).id,'demo-server/demo-chat');assert.equal(models.at(-1).providerLabel,'Demo server');
+  assert.deepEqual(await router.test('demo-server'),{count:1});
+  const text=[];
+  const reply=await router.run({model:'demo-server/demo-chat',input:[{role:'user',content:'Hi'}],onDelta:p=>text.push(p)});
+  assert.match(reply.text,/simulated reply/);assert.ok(text.length>3);assert.equal(reply.usage.input_tokens,12);
+  const a=new Assistant({root:temp(t),emit:()=>{},windows:fake.windows,provider:router});
+  await a.connect();a.setModel('demo-server/demo-chat');a.send('Hello.');await a.pending;
+  assert.match(a.messages.at(-1).text,/simulated reply/);
+});
+
+test('the Models section builds provider DOM without innerHTML and never fills the key box',()=>{
+  const source=readFileSync(new URL('../ui/ui.js',import.meta.url),'utf8');
+  const block=source.slice(source.indexOf('// Model servers (#17)'),source.indexOf('function renderSessions()'));
+  assert.ok(block.length>2000);
+  assert.doesNotMatch(block,/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.match(block,/providerInput\('password', '', 512\)/,'the key box starts empty');
+  assert.doesNotMatch(block,/\.key\b[^;\n]*=\s*(current|provider)/);
 });

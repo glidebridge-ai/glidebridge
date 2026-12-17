@@ -305,6 +305,22 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #saveStatus {flex:1; min-width:0; font-size:13px; color:var(--muted); overflow-wrap:anywhere}
 #settingsFooter #save {margin:0}
 #providerList:empty {display:none}
+#providerSettings .row {margin-top:0}
+.providerCard {margin-top:10px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface)}
+.providerCard p {margin-top:3px; overflow-wrap:anywhere}
+.providerPill {flex:none; font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; background:var(--subtle); color:var(--muted)}
+.providerPill.ok {color:var(--ok)}
+.providerPill.warn,.providerPill.bad {background:var(--caution); color:var(--alert)}
+#panelBody p.error,.providerError {color:var(--alert)}
+.providerActions {display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
+#providerForm {margin-top:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
+#providerForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
+#providerForm input[type=text],#providerForm input[type=password] {width:100%}
+#providerForm select {width:auto; align-self:flex-start}
+#providerForm .check {display:flex; align-items:flex-start; gap:8px; margin-top:10px; font-size:13px}
+#providerForm .check[hidden] {display:none}
+#providerForm .keyRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:12px}
+#providerForm .keyRow .field {flex:1 1 220px; margin-top:0}
 @media(max-width:610px) {
   #settingsLayout {grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto}
   #settingsNav {grid-row:1; flex-direction:row; border-right:0; border-bottom:1px solid var(--line); padding:8px 12px}
