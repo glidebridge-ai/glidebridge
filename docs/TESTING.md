@@ -9,7 +9,15 @@
 - Separate renderer tests exercised visible levels and transcripts, Stop/close, compact, light/dark, right-to-left content, keyboard navigation and receipts. The demonstration PNGs in the test ZIP are rendered on Linux, not Windows.
 - Intercepted requests verified that authorized image bytes and positions stay stable before compaction. Tests also cover cache counters, omitted trace ranges, media isolation, tool cancellation and no switch to another provider.
 - The previously Mono-compiled Windows helpers exercise geometry and editable-control matching with a simulated provider. The new adapter fixture checks a metadata-only sample and confirms the prior action anchor is not changed. Native Windows UI Automation, audio, PowerShell and input were not exercised.
-- Seven Python bootstrap guard tests and pinned `actionlint` passed. Publisher ZIPs passed digest and layout checks. The [Windows CI recipe](CI.md) is ready to run, but no GitHub or real Windows run is part of this local report.
+- Eight Python bootstrap guard tests and pinned `actionlint` passed. Publisher ZIPs passed digest and layout checks. The [Windows CI recipe](CI.md) is ready to run, but no GitHub or real Windows run is part of this local report.
+
+## Phase 1 checks (Windows PC, Node 24)
+
+- `npm test`: 204 tests, 200 passed, 4 optional real-speech tests skipped, 0 failed. `tests/ask.test.mjs` is new (8 tests: schema and main-assistant-only, chat-mode waiting, click and typed answers, Stop, hands-free click answer, `ask_close`, replacement, 60 s expiry). Other test files were extended for JPEG/PNG capture, capture series, automatic view, `[not-for-me]` and the widget reply length.
+- `npm run test:ui` and `npm run test:ui -- --migrated` (headless Electron Offline Demo) both pass, including the question card and the hands-free widget.
+- C# 5 check on Windows without Mono: `& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /langversion:5 /r:System.Drawing.dll /out:$env:TEMP\gb-wn.exe native\Desktop.cs tests\windows-native.cs`, then run the EXE (exit 0). `/target:library` on `native/Desktop.cs` also compiles.
+- Real Windows PC, passive or one-off scripts (not part of `npm test`): a real JPEG capture (quality 70) was about 3 times smaller than the same PNG; a real capture series returned one grid plus one final frame; the agent cursor was set, **stayed after the process exited**, and was restored by the restore path. That is why the marker, quit and start restore paths exist.
+- Not yet run on a real PC: agent cursor during a real batch, Stop, quit and kill-then-restart paths, the widget question, `[not-for-me]` with side talk, automatic view after real input. See [BENCHMARK.md](BENCHMARK.md).
 
 ## Real speech fixture, not a microphone test
 

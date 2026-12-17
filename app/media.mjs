@@ -5,7 +5,7 @@ import {crc32,inflateSync} from 'node:zlib';
 
 const MiB=1024*1024;
 export const MEDIA_LIMITS=Object.freeze({count:24,totalBytes:48*MiB,imageBytes:9*MiB});
-const prefix='data:image/png;base64,', isId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+const isId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 const keyFile='key.sealed', overhead=28;
 const sig=Buffer.from('89504e470d0a1a0a','hex');
 const bad=()=>Error('Retained image is missing, invalid, or could not be decrypted.');
@@ -104,14 +104,53 @@ function png(bytes) {
   }
   throw bad();
 }
+// [width,height] of a JPEG after a full marker walk from SOI to a final EOI, or null.
+export function jpegSize(b) {
+  if(b.length<4||b[0]!==0xff||b[1]!==0xd8)return null;
+  let size=null;
+  for(let off=2,count=0;off+2<=b.length&&count<10_000;count++) {
+    if(b[off]!==0xff)return null;
+    const m=b[off+1];
+    if(m===0xff){off++;continue;} // fill byte
+    if(m===0xd9)return size&&off+2===b.length?size:null;
+    if(m===0x00||m===0x01||m>=0xd0&&m<=0xd8||off+4>b.length)return null;
+    const len=b.readUInt16BE(off+2), next=off+2+len;
+    if(len<2||next>b.length)return null;
+    if(m>=0xc0&&m<=0xcf&&m!==0xc4&&m!==0xc8&&m!==0xcc){
+      if(size||len<8)return null;
+      size=[b.readUInt16BE(off+7),b.readUInt16BE(off+5)];
+    }
+    off=next;
+    if(m===0xda) {
+      if(!size)return null;
+      // Entropy-coded data ends at the first marker that is not stuffing (FF00) or a restart (FFD0-FFD7).
+      for(;;off+=2) {
+        off=b.indexOf(0xff,off);
+        if(off<0||off+1>=b.length)return null;
+        if(b[off+1]!==0x00&&(b[off+1]<0xd0||b[off+1]>0xd7))break;
+      }
+    }
+  }
+  return null;
+}
+function jpeg(bytes) {
+  const size=bytes.length<=MEDIA_LIMITS.imageBytes&&jpegSize(bytes);
+  if(!size)throw bad();
+  const [width,height]=size;
+  if(width<1||height<1||width>8192||height>8192||width*height>30_000_000)throw bad();
+  return bytes;
+}
+// Screen captures are JPEG by default or PNG on request; selected attachments are PNG.
+const formats=[['data:image/png;base64,',png],['data:image/jpeg;base64,',jpeg]];
 function decode(url) {
-  if(typeof url!=='string'||!url.startsWith(prefix))throw Error('Retained images must be PNG.');
+  const [prefix,check]=typeof url==='string'&&formats.find(([p])=>url.startsWith(p))||[];
+  if(!prefix)throw Error('Retained images must be PNG or JPEG.');
   if(url.length>prefix.length+4*Math.ceil(MEDIA_LIMITS.imageBytes/3))
     throw Error('A retained image can be at most 9 MiB.');
   const raw=url.slice(prefix.length), b=Buffer.from(raw,'base64');
   if(b.length>MEDIA_LIMITS.imageBytes)throw Error('A retained image can be at most 9 MiB.');
   if(b.toString('base64')!==raw)throw bad();
-  return png(b);
+  return check(b);
 }
 
 export class MediaStore {
@@ -184,8 +223,9 @@ export class MediaStore {
       key=this.#key(false);
       const cipher=createDecipheriv('aes-256-gcm',key,data.subarray(0,12));
       cipher.setAAD(this.#aad(id));cipher.setAuthTag(data.subarray(12,overhead));
-      const b=png(Buffer.concat([cipher.update(data.subarray(overhead)),cipher.final()]));
-      return prefix+b.toString('base64');
+      const b=Buffer.concat([cipher.update(data.subarray(overhead)),cipher.final()]);
+      const [prefix,check]=formats[b[0]===0xff?1:0];
+      return prefix+check(b).toString('base64');
     }catch{throw bad();}
     finally{key?.fill(0);}
   }

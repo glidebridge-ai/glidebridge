@@ -38,11 +38,18 @@ function voiceStat(input){
   if(typeof input.overlapped==='boolean')safe.overlapped=input.overlapped;
   return safe;
 }
-const turnOutcomes=new Set(['completed','stopped','error','steered']);
+// Optional size and encode time of one screen capture, for information only.
+function captureStat({imageBytes,encodeMs}){
+  const safe={};
+  if(Number.isSafeInteger(imageBytes)&&imageBytes>=0&&imageBytes<=12_000_000)safe.imageBytes=imageBytes;
+  if(Number.isSafeInteger(encodeMs)&&encodeMs>=0&&encodeMs<=60_000)safe.encodeMs=encodeMs;
+  return safe;
+}
+const turnOutcomes=new Set(['completed','stopped','error','steered','ignored']);
 function voiceTurn({ordinal,phase,elapsedMs,afterSpeechMs,outcome}){
   if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>1_000_000||
      !Number.isSafeInteger(elapsedMs)||elapsedMs<0||elapsedMs>3_600_000||
-     !['accepted','request','first-text','first-desktop-input','first-final-view','turn-end'].includes(phase))return {};
+     !['accepted','request','first-text','first-desktop-input','first-final-view','ask-shown','ask-answered','turn-end'].includes(phase))return {};
   return {ordinal,phase,elapsedMs,
     ...(Number.isSafeInteger(afterSpeechMs)&&afterSpeechMs>=elapsedMs&&afterSpeechMs<=3_600_000?{afterSpeechMs}:{}),
     ...(phase==='turn-end'&&turnOutcomes.has(outcome)?{outcome}:{})};
@@ -78,6 +85,7 @@ export class Diagnostics{
         ...(stage==='provider-usage'?providerUsage(input):{}),
         ...(stage==='voice'?voiceStat(input):{}),
         ...(stage==='voice-turn'?voiceTurn(input):{}),
+        ...(stage==='desktop-capture'?captureStat(input):{}),
         ...(codes.has(code)?{code}:{}),
         ...(typeof retryable==='boolean'?{retryable}:{}),
         ...(Number.isInteger(status)&&status>=100&&status<=599?{status}:{})

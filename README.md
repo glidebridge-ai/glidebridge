@@ -6,6 +6,63 @@ An independent Windows alternative to OpenAI Skydive. Talk or type to work with 
 
 Not an OpenAI product or a port of Skydive. Windows hardware and account testing is still required.
 
+## What you need
+
+- **Windows 11 x64.** No Node.js and no administrator access are needed to install a release.
+- **A ChatGPT account that can share plan usage.** You sign in with ChatGPT and the work uses your plan allowance. There is **no API key** and no switch to paid API billing. Which plans and regions can connect is decided by OpenAI, so check [OpenAI's page on the preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+- **Speech needs nothing extra.** The speech model is in the installer and runs on your PC. There is no cloud speech and no download later. It needs an x64 CPU with AVX2/FMA/F16C ([details](docs/GUIDE.md)).
+- **A model with image support** for screen tasks and Hands-free.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A["You speak or type"] --> B["Local Whisper<br/>(on your PC)"]
+  B --> C["ChatGPT model"]
+  C --> D["Tools: PowerShell, screenshots,<br/>mouse and keyboard with local checks"]
+  D --> E["Result in chat or widget"]
+```
+
+- Your voice is turned into text on your PC. Only the text goes to the model.
+- The model can only act through its declared tools. Text in a reply never starts an action.
+- Before input is sent, Glidebridge checks locally that the screen, window and cursor still match what the model saw.
+- After a batch of mouse and keyboard steps you get one view of the result, so the model can check what happened.
+
+## Hands-free in 30 seconds
+
+1. Sign in, pick a model with image support, and close private windows.
+2. Click **Hands-free**, read the notice and start. A small widget replaces the main window.
+3. Wait for **listening**, then say one clear request. Your first request includes one screenshot.
+4. The widget shows the end of the reply. If the model needs a choice, it shows a short question with buttons for up to 60 seconds. Click one, or answer in your own words.
+5. The microphone hears the whole room. If you were not talking to Glidebridge, the widget says **Not for me**. Say "Glide" or "Glidebridge" to be sure it is for you.
+6. **Stop** or the shortcut (default Ctrl+Alt+Backspace) ends everything.
+
+## What leaves your PC
+
+- **Sent to OpenAI:** your messages, earlier chat items, tool output, and the screenshots the model takes. This is subject to OpenAI's terms.
+- **Stays on your PC:** microphone audio, speech recognition, your chats, files and workspace (under `%APPDATA%\Glidebridge`), usage counts, and logs. Glidebridge does not upload logs.
+- Screenshots are kept encrypted on disk in the same chat and can be sent again in later requests of that chat. See [What is sent and stored](docs/GUIDE.md).
+
+## Safety
+
+- Before a risky step that you did not clearly ask for (send, publish, order, pay, submit, delete) the model asks with short choices.
+- A special **agent cursor** shows while Glidebridge is acting. It goes back to your normal cursor when the batch ends, on Stop, and on exit. If the app was killed, it is restored at the next start.
+- **Stop** (button or global shortcut) cancels input and the microphone first. It cannot undo input that was already sent.
+- Glidebridge's own windows are hidden from its screenshots and cannot be clicked by the model.
+- **This is not a sandbox.** PowerShell and desktop tools run with your normal Windows access. Use a disposable Windows profile for tests.
+
+## FAQ
+
+- **Do I need an API key?** No. Sign in with ChatGPT.
+- **Does it hear me all the time?** Only when you turn on the microphone or Hands-free. Audio is decoded on your PC and is not saved.
+- **Does it watch my screen?** No. It takes a screenshot only for a desktop task you asked for, and once for your first Hands-free request. There is no video or continuous capture.
+- **Can it undo a mistake?** No. There is no rollback.
+- **Can I use it at work or for a product?** No. The bundled DevKit is for noncommercial use only.
+
+## Coming later
+
+- Custom models: your own API key, or a local model. Today only the ChatGPT sign-in is offered.
+
 ## Get started
 
 1. If you received a trusted test ZIP, extract it and compare the installer's hash with `SHA256SUMS.txt`. Read the [bundled DevKit license](vendor/siwc/LICENSE). The installer is unsigned. No administrator access is needed. [Build from source](docs/BOOTSTRAP.md) if you prefer. Or install the newest published release in one line (it checks `SHA256SUMS.txt` first): `irm https://raw.githubusercontent.com/glidebridge-ai/glidebridge/main/tools/install.ps1 | iex`

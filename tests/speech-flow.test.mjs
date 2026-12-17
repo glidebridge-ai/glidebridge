@@ -276,3 +276,46 @@ test('a voice turn records local timing milestones without injecting them into t
   assert.doesNotMatch(JSON.stringify(prompt),/spokenAt|elapsedMs|voiceNumber|voice-turn|afterSpeechMs/)
   a.stop()
 })
+test('a hands-free [not-for-me] reply is kept as an ignored event, shows no reply and ends with outcome ignored',async t=>{
+  const f=fixture(t),a=f.a,logs=[]
+  a.diagnostics={record:e=>logs.push(e)}
+  a.provider.run=async()=>({text:' [not-for-me]\n'})
+  await a.connect()
+  a.microphone('handsfree',{firstScreenshot:true});await tick()
+  f.voice.onText('Pass me the salt, please.');await a.pending;await tick()
+  const kept=a.history.recent().filter(e=>e.role==='assistant')
+  assert.equal(kept.length,1);assert.equal(kept[0].ignored,true);assert.equal(kept[0].text,'[not-for-me]')
+  const shown=a.snapshot().messages
+  assert.deepEqual(shown.map(m=>[m.role,m.ignored===true]),[['user',false],['assistant',true]])
+  assert.equal(a.snapshot().timing.status,'ignored')
+  assert.equal(logs.filter(e=>e.stage==='voice-turn').at(-1).outcome,'ignored')
+  assert.doesNotMatch(JSON.stringify(logs),/salt/)
+  assert.equal(a.state.notice,'')
+  a.stop()
+})
+test('hands-free: a spoken phrase while a question is open goes to the model as a normal message',async t=>{
+  const f=fixture(t),a=f.a,prompts=[]
+  const ask={type:'function_call',namespace:'glidebridge',call_id:'ask-1',name:'ask',
+    arguments:JSON.stringify({question:'Send the email?',options:['Yes','No'],multi:false})}
+  a.provider.run=async({input})=>{prompts.push(input);return prompts.length===1?{calls:[ask]}:{text:'Ok.'}}
+  await a.connect()
+  a.microphone('handsfree',{firstScreenshot:true});await tick()
+  f.voice.onText('Glide, write to Sam.');await a.pending
+  assert.equal(a.state.ask.id,'q1')
+  f.voice.onText('Yes, send it.');await a.pending
+  const said=a.history.recent().filter(e=>e.role==='user')
+  assert.deepEqual(said.map(e=>[e.text,e.origin]),[['Glide, write to Sam.','hands-free'],['Yes, send it.','hands-free']])
+  assert.ok(prompts.at(-1).some(i=>i.role==='user'&&typeof i.content==='string'&&i.content.endsWith('Yes, send it.')))
+  assert.equal(a.state.ask.id,'q1','only the model (ask_close), a click, a new ask, Stop or the timeout closes it')
+  a.stop()
+  assert.equal(a.state.ask,null)
+})
+test('the same marker in chat mode is ordinary text',async t=>{
+  const f=fixture(t),a=f.a
+  a.provider.run=async()=>({text:'[not-for-me]'})
+  await a.connect()
+  a.send('hello');await a.pending
+  const last=a.snapshot().messages.at(-1)
+  assert.equal(last.role,'assistant');assert.equal(last.ignored,undefined);assert.equal(a.snapshot().timing.status,'completed')
+  a.stop()
+})

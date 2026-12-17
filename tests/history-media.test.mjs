@@ -22,4 +22,6 @@ test('dropMedia replaces only the oldest images in place; text and order are kep
   assert.deepEqual(after.slice(2),before.slice(2));
   assert.deepEqual(h.current.events.filter(e=>e.role==='media').map(e=>e.mediaId),['b'.repeat(32)]);
   assert.equal(new History(dir).current.events.length,5);
+  // A retained screen capture may be JPEG; its data URL is sent as stored.
+  assert.match(JSON.stringify(toInput(h.current,{loadMedia:id=>'data:image/jpeg;base64,'+id})),/"data:image\/jpeg;base64,b{32}"/);
 });

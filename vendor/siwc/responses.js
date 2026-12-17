@@ -1,5 +1,5 @@
 // MODIFIED BY GLIDEBRIDGE. Local modifications under the included SIWC Noncommercial License v1.
-// Adds inline PNG inputs, namespaced function tools, call records and measured usage for desktop tasks.
+// Adds inline PNG and JPEG inputs, namespaced function tools, call records and measured usage for desktop tasks.
 import OpenAI from "openai";
 import { apiError, ChatGPTError, isObject } from "./errors.js";
 const SEARCH_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-sol"]);
@@ -70,7 +70,7 @@ export async function streamResponse(accessToken, options, signal) {
         return item.role === "user" && Array.isArray(parts) && parts.length === 2 &&
             parts[0]?.type === "input_text" && typeof parts[0].text === "string" &&
             parts[1]?.type === "input_image" && typeof parts[1].image_url === "string" &&
-            parts[1].image_url.startsWith("data:image/png;base64,");
+            /^data:image\/(?:png|jpeg);base64,/.test(parts[1].image_url);
     };
     if (!Array.isArray(input) || !input.every(validItem))
         throw new ChatGPTError("invalid_request", "Unsupported response input.");

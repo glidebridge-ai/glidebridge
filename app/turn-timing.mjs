@@ -6,7 +6,7 @@
 const fields=new Map([
   ['request','requestMs'],['first-text','firstTextMs'],['first-desktop-input','firstDesktopMs'],['first-final-view','firstViewMs']
 ]);
-const finished=new Set(['completed','stopped','error','steered']);
+const finished=new Set(['completed','stopped','error','steered','ignored']);
 export class TurnTiming {
   constructor({start,clock,voiceDecodeMs,speechLeadMs}){
     this.start=start;

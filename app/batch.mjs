@@ -11,6 +11,7 @@ const delay=integer(0,2500,'Pause before the screenshot, in milliseconds (defaul
 const truth={type:'boolean',description:'Expected guard value (default true).'};
 const guard={...enumValue('desktopStable','displayStable','windowStable','cursorStable','focusOutsideAssistant','editableFocused'),
   description:'Local check against the frame. desktopStable and displayStable: the monitor layout and this display are unchanged. windowStable: the same window is still in front. cursorStable: the pointer is where the last step left it. focusOutsideAssistant: keyboard focus is not in Glidebridge. editableFocused: the plain click before it landed in an editable text field.'};
+export const formatSchema={...enumValue('jpeg','png'),description:'Image encoding. Default jpeg. Use png with a region to read small text.'};
 export const regionSchema=object({x:integer(0,16384,'Left edge in physical display pixels.'),y:integer(0,16384,'Top edge in physical display pixels.'),
   width:integer(1,1440,'Width in physical display pixels.'),height:integer(1,1440,'Height in physical display pixels.')});
 const mouse=(k,extra={})=>object({kind:tag(k),x,y,...extra});
@@ -23,7 +24,7 @@ export const stepSchemas=Object.freeze([
   object({kind:tag('check'),guard,expected:truth},['kind','guard']),
   object({kind:tag('wait'),ms:integer(1,2500,'Interruptible pause in milliseconds.')}),
   object({kind:tag('wait_until'),guard,expected:truth,timeoutMs:integer(100,3000,'Longest time to wait for the guard, in milliseconds.')},['kind','guard','timeoutMs']),
-  object({kind:tag('screenshot'),delayMs:delay,region:regionSchema,
+  object({kind:tag('screenshot'),delayMs:delay,region:regionSchema,format:formatSchema,
     waitForChangeMs:integer(100,2500,'Wait up to this many milliseconds for the view to change before the final image. Leave region out to keep the same crop. Only the last image is returned.')},['kind'])
 ]);
 export const batchSchema=object({
@@ -81,6 +82,25 @@ export async function runBatch({args,frame,windows,signal,hardSignal=signal,obse
   let keyboardAnchored=false,canCompare=true;
   const started=Date.now();
   const pauseFor=ms=>delay(ms,undefined,{signal});
+  // Never widen a crop by default. A model may request a different view
+  // explicitly, but it cannot compare different regions as if unchanged.
+  const {region,display}=frame;
+  const cropped=region&&(!display||region.x!==0||region.y!==0||region.width!==display.width||region.height!==display.height);
+  async function finalView({delayMs=0,waitForChangeMs=0,region:asked,format}={}){
+    if(delayMs)await pauseFor(delayMs);
+    signal.throwIfAborted();
+    if(!canCompare&&waitForChangeMs)
+      throw Error('Focus was not re-established. No timed observation. Inspect the intended window before continuing.');
+    const confirmation=canCompare?{nonce:fresh.nonce,waitForChangeMs}:null;
+    const view=await observe(asked??(cropped?region:undefined),undefined,false,null,confirmation,format);
+    signal.throwIfAborted();
+    const change=view?.observation?.change??null;
+    return {view,change,message:({
+      changed:'Pixels changed. Verify the requested outcome in the final image.',
+      unchanged:'No visible change detected. Do not assume the input succeeded or repeat it blindly.',
+      'not-comparable':'View changed. Do not infer an outcome from the pixel difference.'
+    })[change]??(waitForChangeMs?'Captured the final view. Verify the requested outcome in the image.':'Captured once after the ordered steps.')};
+  }
   async function guardPass(name,expected=true){
     const state=await windows.inspect({frame:fresh,signal,guard:name});
     signal.throwIfAborted();
@@ -114,23 +134,7 @@ export async function runBatch({args,frame,windows,signal,hardSignal=signal,obse
         }
         message='Guard passed: '+step.guard+'.';
       }else if(kind==='screenshot'){
-        if(step.delayMs)await pauseFor(step.delayMs);
-        signal.throwIfAborted();
-        // Never widen a crop by default. A model may request a different view
-        // explicitly, but it cannot compare different regions as if unchanged.
-        const {region,display}=frame;
-        const cropped=region&&(!display||region.x!==0||region.y!==0||region.width!==display.width||region.height!==display.height);
-        if(!canCompare&&step.waitForChangeMs)
-          throw Error('Focus was not re-established. No timed observation. Inspect the intended window before continuing.');
-        const confirmation=canCompare?{nonce:fresh.nonce,waitForChangeMs:step.waitForChangeMs??0}:null;
-        shot=await observe(step.region??(cropped?region:undefined),undefined,false,null,confirmation);
-        signal.throwIfAborted();
-        message=({
-          changed:'Pixels changed. Verify the requested outcome in the final image.',
-          unchanged:'No visible change detected. Do not assume the input succeeded or repeat it blindly.',
-          'not-comparable':'View changed. Do not infer an outcome from the pixel difference.'
-        })[shot?.observation?.change]??(step.waitForChangeMs?'Captured the final view. Verify the requested outcome in the image.':
-          'Captured once after the ordered steps.');
+        ({view:shot,message}=await finalView(step));
       }else{
         if((kind==='type'||kind==='key')&&!keyboardAnchored)throw Error('Click the intended field in this batch before entering keyboard input.');
         hardSignal.throwIfAborted();signal.throwIfAborted();
@@ -169,7 +173,18 @@ export async function runBatch({args,frame,windows,signal,hardSignal=signal,obse
     }
     if(!done.ok)break;
   }
+  // Input without a closing screenshot still gets one view of the outcome. It is
+  // not a step: counts stay the same, and a failed or stopped batch gets none.
+  let autoView;
+  if(status==='complete'&&!shot&&results.some(r=>r.dispatch==='sent')){
+    try{
+      const view=await finalView(canCompare?{waitForChangeMs:800}:{delayMs:400});
+      shot=view.view;autoView={change:view.change,message:'Automatic view after the steps. '+view.message};
+    }catch(err){
+      if(!signal.aborted&&!hardSignal.aborted)autoView={change:null,message:'Automatic view failed: '+resultError(err)+' Capture before more input.'};
+    }
+  }
   if(signal.aborted||hardSignal.aborted)status='interrupted';
   return {status,results,completed:results.filter(r=>r.ok).length,unstarted:steps.length-results.length,
-    shot:status==='complete'?shot:null,blockedAnchor};
+    shot:status==='complete'?shot:null,...(autoView&&status==='complete'?{autoView}:{}),blockedAnchor};
 }

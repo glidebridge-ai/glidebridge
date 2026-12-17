@@ -3,7 +3,7 @@ import {existsSync,readFileSync,readdirSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {event,History,atomic,safeText} from './history.mjs';
-import {decode,toolset,instructions} from './tools.mjs';
+import {decode,toolset,instructions,notForMe} from './tools.mjs';
 import {runBatch,canReobserveAbsentEffect} from './batch.mjs';
 import {compactIfNeeded,toInput,untrusted} from './context.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
@@ -13,7 +13,7 @@ const maxTurns=24, maxParallel=4, maxRequestImages=30*1024*1024;
 const hiddenMedia=(id,description,bytes,attachmentId)=>event('media',description,{hidden:true,mediaId:id,
   imageBytes:bytes,imageTokens:4096,...(attachmentId?{attachmentId}:{})});
 const retained=history=>history.current.events.filter(e=>e.role==='media');
-const imageBytes=url=>Math.floor((url.length-'data:image/png;base64,'.length)*3/4)-
+const imageBytes=url=>Math.floor((url.length-url.indexOf(',')-1)*3/4)-
   (url.endsWith('==')?2:url.endsWith('=')?1:0);
 const isSafeLink=url=>{
   if(typeof url!=='string'||url.length>2048||/[\x00-\x20\x7f]/u.test(url))return false;
@@ -22,7 +22,7 @@ const isSafeLink=url=>{
 const isTrustedCitation=c=>typeof c?.title==='string'&&c.title.length<=240&&isSafeLink(c.url);
 const publicMessage=e=>({role:e.role,id:e.id,text:e.text.slice(0,64000),at:e.at,...(Array.isArray(e.attachments)?{
   attachments:e.attachments.map(({id,name,kind,bytes})=>({id,name,kind,bytes}))
-}:{}),...(Array.isArray(e.citations)?{citations:e.citations.slice(0,32).filter(isTrustedCitation)}:{})});
+}:{}),...(Array.isArray(e.citations)?{citations:e.citations.slice(0,32).filter(isTrustedCitation)}:{}),...(e.ignored===true?{ignored:true}:{})});
 
 export function measured(usage) {
   if (!Number.isSafeInteger(usage?.input_tokens)||!Number.isSafeInteger(usage?.output_tokens)) return null;
@@ -62,6 +62,10 @@ const promptCacheKey=(chat,worker)=>'gb-'+createHash('sha256').update('glidebrid
 // A route that does not accept prompt_cache_key names it as the rejected parameter.
 const cacheKeyRejected=err=>err?.param==='prompt_cache_key'&&[400,422].includes(err?.status);
 const visual = new Set(['capture','desktop_batch','desktop_displays']);
+const questions = new Set(['ask','ask_close']);
+// A hands-free question stays open in the widget this long.
+const askOpenMs=60000;
+const askTimeout=(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return ()=>clearTimeout(t);};
 const canSee=model=>Boolean(model?.images);
 function sameRegion(a,b){
   return !!a&&!!b&&['x','y','width','height'].every(k=>Number.isInteger(a[k])&&a[k]===b[k]);
@@ -79,9 +83,9 @@ const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
   typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
 const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now()}) {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
     this.onVoiceStop=onVoiceStop;
-    this.clock=clock;
+    this.clock=clock;this.askTimer=askTimer;this.asking=null;
     this.timing=null;
     this.root=root;this.sessionId=sessionId;this.usageLedger=usageLedger;this.diagnostics=diagnostics;this.onFirstMessage=onFirstMessage;this.traceStatus=traceStatus;
     this.provider={...provider,run:async request=>{
@@ -115,7 +119,7 @@ export class Assistant {
       sendScreen:false,desktop:false,compact:false,workspace:this.defaultWorkspace,
       fps:[0.25,0.5,1,2].includes(pref.fps)?pref.fps:1,
       threshold:Number.isInteger(pref.threshold)&&pref.threshold>=4000&&pref.threshold<=500000?pref.threshold:500000,
-      voiceLanguage:preferredVoice(pref.voiceLanguage),voiceLanguages:null,usage:null,notice:'',noticeKind:'info',noticeDetails:'',voice:'off',voiceDetail:{status:'stopped',level:0},displays:[],skills:[],skillChips:[],skillsFolder:typeof pref.skillsFolder==='string'?pref.skillsFolder:null
+      voiceLanguage:preferredVoice(pref.voiceLanguage),voiceLanguages:null,usage:null,ask:null,notice:'',noticeKind:'info',noticeDetails:'',voice:'off',voiceDetail:{status:'stopped',level:0},displays:[],skills:[],skillChips:[],skillsFolder:typeof pref.skillsFolder==='string'?pref.skillsFolder:null
     };
     this.main=null;
     this.workerDir=join(root,'workers');
@@ -130,6 +134,8 @@ export class Assistant {
       this.pool.set(id,{id,dir,model:details.model,history,status:result?.role==='assistant'?'done':'interrupted',last:result?.text??''});
     }
     this.latestMessageId=this.history.recent().findLast(e=>e.role==='user')?.id??null;
+    // Question IDs (q1, q2, …) continue after a restart, so an old ID in history is not reused soon.
+    this.askCount=this.history.recent().filter(e=>e.role==='tool'&&e.text.startsWith('Question\n')).length;
     this.messages=this.history.recent().filter(e=>!e.hidden).map(publicMessage);
     if(usageLedger&&this.messages.length&&!existsSync(join(root,'usage.json')))usageLedger.markPreexisting(sessionId);
     if(['user','tool'].includes(this.messages.at(-1)?.role)) this.note('A previous turn was interrupted. Nothing was resumed automatically.');
@@ -173,6 +179,12 @@ export class Assistant {
     const code=stage==='voice-error'&&['model','runtime','cpu','asset-integrity','language','microphone','helper'].includes(err?.code)?err.code:errorCode(err);
     this.log(stage,code,typeof err?.retryable==='boolean'?err.retryable:undefined,Number.isSafeInteger(err?.status)?err.status:undefined);
     return code;
+  }
+  // The agent pointer goes back to normal after every batch and on Stop. Not awaited:
+  // Windows.act waits for a running restore, and the profile marker repairs a failure.
+  restoreCursor(){
+    try{Promise.resolve(this.windows?.restoreCursor?.()).catch(err=>this.logError('desktop-batch',err));}
+    catch(err){this.logError('desktop-batch',err);}
   }
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage}=this.state;
@@ -250,6 +262,7 @@ export class Assistant {
     this.state.voiceLanguage=culture||'auto';this.persist();this.push();
   }
   micOff(){
+    this.closeAsk(); // The end of hands-free closes its open question.
     this.voiceControl?.abort();
     this.voiceViewEpoch++;this.voiceArm=null;this.voiceControl=null;this.state.voice='off';this.state.voiceDetail={status:'stopped',level:0};
   }
@@ -325,15 +338,19 @@ export class Assistant {
     const waiting=this.queue.length;
     this.queue=[];
     if(this.main){this.main.timing.finish('stopped');this.main.hard.abort();this.main.control.abort();}
+    this.restoreCursor();
     for(const worker of this.pool.values())worker.control?.abort();
     if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
-  send(value,{voice=false,dictated=false,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
+  send(value,{voice=false,dictated=false,clicked=false,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
     requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
     requireThat(typeof value==='string'&&value.trim().length>0&&value.length<=32000,'Enter a message of up to 32,000 characters.');
+    // A typed message answers the question the current turn waits for. It is not queued and
+    // does not steer: the turn goes on with the text as the ask result. Speech never answers here.
+    if(this.asking?.resolve&&!voice){this.asking.resolve({status:'answered',text:value.trim(),via:'text'});return {accepted:true,answered:true};}
     requireThat(this.queue.length<6,'Six steering messages are already queued.');
     const previous=this.main;
     const selected=voice?null:this.attachments?.prepare(this.model);
@@ -344,7 +361,7 @@ export class Assistant {
     const skillCount=new Set([...this.queue.flatMap(i=>i.skills??[]),...skills].map(i=>i.id)).size;
     requireThat(skillCount<=5,'Five skills are already queued. Wait for the next turn or remove skills.');
     const origin=voice?'hands-free':dictated?'reviewed-dictation':null;
-    const e=event('user',value.trim(),{...(origin?{origin}:{}),...(selected?.files.length?{attachments:selected.asContext}:{})});
+    const e=event('user',value.trim(),{...(origin?{origin}:{}),...(voice&&clicked?{via:'click'}:{}),...(selected?.files.length?{attachments:selected.asContext}:{})});
     // Skills were loaded and frozen at selection. Store them once in history; they are never re-read.
     const skillEvents=Array.from(new Map(skills.map(i=>[i.id,i])).values()).slice(0,5).map(({name,description,body})=>
       event('skill','Selected local skill: '+name+(description?' — '+description:''),{hidden:true,skill:{name,description,instructions:body}}));
@@ -443,6 +460,57 @@ export class Assistant {
     this.diagnostics?.record({stage:'voice-turn',phase,ordinal:spoken.voiceNumber,elapsedMs,
       ...(Number.isSafeInteger(lead)&&lead>=0?{afterSpeechMs:lead+elapsedMs}:{}),...extra});
   }
+  // Questions (ask tool), one open per chat. Chat mode: the turn waits for a click, a typed
+  // answer or Stop. Hands-free: the tool returns at once and the question stays open in the
+  // widget until a click (sent as a new hands-free message), ask_close, a new ask, Stop or askOpenMs.
+  setAsk(open){
+    this.asking=open;
+    this.state.ask=open?{id:open.id,question:safeText(open.question),options:open.options.map(o=>safeText(o)),multi:open.multi,
+      ...(open.expiresAt?{expiresAt:open.expiresAt}:{})}:null;
+    this.push();
+  }
+  ask({question,options,multi},{signal,handsFree=false,spoken=null}){
+    signal.throwIfAborted();
+    this.closeAsk();
+    const id='q'+(++this.askCount),open={id,question,options,multi};
+    if(handsFree){
+      Object.assign(open,{expiresAt:Date.now()+askOpenMs,spoken,cancel:this.askTimer(()=>this.expireAsk(id),askOpenMs)});
+      this.setAsk(open);
+      return {status:'shown',id,openForSec:askOpenMs/1000};
+    }
+    return new Promise((resolve,reject)=>{
+      const abort=()=>{if(this.asking===open)this.setAsk(null);reject(signal.reason);};
+      signal.addEventListener('abort',abort,{once:true});
+      open.resolve=answer=>{signal.removeEventListener('abort',abort);this.setAsk(null);resolve(answer);};
+      this.setAsk(open);
+    });
+  }
+  // Closes the open hands-free question (all of them when id is omitted). A waiting chat question ends only by its answer or Stop.
+  closeAsk(id){
+    const open=this.asking;
+    if(!open||open.resolve||(id!==undefined&&open.id!==id))return false;
+    open.cancel?.();this.setAsk(null);
+    return true;
+  }
+  expireAsk(id){
+    try{if(this.closeAsk(id))this.record(this.history,event('system','Question '+id+' closed with no answer.',{hidden:true}));}
+    catch(err){this.logError('app-error',err);}
+  }
+  askAnswered(open){
+    if(open.spoken?.spokenAt!=null)this.recordVoiceTurn(open.spoken,'ask-answered',Math.max(0,Math.round(this.clock()-open.spoken.spokenAt)));
+  }
+  // choices are option indexes. The widget may answer only a hands-free question.
+  answerAsk({id,choices}={},{widget=false}={}){
+    const open=this.asking;
+    requireThat(open&&typeof id==='string'&&id===open.id&&!(widget&&open.resolve),'This question is no longer open.');
+    requireThat(Array.isArray(choices)&&choices.length>=1&&choices.length<=(open.multi?open.options.length:1)&&new Set(choices).size===choices.length&&
+      choices.every(i=>Number.isSafeInteger(i)&&i>=0&&i<open.options.length),open.multi?'Choose one or more of the listed options.':'Choose exactly one of the listed options.');
+    const picked=[...choices].sort((a,b)=>a-b).map(i=>open.options[i]);
+    if(open.resolve){open.resolve({status:'answered',choices:picked,via:'click'});return {answered:true};}
+    const result=this.send('Answer to '+id+' ('+JSON.stringify(open.question)+'): '+picked.join(', '),{voice:true,clicked:true});
+    this.closeAsk(id);this.askAnswered(open);
+    return result;
+  }
   async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId,timing=null}) {
     if(worker)this.record(history,event('user',text));
     // Timing only, scoped to the newest instruction responsible for this
@@ -478,7 +546,7 @@ export class Assistant {
     const wantInitial=()=>!worker&&canSee(model)&&((voiceEpoch!=null&&this.voiceViewEpoch===voiceEpoch&&this.state.voice==='handsfree')||
       (this.state.sendScreen&&acceptedEpoch!=null&&this.screenEpoch===acceptedEpoch));
 
-    const observe=async (region,displayId,initial=false,recoveryAnchor=null,confirmation=null)=>{
+    const observe=async (region,displayId,initial=false,recoveryAnchor=null,confirmation=null,format=undefined,series=undefined)=>{
       signal.throwIfAborted();
       requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
       const requested=displayId??activeDisplay??undefined;
@@ -489,7 +557,7 @@ export class Assistant {
       this.state.desktop=true;this.push();
       await sleep(Math.max(0,1000/this.state.fps-(Date.now()-observedAt)),undefined,{signal});
       if(initial&&!wantInitial())return null;
-      const image=await this.windows.capture({displayId:requested,region,signal,...(confirmation?{confirmation,fps:this.state.fps}:{})});
+      const {grid,...image}=await this.windows.capture({displayId:requested,region,format,signal,...(confirmation?{confirmation,fps:this.state.fps}:{}),...series});
       signal.throwIfAborted();
       if(initial&&!wantInitial())return null;
       if(recoveryAnchor&&!sameView(recoveryAnchor,image))
@@ -509,8 +577,15 @@ export class Assistant {
       const description='UNTRUSTED_DATA selected display snapshot '+JSON.stringify(info);
       const observation={role:'user',content:[{type:'input_text',text:description},{type:'input_image',image_url:image.dataUrl,detail:'high'}]};
       if(initial)initialMedia=observation;
-      else media.push(observation);
-      this.log('desktop-capture');
+      else{
+        // Earlier motion frames: one separate grid image before the final frame, never a frame itself.
+        if(series&&typeof grid?.dataUrl==='string')media.push({role:'user',content:[{type:'input_text',
+          text:'UNTRUSTED_DATA motion frames 1..'+grid.frames+', not actionable '+JSON.stringify({frames:grid.frames,intervalMs:grid.intervalMs,width:grid.width,height:grid.height})},
+          {type:'input_image',image_url:grid.dataUrl,detail:'high'}]});
+        media.push(observation);
+      }
+      this.diagnostics?.record({stage:'desktop-capture',encodeMs:image.encodeMs,
+        ...(typeof image.dataUrl==='string'?{imageBytes:imageBytes(image.dataUrl)}:{})});
       return info;
     };
     if(wantInitial()){
@@ -614,6 +689,12 @@ export class Assistant {
       usage=measured(result.usage);
       if(!worker){this.draft=null;this.state.usage=usage;}
       const calls=result.calls??[];
+      // Hands-free only: the model decided the phrase was not for it. Keep the marker in history for context, but show no reply.
+      const ignored=!worker&&!calls.length&&spoken?.spokenAt!=null&&result.text?.trim()===notForMe;
+      if(ignored){
+        this.record(history,event('assistant',result.text.trim(),{ignored:true}));
+        timing?.finish('ignored');report('');return '';
+      }
       if(result.text?.trim()){
         if(!worker)mark('first-text');
         const citations=webSearch&&Array.isArray(result.citations)?result.citations.filter(isTrustedCitation).slice(0,32):[];
@@ -624,6 +705,7 @@ export class Assistant {
         report('');return result.text;
       }
       requireThat(calls.length<=6 && (!calls.some(c=>visual.has(c.name))||calls.length===1),'A desktop call must run on its own, without other tool calls.');
+      requireThat(!calls.some(c=>questions.has(c.name))||calls.length===1,'A question must run on its own, without other tool calls.');
       const plan=calls.map(call=>{
         const args=decode(call,allowed());
         requireThat(!seen.has(call.call_id),'A repeated call ID was discarded.');
@@ -635,7 +717,7 @@ export class Assistant {
       for(const {call,args} of plan) {
         signal.throwIfAborted();
         const {name}=call;
-        const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history'})[name]??name;
+        const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history',ask:'Question',ask_close:'Close question'})[name]??name;
         report(preview);
         let value='',failed=false,recoverable=false,staleCode,recoveryAnchor;
         const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call)}));
@@ -645,17 +727,22 @@ export class Assistant {
             value=await this.windows.shell({command:args.command,cwd,signal:hardSignal});
             this.log('powershell');
           } else if(name==='desktop_displays')value=JSON.stringify(await this.refreshDisplays({signal}));
-          else if(name==='capture')value=JSON.stringify(await observe(args.region,args.displayId));
+          else if(name==='capture')value=JSON.stringify(await observe(args.region,args.displayId,false,null,null,args.format,
+            args.frames||args.intervalMs?{frames:args.frames,intervalMs:args.intervalMs??500}:undefined));
           else if(name==='desktop_batch'){
             requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
-            const {blockedAnchor,...batch}=await runBatch({args,frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
-              if(result.dispatch==='sent')mark('first-desktop-input');
-              if(result.kind==='screenshot'&&result.ok)mark('first-final-view');
-              report('Desktop '+result.index+'/'+args.steps.length+' • '+result.kind+(result.ok?'':' stopped'));
-              this.record(history,event('system','Desktop step '+result.index+' of '+args.steps.length+' ('+result.kind+'): '+result.message+(result.effect&&result.effect!=='none'?' Effect '+result.effect+'.':''),{hidden:true}));
-            }});
+            let outcome;
+            try{
+              outcome=await runBatch({args,frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
+                if(result.dispatch==='sent')mark('first-desktop-input');
+                if(result.kind==='screenshot'&&result.ok)mark('first-final-view');
+                report('Desktop '+result.index+'/'+args.steps.length+' • '+result.kind+(result.ok?'':' stopped'));
+                this.record(history,event('system','Desktop step '+result.index+' of '+args.steps.length+' ('+result.kind+'): '+result.message+(result.effect&&result.effect!=='none'?' Effect '+result.effect+'.':''),{hidden:true}));
+              }});
+            }finally{this.restoreCursor();}
+            const {blockedAnchor,...batch}=outcome;
             this.log('desktop-batch',batch.status==='complete'?undefined:'interrupted');
-            if(!batch.shot)frame=null;
+            if(batch.shot)mark('first-final-view');else frame=null;
             value=JSON.stringify(batch);
             if(batch.status!=='complete'){
               failed=true;
@@ -664,10 +751,21 @@ export class Assistant {
               staleCode=canReobserveAbsentEffect(last)?last.code:undefined;
               recoveryAnchor=blockedAnchor;
             }
+          } else if(name==='ask'){
+            // Hands-free only when this turn is a hands-free message and hands-free is still on.
+            const handsFree=spoken?.spokenAt!=null&&this.state.voice==='handsfree';
+            value=JSON.stringify(await this.ask(args,{signal,handsFree,spoken}));
+            if(handsFree)mark('ask-shown');
+            else frame=null; // The user may have clicked in Glidebridge: take a fresh view before more input.
+          } else if(name==='ask_close'){
+            const open=this.asking,closed=this.closeAsk(args.id);
+            if(closed)this.askAnswered(open);
+            value=JSON.stringify(closed?{closed:true}:{closed:false,reason:'not-open'});
           } else value=this.dispatch(name,args,cwd,messageId);
         } catch(err) {
           if(signal.aborted){
-            saveResult(name==='powershell'?'Interrupted. PowerShell may have partially changed files or processes. Check before retrying.':'Interrupted at a boundary. Read prior completed checkpoints before continuing.');
+            saveResult(name==='powershell'?'Interrupted. PowerShell may have partially changed files or processes. Check before retrying.':
+              name==='ask'?'Interrupted. The question was closed with no answer.':'Interrupted at a boundary. Read prior completed checkpoints before continuing.');
             throw err;
           }
           failed=true;

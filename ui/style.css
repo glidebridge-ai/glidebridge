@@ -93,6 +93,9 @@ h1 {font:630 clamp(25px,4.2vw,37px)/1.2 'Segoe UI Variable Display','Segoe UI',s
 #messages {margin:0 auto; width:var(--width); padding:16px 0 28px; display:flex; flex-direction:column; gap:22px}
 #messages:empty {display:none}
 .message {min-width:0; max-width:100%; position:relative; overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.65}
+.message[hidden] {display:none}
+.message.user.ignored {opacity:.55}
+.message.user .ignoredTag {display:block; font-size:11px; margin-top:4px; text-align:end}
 .message.user {max-width:85%; align-self:flex-end; background:var(--blue); border-radius:18px 18px 5px 18px; padding:10px 16px}
 .message.system {color:var(--muted); font-size:13px; padding:8px 12px; border-left:3px solid var(--line)}
 .message.assistant {padding-left:34px}
@@ -347,6 +350,14 @@ button.danger:hover {color:var(--alert); background:var(--caution)}
 .checkmark.done {background:var(--blue); border-color:var(--bright); color:var(--bright)}
 .checkmark svg {width:12px; height:12px}
 .suggestionCard {padding:10px 13px; margin:10px 0; border:1px solid var(--line); border-radius:11px; background:var(--subtle)}
+/* A question from the ask tool (app/engine.mjs ask), shown above the composer while it is open. */
+#askCard {padding:10px 13px; margin:0 0 8px; border:1px solid var(--line); border-left:3px solid var(--bright); border-radius:11px; background:var(--subtle)}
+#askQuestion {margin:0 0 7px; font-weight:600; color:var(--ink); overflow-wrap:anywhere}
+#askOptions {display:flex; flex-wrap:wrap; gap:6px 14px}
+.askOption {display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer; overflow-wrap:anywhere}
+#askCard .askFoot {display:flex; align-items:center; gap:10px; margin-top:8px}
+#askHint {color:var(--muted)}
+#askSend {margin-left:auto; color:var(--bright); background:var(--blue); font-size:12px}
 .suggestionCard p {font-size:13px; color:var(--text)}
 button.suggestion {margin-top:9px; color:var(--bright); background:var(--blue); font-size:12px}
 .suggestion svg {width:15px; height:15px}

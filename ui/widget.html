@@ -42,6 +42,11 @@
       <div class="turn you"><span class="who">You said</span><p id="widgetHeard" dir="auto"></p></div>
       <div class="turn ai"><span class="who">Glidebridge</span><div id="widgetReply" dir="auto" aria-live="polite"></div></div>
     </section>
+    <section id="widgetAsk" aria-label="Question" hidden>
+      <div class="askHead"><strong id="widgetQuestion" dir="auto"></strong><span id="widgetAskTimer" title="Time left to answer"></span></div>
+      <div id="widgetOptions" role="group" aria-labelledby="widgetQuestion"></div>
+      <div class="askFoot"><span id="widgetAskHint">or say your answer</span><button id="widgetAskSend" type="button" hidden>Send</button></div>
+    </section>
   </main>
 </body>
 </html>

@@ -82,6 +82,11 @@
   </main>
   <footer>
     <button id="latest" hidden class="icon" title="Jump to latest" aria-label="Jump to latest"><svg><use href="#arrow"/></svg></button>
+    <section id="askCard" aria-label="Question from Glidebridge" hidden>
+      <p id="askQuestion" dir="auto"></p>
+      <div id="askOptions" role="radiogroup" aria-labelledby="askQuestion"></div>
+      <div class="askFoot"><small id="askHint">or type your answer</small><button id="askSend" type="button" disabled>Send answer</button></div>
+    </section>
     <div id="input">
       <div id="draftItems" hidden>
         <ul id="attachments" aria-label="Attachments" hidden></ul>

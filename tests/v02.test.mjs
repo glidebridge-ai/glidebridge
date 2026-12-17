@@ -40,6 +40,7 @@ test('desktop batches dispatch in order, capture the requested crop exactly once
   }));
   assert.deepEqual(sequence,['click','inspect','type',20,15,'capture']);
   assert.equal(result.status,'complete');assert.equal(result.completed,5);assert.deepEqual(result.shot,observation);
+  assert.equal(result.autoView,undefined,'an explicit terminal screenshot replaces the automatic view');
 });
 test('batch validates unsupported, stale, out-of-frame and nonterminal screenshot before acting',async()=>{
   for(const steps of [[{kind:'raw',text:'x'}],[click,{kind:'screenshot'},type],[click,{kind:'scroll',x:0,y:0,delta:0}],[click,{kind:'click',x:800,y:600}],[{kind:'check',guard:'unknown'}]]) {
@@ -224,6 +225,43 @@ test('after an expected focus change, only a terminal observation can run withou
   }));
   assert.equal(out.status,'complete');assert.equal(actions,1);assert.equal(captures,1);
   assert.equal(out.shot.frame,'updated');
+});
+test('a completed batch without a screenshot gets one automatic view that is not a step',async()=>{
+  const calls=[],pauses=[];
+  const intact=await runBatch(options([click,{kind:'wait',ms:5}],{delay:async n=>{pauses.push(n);},
+    observe:async(...a)=>{calls.push(a);return {frame:'auto',observation:{change:'changed'}};}}));
+  assert.equal(intact.status,'complete');assert.equal(intact.completed,2);assert.equal(intact.unstarted,0);assert.equal(intact.results.length,2);
+  assert.equal(calls.length,1);assert.equal(calls[0][4].waitForChangeMs,800);assert.equal(calls[0][5],undefined,'default format');
+  assert.deepEqual(pauses,[5]);assert.equal(intact.shot.frame,'auto');
+  assert.equal(intact.autoView.change,'changed');assert.match(intact.autoView.message,/Automatic view.*Pixels changed/);
+  // After a focus change the view is passive: a short pause, no comparison.
+  calls.length=0;pauses.length=0;
+  const moved=await runBatch(options([click],{delay:async n=>{pauses.push(n);},
+    windows:{async act(){return {message:'Sent; a new window opened.',frame:null};}},
+    observe:async(...a)=>{calls.push(a);return {frame:'passive'};}}));
+  assert.equal(moved.status,'complete');assert.equal(moved.completed,1);assert.equal(moved.unstarted,0);
+  assert.equal(calls.length,1);assert.equal(calls[0][4],null);assert.deepEqual(pauses,[400]);
+  assert.equal(moved.shot.frame,'passive');assert.equal(moved.autoView.change,null);
+  // A failed view is reported, but the sent steps still count and are never retried.
+  const broken=await runBatch(options([click],{delay:async()=>{},observe:async()=>{throw Error('capture failed');}}));
+  assert.equal(broken.status,'complete');assert.equal(broken.completed,1);assert.equal(broken.shot,null);
+  assert.match(broken.autoView.message,/Automatic view failed: capture failed/);
+});
+test('failed, stopped or input-free batches get no automatic view',async()=>{
+  let captures=0;const observe=async()=>{captures++;return {frame:'x'};};
+  const failed=await runBatch(options([click,{kind:'check',guard:'cursorStable'},type],{observe,
+    windows:{async act({frame}){return {message:'done',frame};},async inspect(){return {};}}}));
+  assert.equal(failed.status,'failed');assert.equal(failed.completed,1);assert.equal(failed.unstarted,1);
+  assert.equal(failed.shot,null);assert.equal(failed.autoView,undefined);
+  const lost=await runBatch(options([click,type],{observe,windows:{async act(){return {message:'sent',frame:null};}}}));
+  assert.equal(lost.status,'failed');assert.equal(lost.autoView,undefined);
+  const stop=new AbortController();
+  const stopped=await runBatch(options([click,click],{observe,signal:stop.signal,
+    windows:{async act({frame}){stop.abort();return {message:'sent',frame};}}}));
+  assert.equal(stopped.status,'interrupted');assert.equal(stopped.autoView,undefined);
+  const quiet=await runBatch(options([{kind:'wait',ms:1}],{observe}));
+  assert.equal(quiet.status,'complete');assert.equal(quiet.autoView,undefined);
+  assert.equal(captures,0);
 });
 test('failed desktop checks and unknown effect reach the model without authorizing stale actions',async()=>{
   for(const ambiguous of [false,true]){

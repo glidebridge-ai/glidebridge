@@ -173,7 +173,7 @@ export class RequestTrace{
         ...(detailed?(v.trimStart().startsWith('UNTRUSTED_DATA')?{textOmitted:true}:{text:text(v)}):{})}:undefined;
       const link=v=>typeof v==='string'?digest(v):undefined;
       const part=p=>p?.type==='input_text'?{type:'input_text',text:t(p.text)}:
-        p?.type==='input_image'?{type:'input_image',media:'png',encodedChars:p.image_url?.length,digest:link(p.image_url)}:{type:'omitted'};
+        p?.type==='input_image'?{type:'input_image',media:p.image_url?.startsWith?.('data:image/jpeg;')?'jpeg':'png',encodedChars:p.image_url?.length,digest:link(p.image_url)}:{type:'omitted'};
       const item=x=>x?.type==='function_call'?{
         type:'function_call',name:slug(x.name),namespace:x.namespace==='glidebridge'?x.namespace:undefined,
         callIdDigest:link(x.call_id),argumentsDigest:link(x.arguments),

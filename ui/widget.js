@@ -14,10 +14,18 @@ const labels = {
   acting:'Working…', paused:'Not ready', error:'Hands-free paused',
   waiting:'Listening', ready:'Listening', speech:'Speech detected', audio:'Listening',
   recognized:'Speech recognized', rejected:'Not recognized', queued:'Speech queued',
-  expired:'20-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off'
+  expired:'20-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off',
+  ignored:'Not for me'
 };
 let busy = false;
 let revision = 0;
+const askBox = byId('widgetAsk');
+const optionsBox = byId('widgetOptions');
+const askSend = byId('widgetAskSend');
+let askKey = '';
+let askExpires = 0;
+let askTimer;
+let picked = new Set();
 const bars = Array.from(byId('wave').querySelectorAll('path'));
 let levels = bars.map(() => 0);
 let expiresAt = 0;
@@ -44,6 +52,62 @@ function waveform(measured,level) {
   });
 }
 const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
+function askTick() {
+  const seconds = Math.max(0, Math.ceil((askExpires-Date.now())/1000));
+  text(byId('widgetAskTimer'), seconds ? seconds + ' s' : '');
+  if (!seconds) { clearInterval(askTimer); askTimer = undefined; return; }
+  if (askTimer == null) askTimer = setInterval(askTick,1000);
+}
+// The open hands-free question: one click answers; with multi, toggle options and press Send.
+function renderAsk(ask) {
+  const valid = typeof ask?.id === 'string' && typeof ask.question === 'string' && Array.isArray(ask.options) &&
+    ask.options.every(option => typeof option === 'string');
+  const key = valid ? JSON.stringify([ask.id,ask.question,ask.options,ask.multi === true]) : '';
+  widget.classList.toggle('asking',!!key);
+  askBox.hidden = !key;
+  askExpires = key && Number.isFinite(ask.expiresAt) ? ask.expiresAt : 0;
+  askTick();
+  if (key === askKey) return;
+  askKey = key;
+  picked = new Set();
+  optionsBox.replaceChildren();
+  askSend.hidden = !key || ask.multi !== true;
+  askSend.disabled = true;
+  if (!key) return;
+  text(byId('widgetQuestion'),ask.question);
+  byId('widgetQuestion').title = ask.question;
+  text(byId('widgetAskHint'),ask.multi === true ? 'Choose one or more, or say your answer' : 'or say your answer');
+  ask.options.forEach((option,index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = option;
+    button.title = option;
+    button.dir = 'auto';
+    if (ask.multi === true) button.setAttribute('aria-pressed','false');
+    button.onclick = () => {
+      if (ask.multi !== true) { answer(ask.id,[index]); return; }
+      if (picked.has(index)) picked.delete(index); else picked.add(index);
+      button.setAttribute('aria-pressed',String(picked.has(index)));
+      askSend.disabled = !picked.size;
+    };
+    optionsBox.append(button);
+  });
+  askSend.onclick = () => { if (picked.size) answer(ask.id,[...picked]); };
+}
+async function answer(id, choices) {
+  if (busy) return;
+  busy = true;
+  const buttons = [...optionsBox.querySelectorAll('button'),askSend];
+  for (const button of buttons) button.disabled = true;
+  try {
+    await window.bridge.call('answerAsk',{id,choices});
+  } catch {
+    text(byId('widgetAskHint'),'The answer was not sent. Try again or say it.');
+    for (const button of buttons) button.disabled = button === askSend && !picked.size;
+  } finally {
+    busy = false;
+  }
+}
 function render(next) {
   const limit = next?.code === 'expired' || next?.code === 'queue-full';
   const code = limit ? next.code : Object.hasOwn(labels,next?.status) ? next.status : 'paused';
@@ -61,7 +125,7 @@ function render(next) {
   talk.hidden = !heard;
   text(heardText,heard ? '“' + heard + '”' : '');
   heardText.title = heard;
-  const shown = reply || (heard ? (code === 'acting' ? 'Thinking…' : 'No reply yet.') : '');
+  const shown = reply || (heard ? (code === 'acting' ? 'Thinking…' : code === 'ignored' ? '' : 'No reply yet.') : '');
   if (replyText.textContent !== shown) { replyText.textContent = shown; replyText.scrollTop = replyText.scrollHeight; }
   replyText.classList.toggle('pending',!reply);
   replyText.classList.toggle('streaming',!!reply && next?.replying === true);
@@ -80,6 +144,7 @@ function render(next) {
   details.title = secondary;
   meter.hidden = !measured;
   meter.value = level;
+  renderAsk(finished ? null : next?.ask);
   const label = 'Stop hands-free and return to chat';
   stop.title = label + (shortcut ? ' · ' + shortcut : '');
   stop.setAttribute('aria-label', label);
