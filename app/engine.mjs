@@ -413,7 +413,7 @@ export class Assistant {
       const record=statusClass=>this.diagnostics?.record({stage:'stt',sttKind,ms:Date.now()-started,statusClass});
       try{const text=await server.transcribe(pcm,options);record('2xx');return text;}
       catch(err){
-        record(err?.status>=500?'5xx':err?.status>=400?'4xx':err?.code==='timeout'?'timeout':err?.code==='aborted'?'aborted':err?.code==='network'?'network':'2xx');
+        record(err?.status>=500?'5xx':err?.status>=400?'4xx':err?.code==='timeout'?'timeout':err?.code==='aborted'?'aborted':err?.code==='network'?'network':err?.code==='bad-response'?'2xx':undefined);
         throw err;
       }
     }};
@@ -599,7 +599,7 @@ export class Assistant {
       },
       level:level=>{
         if(this.live!==session)return;
-        this.state.voiceDetail={...this.state.voiceDetail,level};this.emit({type:'voice',detail:{...this.state.voiceDetail}});
+        this.state.voiceDetail={...this.state.voiceDetail,level,levelObserved:true};this.emit({type:'voice',detail:{...this.state.voiceDetail}});
       },
       usage:usage=>{
         this.usageLedger?.record({sessionId:this.sessionId,requestId:randomUUID(),usage,messageId:ctx.messageId});

@@ -107,7 +107,9 @@ export class ProviderSettings {
   writeProviders(providers){mkdirSync(dirname(this.file),{recursive:true});atomic(this.file,{version:1,providers});this.providers=providers;}
   publicView(){return {providers:this.providers.map(p=>({...structuredClone(p),hasKey:this.hasKey(p.id)})),...(this.error?{error:this.error}:{})};}
   save(input){
-    const clean=this.validate(input,this.providers),at=this.providers.findIndex(p=>p.id===clean.id);
+    const clean=this.validate(input,this.providers),at=this.providers.findIndex(p=>p.id===clean.id),old=this.providers[at];
+    // A key belongs to one address: a new kind, address, auth or place drops the saved key, so it is never sent somewhere else.
+    if(old&&['kind','baseURL','auth','remote'].some(k=>old[k]!==clean[k]))this.clearKey(clean.id);
     this.writeProviders(at<0?[...this.providers,clean]:this.providers.map((p,i)=>i===at?clean:p));
     return this.publicView();
   }

@@ -9,7 +9,7 @@ export class ProviderError extends Error {
 // Messages are our own text: a server message can echo the request (screenshots, chat), so it is never passed on.
 export function statusError(status,label,{sentReasoning=false,body=''}={}){
   const opts={status};
-  if((status===400||status===422)&&sentReasoning&&/reasoning_effort|reason|think|effort/i.test(body))
+  if((status===400||status===422)&&sentReasoning&&/reasoning|thinking|effort/i.test(body))
     return new ProviderError('reasoning_unsupported',label+' does not support this thinking level.',{...opts,param:'reasoning_effort'});
   if(status===401||status===403)return new ProviderError('auth',label+' refused the request. Check the key and access rights.',opts);
   if(status===404)return new ProviderError('model_not_found',label+' does not have this model or endpoint.',opts);

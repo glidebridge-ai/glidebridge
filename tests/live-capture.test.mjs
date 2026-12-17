@@ -14,9 +14,9 @@ const mic=()=>Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){
 const frame=v=>{const b=Buffer.alloc(3200);for(let i=0;i<3200;i+=2)b.writeInt16LE(v,i);return b;};
 
 test('capture: raw frames go to onFrame, the mute gate zeroes and drops them, a second capture is refused, abort ends it',async()=>{
-  const source=mic(),c=new AbortController(),frames=[],events=[];
+  const source=mic(),c=new AbortController(),frames=[],events=[],levels=[];
   const voice=new Voice({nativeDir:'/n',verify:async()=>{},check:async()=>{},launch:()=>source});
-  const run=voice.capture({signal:c.signal,duration:60000,onReady:()=>events.push('ready'),onFrame:f=>frames.push(Buffer.from(f)),onStatus:s=>events.push(s.status)});
+  const run=voice.capture({signal:c.signal,duration:60000,onReady:()=>events.push('ready'),onFrame:f=>frames.push(Buffer.from(f)),onStatus:s=>{events.push(s.status);if(s.level!==undefined)levels.push(s.level);}});
   await tick();
   await assert.rejects(voice.capture({signal:new AbortController().signal,onFrame(){}}),/already active/);
   source.stdout.write(Buffer.concat([Buffer.from('GBMIC01\n'),frame(500)]));
@@ -25,6 +25,7 @@ test('capture: raw frames go to onFrame, the mute gate zeroes and drops them, a 
   voice.mute(false);
   assert.equal(frames.length,1);assert.equal(frames[0].readInt16LE(0),500);
   assert.ok(events.includes('ready'));
+  assert.deepEqual(levels,[23,0],'the mic level reaches Live (20*log10(500/35)), and the mute gate drops it to 0');
   c.abort();
   assert.equal(await run,undefined);assert.equal(source.killed,true);
 });

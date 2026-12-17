@@ -131,6 +131,7 @@ export class LiveSession{
     this.soft?.abort();
     const item=this.itemId;
     if(item)this.cut.add(item);
+    if(this.cut.size>64)this.cut.delete(this.cut.values().next().value);
     this.itemId=null;
     Promise.resolve(this.speaker.clear()).then(r=>{
       if(this.ended)return;

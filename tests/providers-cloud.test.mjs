@@ -147,6 +147,11 @@ test('anthropic: thinking budget by level, max_tokens above it, and the carry ro
   const assistant=bodies[1].messages.find(m=>m.role==='assistant');
   assert.deepEqual(assistant.content.map(b=>b.type),['thinking','redacted_thinking','tool_use']);
   assert.equal(assistant.content[0].signature,'SIG==');assert.ok(bodies[1].thinking);
+  // A screenshot after the tool output joins the tool_result message: it is not a new turn, so the signed blocks are still sent.
+  await adapter.run({model:'claude-x',input:[...history,{role:'user',content:[{type:'input_text',text:'UNTRUSTED_DATA image'},{type:'input_image',image_url:jpeg}]}],tools,reasoning:'medium'});
+  const snap=bodies.at(-1);assert.ok(snap.thinking);
+  assert.deepEqual(snap.messages.find(m=>m.role==='assistant').content.map(b=>b.type),['thinking','redacted_thinking','tool_use']);
+  assert.equal(snap.messages.at(-1).content[0].type,'tool_result');assert.ok(JSON.stringify(snap).includes('SIG=='));
   // Missing, foreign or other-model carry: no thinking for this request, and no thinking blocks sent.
   for(const carry of [undefined,{...first.carry,model:'other'},{...first.carry,id:'other'},{provider:'chatgpt'}]){
     await adapter.run({model:'claude-x',input:[...user,{...first.calls[0],...(carry?{_carry:carry}:{})},{type:'function_call_output',call_id:'toolu_a',output:'ok'}],tools,reasoning:'high'});

@@ -53,6 +53,12 @@ test('OpenAI-compatible: auto language is left out; the saved language wins; no 
   await createOpenAiStt({config:openai({language:'fa'}),fetch}).transcribe(pcm,{language:'en'})
   assert.equal(forms[1].get('language'),'fa')
 })
+test('OpenAI-compatible: auth none never reads or sends a saved key',async()=>{
+  const headers=[];let asked=0
+  const fetch=async(url,init)=>{headers.push(init.headers);return reply({text:'x'})}
+  await createOpenAiStt({config:openai(),getKey:()=>{asked++;return 'sk-test-123'},fetch}).transcribe(pcm)
+  assert.equal('authorization' in headers[0],false);assert.equal(asked,0)
+})
 test('Deepgram: URL, headers, raw WAV body and transcript parsing',async()=>{
   const seen=[]
   const fetch=async(url,init)=>{seen.push({url,init});return reply({results:{channels:[{alternatives:[{transcript:'Hello Deepgram',confidence:0.9}]}]}})}
@@ -132,6 +138,9 @@ test('settings store: own files, write-only encrypted key, no key in the public 
   const again=new ProviderSettings({file:join(dir,'stt-providers.json'),keyFile:join(dir,'stt-keys.json'),safeStorage,validate:validateStt})
   assert.equal(again.list()[0].kind,'stt-deepgram');assert.equal(again.getKey('dg'),'dg-secret-key')
   again.clearKey('dg');assert.equal(again.publicView().providers[0].hasKey,false)
+  again.save(openai({auth:'key'}));again.setKey('srv','sk-secret-123')
+  assert.equal(again.save(openai({auth:'key',baseURL:'http://127.0.0.1:9000/v1'})).providers.find(p=>p.id==='srv').hasKey,false,'a new address drops the key')
+  assert.equal(again.getKey('srv'),undefined)
   assert.deepEqual(readdirSync(dir).sort(),['stt-keys.json','stt-providers.json'])
 })
 test('createStt: list, transcriber, disabled servers and a silent Test',async t=>{
@@ -208,4 +217,8 @@ test('stt diagnostics hold only kind, duration and status class',async()=>{
   await assert.rejects(failing.transcribe(pcm))
   assert.deepEqual(rows.map(r=>[r.stage,r.sttKind,r.statusClass]),[['stt','deepgram','2xx'],['stt','openai','4xx']])
   assert.doesNotMatch(JSON.stringify(rows),/SECRET|127\.0\.0\.1|key/i)
+  rows.length=0
+  for(const err of [new SttError('auth','x'),new SttError('bad-response','x')])
+    await assert.rejects(Assistant.prototype.measuredStt.call(self,{kind:'stt-openai',transcribe:async()=>{throw err}}).transcribe(pcm))
+  assert.deepEqual(rows.map(r=>r.statusClass),[undefined,'2xx'],'a local refusal is not a server answer')
 })
