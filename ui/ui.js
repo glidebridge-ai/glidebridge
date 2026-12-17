@@ -1369,10 +1369,25 @@ function renderModels() {
   }
 }
 // Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
-const kindNames = {'openai-chat': 'Chat Completions server', 'openai-responses': 'OpenAI API', anthropic: 'Anthropic API', gemini: 'Google Gemini (Live only)'};
-// OpenAI and Anthropic have a fixed address and always need a key; the server decides nothing else.
-const fixedKinds = {'openai-responses': {name: 'OpenAI API', url: 'https://api.openai.com/v1'}, anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1'}, gemini: {name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta'}};
-const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), another Chat Completions server, an OpenAI or Anthropic API key, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
+// Server presets: the same ids as app/providers/formats.mjs (a test keeps them in step). `base` is pinned for a vendor preset and only suggested for a free one.
+const formatNames = {chat: 'Chat Completions', responses: 'Responses', anthropic: 'Anthropic Messages', realtime: 'OpenAI Realtime (Live)', 'gpt-live': 'Azure gpt-live (Live)', 'gemini-live': 'Google Gemini Live'};
+const chatFormats = ['chat', 'responses', 'anthropic'];
+const providerPresets = {
+  openai: {name: 'OpenAI', url: 'https://api.openai.com/v1', formats: ['responses', 'chat', 'realtime'], help: 'Your messages and screenshots go to api.openai.com with your key.'},
+  anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1', formats: ['anthropic'], help: 'Your messages and screenshots go to api.anthropic.com with your key.'},
+  gemini: {name: 'Google Gemini (Live)', url: 'https://generativelanguage.googleapis.com/v1beta', formats: ['gemini-live'], help: 'Used only for Live voice. It does not appear in the model list.'},
+  azure: {name: 'Azure (Microsoft Foundry)', azure: true, formats: ['chat', 'responses', 'anthropic', 'realtime', 'gpt-live'], help: 'Enter the resource name. Add each deployment by name.'},
+  openrouter: {name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', formats: ['chat'], help: 'Many models through one key. Your messages go to openrouter.ai.'},
+  groq: {name: 'Groq', url: 'https://api.groq.com/openai/v1', formats: ['chat'], help: 'Fast hosted models. Your messages go to api.groq.com with your key.'},
+  ollama: {name: 'Ollama', url: 'http://127.0.0.1:11434/v1', editable: true, formats: ['chat', 'anthropic', 'responses'], help: 'On this PC. No key is needed.'},
+  lmstudio: {name: 'LM Studio', url: 'http://127.0.0.1:1234/v1', editable: true, formats: ['chat', 'responses'], help: 'On this PC. Start the LM Studio server first.'},
+  llamacpp: {name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1', editable: true, formats: ['chat', 'anthropic'], help: 'On this PC. Start llama-server first.'},
+  vllm: {name: 'vLLM', url: 'http://127.0.0.1:8000/v1', editable: true, formats: ['chat', 'responses'], help: 'A vLLM server, on this PC or another one.'},
+  litellm: {name: 'LiteLLM / company gateway', url: 'http://127.0.0.1:4000/v1', editable: true, formats: ['chat', 'responses', 'anthropic', 'realtime'], help: 'A gateway can forward to many vendors. Set the key header it expects.'},
+  other: {name: 'Other', url: '', editable: true, formats: ['chat', 'responses', 'anthropic', 'realtime'], help: 'Any server with one of these API formats.'}
+};
+const presetName = id => providerPresets[id]?.name || id;
+const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), a cloud API such as OpenAI, Anthropic, Azure or OpenRouter, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
 let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '', serverSelected = null, modelEdit = null;
 const providerResults = {}, providerTesting = new Set();
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
@@ -1384,7 +1399,7 @@ function providerMessage(text, error = false) {
 function providerState(provider) {
   const item = (state.providers || []).find(entry => entry.id === provider.id);
   if (!provider.enabled) return ['Off', ''];
-  if (provider.kind === 'gemini') return provider.hasKey ? ['Live only', 'ok'] : ['Key needed', 'warn'];
+  if (provider.preset === 'gemini') return provider.hasKey ? ['Live only', 'ok'] : ['Key needed', 'warn'];
   if (!item) return ['Not checked yet', ''];
   if (item.status === 'ok') return ['Ready · ' + item.count + (item.count === 1 ? ' model' : ' models'), 'ok'];
   if (item.status === 'no-key') return ['Key needed', 'warn'];
@@ -1466,8 +1481,8 @@ function renderServerCard(list, provider) {
   const [label, tone] = providerState(provider);
   const head = node('div', null, 'row');
   head.append(node('strong', provider.label), node('span', label, 'providerPill ' + tone));
-  card.append(head, node('p', (kindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
-  if (provider.kind === 'gemini') card.append(node('p', 'Used only for Live voice. It does not appear in the model list.'));
+  card.append(head, node('p', presetName(provider.preset) + ' · ' + hostOf(provider.baseURL) + (provider.remote ? ' · another computer' : '')));
+  if (provider.preset === 'gemini') card.append(node('p', 'Used only for Live voice. It does not appear in the model list.'));
   card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
   const status = (state.providers || []).find(entry => entry.id === provider.id);
   if (status?.error) card.append(node('p', status.error, 'providerError'));
@@ -1580,6 +1595,17 @@ function renderModelForm() {
   const context = providerInput('number', String(initial.context), 9), maxOutput = providerInput('number', String(initial.maxOutput), 9);
   for (const input of [context, maxOutput]) { input.min = '256'; input.step = '1'; }
   context.min = '4096'; context.max = '2000000'; maxOutput.max = '1000000';
+  // The API format of this model (only when the server offers more than one) and the name of its reply limit parameter (chat format only).
+  const offered = providerPresets[provider.preset]?.formats ?? [], defaultFmt = provider.defaultFormat ?? offered[0];
+  const format = document.createElement('select');
+  for (const f of offered) format.append(new Option(formatNames[f], f));
+  format.value = entry.format ?? defaultFmt;
+  const limitParam = document.createElement('select');
+  limitParam.append(new Option('Server default', ''), new Option('max_tokens', 'max_tokens'), new Option('max_completion_tokens', 'max_completion_tokens'));
+  limitParam.value = entry.maxOutputParam ?? '';
+  const formatRow = providerField('API format', format, 'modelFormat'), limitRow = providerField('Reply limit name', limitParam, 'modelMaxOutputParam');
+  const syncFormat = () => { formatRow.hidden = offered.length < 2; limitRow.hidden = format.value !== 'chat'; };
+  format.onchange = syncFormat; syncFormat();
   const levelBoxes = new Map(), levelRow = node('div', null, 'levels');
   const defaultLevel = document.createElement('select');
   const syncDefault = () => {
@@ -1602,7 +1628,7 @@ function renderModelForm() {
   form.append(node('h3', 'Model settings'), node('p', remoteId, 'providerNote'),
     providerField('Name in the list', label, 'modelLabel'), imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
-    providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'),
+    providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), formatRow, limitRow,
     node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'), hiddenRow, buttons);
   form.onsubmit = async event => {
     event.preventDefault();
@@ -1618,6 +1644,8 @@ function renderModelForm() {
     if (!name) delete next.label; else pin('label', name, initial.label);
     pin('images', images.checked, initial.images); pin('tools', tools.checked, initial.tools); pin('hidden', hidden.checked, initial.hidden);
     if (!whole(context, 'context', initial.context) || !whole(maxOutput, 'maxOutput', initial.maxOutput)) return;
+    if (format.value !== defaultFmt) next.format = format.value; else delete next.format;
+    if (limitParam.value && format.value === 'chat') next.maxOutputParam = limitParam.value; else delete next.maxOutputParam;
     const levels = thinkingLevels.filter(level => levelBoxes.get(level).checked);
     if (!levels.length) delete next.reasoning;
     else { const value = {levels, default: defaultLevel.value || null}; if ('reasoning' in entry || JSON.stringify(value) !== JSON.stringify(reasoning && {levels: reasoning.levels, default: reasoning.default ?? null})) next.reasoning = value; else delete next.reasoning; }
@@ -1650,14 +1678,23 @@ function renderProviderForm() {
   const form = document.createElement('form');
   form.noValidate = true;
   // The type is chosen when a server is added and then fixed.
+  // The preset is chosen when a server is added and then fixed.
   const kind = document.createElement('select');
-  for (const [value, name] of Object.entries(kindNames)) kind.append(new Option(name, value));
-  kind.value = current?.kind ?? 'openai-chat'; kind.disabled = !!current;
+  for (const [value, preset] of Object.entries(providerPresets)) kind.append(new Option(preset.name, value));
+  kind.value = current?.preset ?? 'ollama'; kind.disabled = !!current;
   const label = providerInput('text', current?.label ?? '', 60);
-  const url = providerInput('text', current?.baseURL ?? 'http://127.0.0.1:11434/v1', 200);
+  const resource = providerInput('text', current?.resource ?? '', 100);
+  const url = providerInput('text', current?.baseURL ?? providerPresets[kind.value].url, 200);
   const auth = document.createElement('select');
   auth.append(new Option('No key', 'none'), new Option('Key', 'key'));
   auth.value = current?.auth ?? 'none';
+  const header = document.createElement('select');
+  for (const [value, name] of [['auto', 'Automatic'], ['bearer', 'Authorization: Bearer'], ['api-key', 'api-key'], ['x-api-key', 'x-api-key']]) header.append(new Option(name, value));
+  header.value = current?.headerStyle ?? 'auto';
+  const mode = document.createElement('select');
+  mode.append(new Option('All from server', 'all'), new Option('Only the models I choose', 'chosen'));
+  mode.value = current?.modelMode ?? 'all';
+  const defaultFormat = document.createElement('select');
   const remote = document.createElement('input');
   remote.type = 'checkbox'; remote.checked = current?.remote === true;
   const remoteRow = node('label', null, 'check');
@@ -1666,16 +1703,24 @@ function renderProviderForm() {
   enabled.type = 'checkbox'; enabled.checked = current?.enabled !== false;
   const enabledRow = node('label', null, 'check');
   enabledRow.append(enabled, node('span', 'Use this server'));
-  const fixedNote = node('p', null, 'providerNote');
-  const urlRow = providerField('Server address', url, 'providerURL'), authRow = providerField('Key', auth, 'providerAuth');
+  const presetNote = node('p', null, 'providerNote'), azureNote = node('p', 'The Azure resource name is the first part of the address, for example contoso-ai in contoso-ai.openai.azure.com.', 'providerNote');
+  const resourceRow = providerField('Azure resource name', resource, 'providerResource'), urlRow = providerField('Server address', url, 'providerURL'), authRow = providerField('Key', auth, 'providerAuth');
+  const headerRow = providerField('Key header', header, 'providerHeader'), modeRow = providerField('Model list', mode, 'providerMode'), formatRow = providerField('Default API format', defaultFormat, 'providerFormat');
   let lastKind = kind.value;
   const sync = () => {
-    const fixed = fixedKinds[kind.value];
-    if (!current && kind.value !== lastKind) { if (!label.value.trim() || Object.values(fixedKinds).some(k => k.name === label.value) ) label.value = fixed?.name ?? ''; url.value = fixed?.url ?? 'http://127.0.0.1:11434/v1'; lastKind = kind.value; }
-    urlRow.hidden = authRow.hidden = !!fixed;
-    remoteRow.hidden = !!fixed || isLoopback(url.value.trim());
-    fixedNote.hidden = !fixed;
-    fixedNote.textContent = fixed ? (kind.value === 'gemini' ? 'Live sends your microphone audio and the screenshots it asks for to ' + hostOf(fixed.url) + ' with your key, only while Live is on.' : 'Your messages and screenshots are sent to ' + hostOf(fixed.url) + ' with your key.') : '';
+    const preset = providerPresets[kind.value], free = preset.editable === true, chat = preset.formats.filter(f => chatFormats.includes(f));
+    if (!current && kind.value !== lastKind) {
+      if (!label.value.trim() || Object.values(providerPresets).some(p => p.name === label.value)) label.value = preset.name;
+      url.value = preset.url ?? ''; lastKind = kind.value;
+      auth.value = free && isLoopback(url.value) ? 'none' : 'key'; mode.value = preset.azure || !chat.length ? 'chosen' : 'all';
+    }
+    defaultFormat.replaceChildren(...chat.map(f => new Option(formatNames[f], f)));
+    defaultFormat.value = chat.includes(current?.defaultFormat) ? current.defaultFormat : chat[0] ?? '';
+    resourceRow.hidden = azureNote.hidden = !preset.azure;
+    urlRow.hidden = !free; authRow.hidden = headerRow.hidden = !free;
+    modeRow.hidden = !!preset.azure || !chat.length; formatRow.hidden = chat.length < 2;
+    remoteRow.hidden = !free || isLoopback(url.value.trim());
+    presetNote.textContent = preset.help;
   };
   url.oninput = sync; kind.onchange = sync; sync();
   const buttons = node('div', null, 'providerActions');
@@ -1684,22 +1729,26 @@ function renderProviderForm() {
   cancel.onclick = () => { providerEdit = null; renderProviderForm(); renderProviders(); };
   buttons.append(save, cancel);
   form.append(node('h3', current ? 'Edit server' : 'Add server'),
-    providerField('Type', kind, 'providerKind'), providerField('Name', label, 'providerLabel'), urlRow, authRow, fixedNote, remoteRow, enabledRow, buttons);
+    providerField('Type', kind, 'providerKind'), presetNote, providerField('Name', label, 'providerLabel'), resourceRow, azureNote, urlRow, authRow, headerRow, modeRow, formatRow, remoteRow, enabledRow, buttons);
   form.onsubmit = async event => {
     event.preventDefault();
-    const fixed = fixedKinds[kind.value];
-    const address = fixed ? fixed.url : url.value.trim();
-    if (!fixed && !isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); return; }
-    const {hasKey, ...saved} = current ?? {kind: kind.value, options: {}, models: {}};
-    const name = label.value.trim() || hostOf(address) || 'Server';
-    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, baseURL: address, auth: fixed ? 'key' : auth.value, remote: fixed ? true : !isLoopback(address) && remote.checked, enabled: enabled.checked};
+    const preset = providerPresets[kind.value], free = preset.editable === true;
+    const address = free ? url.value.trim() : preset.url ?? '';
+    if (free && address && !isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); return; }
+    const {hasKey, ...saved} = current ?? {preset: kind.value, options: {}, models: {}};
+    const name = label.value.trim() || hostOf(address) || preset.name;
+    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, enabled: enabled.checked, auth: free ? auth.value : 'key', remote: free ? !isLoopback(address) && remote.checked : true, headerStyle: free ? header.value : 'auto'};
+    if (free) payload.baseURL = address; else delete payload.baseURL;
+    if (preset.azure) payload.resource = resource.value.trim(); else delete payload.resource;
+    if (!modeRow.hidden) payload.modelMode = mode.value; else delete payload.modelMode;
+    if (defaultFormat.value) payload.defaultFormat = defaultFormat.value; else delete payload.defaultFormat;
     if (await call('saveProvider', payload, result => { providerData = result; })) {
       providerEdit = payload.auth === 'key' ? payload.id : null; serverSelected = payload.id; modelEdit = null;
       renderProviderForm(); renderModelForm(); renderProviders();
       await applyProviders('Saved.');
     }
   };
-  // The key box is write-only: it is always empty, and cleared as soon as the key is sent.
+    // The key box is write-only: it is always empty, and cleared as soon as the key is sent.
   if (current?.auth === 'key') {
     const key = providerInput('password', '', 512);
     key.placeholder = current.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Paste the key';

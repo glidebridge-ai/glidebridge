@@ -148,7 +148,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v.providers[0].models["demo-chat"]))'),'{"label":"Demo Chat Renamed","context":32768}','only the changed value is added');
   // Adding a server offers the two key-only cloud types with a fixed address.
   await run('document.getElementById("addProvider").click()');
-  assert.equal(await run('[...document.getElementById("providerKind").options].map(o=>o.value).join()'),'openai-chat,openai-responses,anthropic,gemini');
+  assert.equal(await run('[...document.getElementById("providerKind").options].map(o=>o.value).join()'),'openai,anthropic,gemini,azure,openrouter,groq,ollama,lmstudio,llamacpp,vllm,litellm,other');
   await run('(()=>{const k=document.getElementById("providerKind");k.value="anthropic";k.dispatchEvent(new Event("change",{bubbles:true}));})()');
   assert.equal(await run('JSON.stringify([document.getElementById("providerURL").parentElement.hidden,document.getElementById("providerLabel").value,document.querySelector("#providerForm .providerNote").textContent.includes("api.anthropic.com")])'),'[true,"Anthropic",true]');
   await run('[...document.querySelectorAll("#providerForm button")].find(b=>b.textContent==="Cancel").click()');

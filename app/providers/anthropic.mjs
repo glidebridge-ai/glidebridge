@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProviderError,anthropicUsage,endpoint,interrupted,parseDataUrl,plainInput,send} from './common.mjs';
+import {ProviderError,anthropicUsage,endpoint,interrupted,keyHeaders,parseDataUrl,plainInput,send} from './common.mjs';
 import {sseEvents} from './sse.mjs';
 
 export const ROUTE='anthropic-messages-v1';
@@ -83,7 +83,7 @@ export function createAnthropic({config,getKey=()=>undefined,fetch=globalThis.fe
   const auth=()=>{
     const key=getKey();
     if(!key)throw new ProviderError('auth','No key is saved for '+label+'.');
-    return {'x-api-key':key,'anthropic-version':VERSION};
+    return {...keyHeaders(config.headerStyle??'x-api-key',key),'anthropic-version':VERSION};
   };
   async function models(signal){
     const {res,guard}=await send({fetch,url:endpoint(config,'/models?limit=1000'),method:'GET',headers:{accept:'application/json',...auth()},signal,timeout:15000,label});

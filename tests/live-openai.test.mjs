@@ -1,6 +1,7 @@
 // #19 OpenAI Realtime adapter with a fake WebSocket. No network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {viewFor} from '../app/providers/formats.mjs';
 import {createOpenAiRealtime,realtimeUsage,ROUTE} from '../app/providers/openai-realtime.mjs';
 
 class FakeSocket{
@@ -38,6 +39,14 @@ test('route, key only in the header, session.update with audio, tools without st
   assert.equal(u.session.tools[0].name,'powershell');
   assert.equal('strict' in u.session.tools[0],false);
 });
+test('an Azure view sends the key in the api-key header on the resource host',async()=>{
+  const azure={id:'az',label:'Az',preset:'azure',resource:'contoso-ai',headerStyle:'auto',remote:true,auth:'key'};
+  const a=createOpenAiRealtime({config:viewFor(azure,'realtime'),getKey:()=>'azure-key-12345',WebSocket:FakeSocket}),p=a.connect({...params,onEvent:()=>{}});
+  const ws=FakeSocket.last;ws.open();ws.say({type:'session.updated'});await p;
+  assert.match(ws.url,/^wss:\/\/contoso-ai\.openai\.azure\.com\/openai\/v1\/realtime/);
+  assert.equal(ws.opts.headers['api-key'],'azure-key-12345');assert.equal(ws.opts.headers.authorization,undefined);
+});
+
 test('a missing key rejects before any socket; setup errors and timeouts reject with our text only',async()=>{
   FakeSocket.last=null;
   await assert.rejects(make({getKey:()=>undefined}).connect({...params}),{code:'auth'});

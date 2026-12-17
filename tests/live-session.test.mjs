@@ -6,7 +6,7 @@ import {setTimeout as sleep,setImmediate as tick} from 'node:timers/promises';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {LiveSession,createLive,liveInstructions,LIVE_KINDS} from '../app/live.mjs';
+import {LiveSession,createLive,liveInstructions,LIVE_FORMATS} from '../app/live.mjs';
 import {decode,toolset} from '../app/tools.mjs';
 import {Assistant} from '../app/engine.mjs';
 import {demoAdapter,demoLive,DemoRealtimeSocket,demoSafeStorage,demoFetch} from '../app/demo.mjs';
@@ -34,7 +34,7 @@ function rig(extra={},{echo='speakers',failSpeaker=false,failConnect=false}={}){
     record:(role,text,extra)=>{const e={id:'e'+r.records.length,role,text,...extra};r.records.push(e);return e;},
     status:s=>r.statuses.push(s.status),usage:u=>r.usage.push(u),diag:d=>r.diag.push(d),restoreCursor:()=>order.push('cursor'),
     ended:i=>r.endedWith.push(i)};
-  r.s=new LiveSession({provider:{id:'oa',label:'My OpenAI',kind:'openai-responses'},adapter:r.adapter,voice:r.voice,speaker:r.speaker,host:r.host,
+  r.s=new LiveSession({provider:{id:'oa',label:'My OpenAI',short:'openai'},adapter:r.adapter,voice:r.voice,speaker:r.speaker,host:r.host,
     model:'m',voiceName:'marin',transcribe:'t',instructions:'I',tools,echo,limitMs:60000,idleMs:60000,...extra});
   return r;
 }
@@ -191,24 +191,24 @@ const settingsFor=t=>{
 test('createLive: lists only enabled OpenAI-key providers with a key; defaults and per-provider options; test() uses the model list',async t=>{
   const settings=settingsFor(t);
   const live=createLive({settings,WebSocket:DemoRealtimeSocket,fetch:demoFetch()});
-  settings.save({id:'oa',kind:'openai-responses',label:'OA'});
+  settings.save({id:'oa',preset:'openai',label:'OA'});
   assert.deepEqual(live.list(),[]);assert.equal(live.adapter('oa'),null);
   settings.setKey('oa','sk-test-0000');
-  settings.save({id:'oa',kind:'openai-responses',label:'OA',options:{live:{voice:'cedar'}}});
-  settings.save({id:'chat',kind:'openai-chat',label:'Chat',baseURL:'http://127.0.0.1:1/v1'});
+  settings.save({id:'oa',preset:'openai',label:'OA',options:{live:{voice:'cedar'}}});
+  settings.save({id:'chat',preset:'ollama',label:'Chat',baseURL:'http://127.0.0.1:1/v1'});
   const [one]=live.list();
-  assert.deepEqual([live.list().length,one.id,one.model,one.voice,one.transcribe],[1,'oa',LIVE_KINDS['openai-responses'].model,'cedar',LIVE_KINDS['openai-responses'].transcribe]);
+  assert.deepEqual([live.list().length,one.id,one.model,one.voice,one.transcribe],[1,'oa',LIVE_FORMATS.realtime.model,'cedar',LIVE_FORMATS.realtime.transcribe]);
   assert.equal(typeof live.adapter('oa').connect,'function');
   await assert.rejects(live.test('chat'),/does not offer Live/);
 });
 test('settings: options.live is validated and only for a Live-capable kind',t=>{
   const s=settingsFor(t);
-  const ok=s.save({id:'oa',kind:'openai-responses',options:{live:{model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe'}}});
+  const ok=s.save({id:'oa',preset:'openai',options:{live:{model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe'}}});
   assert.equal(ok.providers[0].options.live.voice,'marin');
-  assert.throws(()=>s.save({id:'oa',kind:'openai-responses',options:{live:{voice:'bad voice!'}}}),/voice/i);
-  assert.throws(()=>s.save({id:'oa',kind:'openai-responses',options:{live:{model:'a b'}}}),/model/i);
-  assert.throws(()=>s.save({id:'c',kind:'openai-chat',baseURL:'http://127.0.0.1:1/v1',options:{live:{voice:'marin'}}}),/only available/);
-  assert.throws(()=>s.save({id:'oa',kind:'openai-responses',options:{live:'x'}}),/not valid/);
+  assert.throws(()=>s.save({id:'oa',preset:'openai',options:{live:{voice:'bad voice!'}}}),/voice/i);
+  assert.throws(()=>s.save({id:'oa',preset:'openai',options:{live:{model:'a b'}}}),/model/i);
+  assert.throws(()=>s.save({id:'c',preset:'ollama',baseURL:'http://127.0.0.1:1/v1',options:{live:{voice:'marin'}}}),/only available/);
+  assert.throws(()=>s.save({id:'oa',preset:'openai',options:{live:'x'}}),/not valid/);
 });
 
 // ---- engine wiring with the demo socket ----

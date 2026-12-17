@@ -10,7 +10,8 @@ import {createResponses,toItems,toTools as responseTools} from '../app/providers
 import {createAnthropic,toMessages} from '../app/providers/anthropic.mjs';
 import {createChatCompletions} from '../app/providers/chat-completions.mjs';
 import {createRouter} from '../app/providers/router.mjs';
-import {ProviderSettings,validateProvider} from '../app/providers/settings.mjs';
+import {ProviderSettings,validateServer} from '../app/providers/settings.mjs';
+import {PRESETS} from '../app/providers/formats.mjs';
 
 const temp=t=>{const dir=mkdtempSync(join(tmpdir(),'gb-cloud-test-'));t.after(()=>rmSync(dir,{force:true,recursive:true}));return dir;};
 const enc=new TextEncoder();
@@ -21,8 +22,8 @@ const sse=(events,{chunk=9,type='text/event-stream'}={})=>{
 const fakeStore=()=>({isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from('enc:'+s),decryptString:b=>b.toString().slice(4)});
 const tools=[{type:'namespace',name:'glidebridge',tools:[{type:'function',name:'powershell',description:'Run.',strict:false,parameters:{type:'object',properties:{command:{type:'string'}},required:['command'],additionalProperties:false}}]}];
 const jpeg='data:image/jpeg;base64,AAAA';
-const openai=(over={})=>({id:'openai',kind:'openai-responses',label:'OpenAI API',baseURL:'https://api.openai.com/v1',auth:'key',remote:true,enabled:true,options:{},models:{},...over});
-const claude=(over={})=>({id:'claude',kind:'anthropic',label:'Anthropic',baseURL:'https://api.anthropic.com/v1',auth:'key',remote:true,enabled:true,options:{},models:{},...over});
+const openai=(over={})=>({id:'openai',preset:'openai',defaultFormat:'responses',label:'OpenAI API',baseURL:'https://api.openai.com/v1',auth:'key',remote:true,enabled:true,modelMode:'all',options:{},models:{},...over});
+const claude=(over={})=>({id:'claude',preset:'anthropic',defaultFormat:'anthropic',label:'Anthropic',baseURL:'https://api.anthropic.com/v1',auth:'key',remote:true,enabled:true,modelMode:'all',options:{},models:{},...over});
 const user=[{role:'developer',content:'Rules.'},{role:'user',content:'Hi'}];
 
 // ---- OpenAI Responses ----
@@ -204,15 +205,16 @@ test('anthropic: errors carry no server text; stream errors, incomplete, interru
 });
 
 // ---- Settings, router, engine ----
-test('settings: the fixed kinds ignore any address, need a key, and count as remote',()=>{
-  for(const [kind,url] of [['openai-responses','https://api.openai.com/v1'],['anthropic','https://api.anthropic.com/v1']]){
-    const p=validateProvider({id:'x',kind,baseURL:'http://127.0.0.1:1/evil',auth:'none',remote:false});
-    assert.deepEqual([p.baseURL,p.auth,p.remote],[url,'key',true]);
-    assert.equal(validateProvider({id:'x',kind}).baseURL,url,'no address needed');
+test('settings: the fixed presets ignore any address, need a key, and count as remote',()=>{
+  for(const [preset,url] of [['openai','https://api.openai.com/v1'],['anthropic','https://api.anthropic.com/v1'],['openrouter','https://openrouter.ai/api/v1'],['groq','https://api.groq.com/openai/v1']]){
+    assert.equal(PRESETS[preset].base,url);
+    const p=validateServer({id:'x',preset,baseURL:'http://127.0.0.1:1/evil',auth:'none',remote:false,headerStyle:'bearer'});
+    assert.deepEqual([p.baseURL,p.auth,p.remote,p.headerStyle],[url,'key',true,'auto']);
+    assert.equal(validateServer({id:'x',preset}).baseURL,url,'no address needed');
   }
-  assert.equal(validateProvider({id:'x',kind:'anthropic',models:{m:{maxOutput:4096}}}).models.m.maxOutput,4096);
-  assert.throws(()=>validateProvider({id:'x',kind:'anthropic',models:{m:{maxOutput:5}}}),/reply limit/);
-  assert.throws(()=>validateProvider({id:'x',kind:'bogus'}),/not supported/);
+  assert.equal(validateServer({id:'x',preset:'anthropic',models:{m:{maxOutput:4096}}}).models.m.maxOutput,4096);
+  assert.throws(()=>validateServer({id:'x',preset:'anthropic',models:{m:{maxOutput:5}}}),/reply limit/);
+  assert.throws(()=>validateServer({id:'x',preset:'bogus'}),/not supported/);
 });
 
 test('router: both cloud kinds list models with catalog thinking levels and route ids; the carry reaches only Anthropic',async t=>{
@@ -247,7 +249,7 @@ test('router: both cloud kinds list models with catalog thinking levels and rout
   const status=router.statuses().map(s=>[s.id,s.status]);assert.deepEqual(status,[['chatgpt','signed-out'],['openai','ok'],['claude','ok']]);
   assert.ok(!JSON.stringify(status).includes('key'));
   // Chat Completions and ChatGPT also never see the carry.
-  const cc=createChatCompletions({config:{id:'local',kind:'openai-chat',baseURL:'http://127.0.0.1:1/v1',auth:'none',models:{}},fetch:async(u,init)=>{seen.push(['cc',JSON.parse(init.body)]);return sse([{choices:[{delta:{content:'x'},finish_reason:'stop'}]}]);}});
+  const cc=createChatCompletions({config:{id:'local',preset:'other',baseURL:'http://127.0.0.1:1/v1',auth:'none',models:{}},fetch:async(u,init)=>{seen.push(['cc',JSON.parse(init.body)]);return sse([{choices:[{delta:{content:'x'},finish_reason:'stop'}]}]);}});
   await cc.run({model:'m',input:carried});assert.ok(!JSON.stringify(seen.at(-1)).includes('"T"'));
 });
 

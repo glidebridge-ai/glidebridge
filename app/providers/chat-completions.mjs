@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProviderError,endpoint,interrupted,normalizeUsage,parseDataUrl,send} from './common.mjs';
+import {ProviderError,endpoint,interrupted,keyHeaders,normalizeUsage,parseDataUrl,send} from './common.mjs';
 import {sseEvents} from './sse.mjs';
 
 export const ROUTE='openai-chat-v1';
@@ -48,7 +48,7 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
   const auth=()=>{
     const key=config.auth==='key'?getKey():undefined;
     if(config.auth==='key'&&!key)throw new ProviderError('auth','No key is saved for '+label+'.');
-    return key?{authorization:'Bearer '+key}:{};
+    return key?keyHeaders(config.headerStyle,key):{};
   };
   async function models(signal){
     const {res,guard}=await send({fetch,url:endpoint(config,'/models'),method:'GET',headers:{accept:'application/json',...auth()},signal,timeout:15000,label});
@@ -66,8 +66,8 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
     const override=config.models?.[model]??{};
     const offered=override.tools===false?[]:toTools(tools);
     const effort=reasoning&&override.reasoning?.levels?.includes(reasoning)?reasoning:undefined;
-    // The per-model reply limit wins over the server default; the parameter name stays the server's (the per-model name comes with the API format step).
-    const limit=override.maxOutput??options.maxTokens,limitParam=options.maxTokensParam??(override.maxOutput!==undefined?'max_tokens':undefined);
+    // The per-model reply limit and parameter name win over the server defaults; a per-model limit with no name anywhere is sent as max_tokens.
+    const limit=override.maxOutput??options.maxTokens,limitParam=override.maxOutputParam??options.maxTokensParam??(override.maxOutput!==undefined?'max_tokens':undefined);
     const body={model,messages:toMessages(input,instructions,options),stream:true,
       ...(offered.length?{tools:offered}:{}),
       ...(options.streamUsage!==false?{stream_options:{include_usage:true}}:{}),
