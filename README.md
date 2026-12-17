@@ -1,5 +1,7 @@
 # Glidebridge
 
+![Glidebridge in action: it opens a lake photo, plans a route to Alpine Lake in Maps and schedules the trip. Talk to your Windows PC. It does the work.](media/glidebridge-alpine.webp)
+
 An independent Windows alternative to OpenAI Skydive. Talk or type to work with files, fill a form, or ask about your screen. Sign in with ChatGPT on an eligible plan. No API key is needed. You can also add your own model server, an API key, a speech server or Live voice (all optional).
 
 **0.2.6 development preview · Windows 11 x64 · Noncommercial only**
