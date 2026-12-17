@@ -217,4 +217,10 @@ test('actual vendored HTTP client: synthetic SSE accepts only completed calls, s
   assert.equal((await streamResponse('offline-test',image('data:image/jpeg;base64,QUJD'),new AbortController().signal)).text,'ok');
   assert.equal(body.input[0].content[1].image_url,'data:image/jpeg;base64,QUJD');
   await assert.rejects(streamResponse('offline-test',image('data:image/gif;base64,QUJD'),new AbortController().signal),/Unsupported response input/);
+  // Some models (seen with gpt-6.3-astra) stream the finished call but send response.completed with output:[]; the call must not be lost.
+  events.splice(0,events.length,{type:'response.output_item.done',item:c},{type:'response.completed',response:{usage:{input_tokens:9,output_tokens:46},output:[]}});
+  assert.deepEqual((await streamResponse('offline-test',opts,new AbortController().signal)).calls,[c]);
+  // An unfinished streamed call is still refused, exactly like one in the completed output.
+  events[0]={type:'response.output_item.done',item:{...c,status:'in_progress'}};
+  await assert.rejects(streamResponse('offline-test',opts,new AbortController().signal),/incomplete or unexpected function call/);
 });
