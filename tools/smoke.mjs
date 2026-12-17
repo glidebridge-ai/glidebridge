@@ -130,6 +130,12 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('document.querySelector("#providerList .providerResult")?.textContent.includes("1 model found")'),'test result');
   assert.equal(await run('document.getElementById("providerKey").placeholder.includes("saved")&&document.getElementById("providerKey").value===""'),true);
   await screen('prefs-models-servers');
+  // Adding a server offers the two key-only cloud types with a fixed address.
+  await run('document.getElementById("addProvider").click()');
+  assert.equal(await run('[...document.getElementById("providerKind").options].map(o=>o.value).join()'),'openai-chat,openai-responses,anthropic');
+  await run('(()=>{const k=document.getElementById("providerKind");k.value="anthropic";k.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  assert.equal(await run('JSON.stringify([document.getElementById("providerURL").parentElement.hidden,document.getElementById("providerLabel").value,document.querySelector("#providerForm .providerNote").textContent.includes("api.anthropic.com")])'),'[true,"Anthropic",true]');
+  await run('[...document.querySelectorAll("#providerForm button")].find(b=>b.textContent==="Cancel").click()');
   await screen('prefs-models');
   const threshold=await run('document.querySelector("#threshold").value');
   await run('(()=>{const t=document.querySelector("#threshold");t.value="5000";t.dispatchEvent(new Event("input",{bubbles:true}));})()');

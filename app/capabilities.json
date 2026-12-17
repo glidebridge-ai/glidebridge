@@ -118,5 +118,99 @@
         "context": 1050000
       }
     }
+  },
+  "openai-api": {
+    "route": {
+      "stream": true,
+      "images": true,
+      "videoFile": false,
+      "audioIn": false,
+      "audioOut": false,
+      "liveAudio": false,
+      "liveVideo": false
+    },
+    "fallback": {
+      "context": 128000,
+      "images": true,
+      "stream": true
+    },
+    "models": {
+      "gpt-4*": {
+        "images": true,
+        "context": 128000
+      },
+      "gpt-4.1*": {
+        "images": true,
+        "context": 1047576
+      },
+      "gpt-5*": {
+        "images": true,
+        "context": 400000,
+        "reasoning": {"levels": ["minimal", "low", "medium", "high"], "default": null}
+      },
+      "gpt-5-chat*": {
+        "images": true,
+        "context": 128000,
+        "reasoning": null
+      },
+      "gpt-6*": {
+        "images": true,
+        "context": 1050000
+      },
+      "o1*": {
+        "images": true,
+        "context": 200000,
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      },
+      "o1-mini*": {
+        "images": false,
+        "context": 128000,
+        "reasoning": null
+      },
+      "o3*": {
+        "images": true,
+        "context": 200000,
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      },
+      "o4*": {
+        "images": true,
+        "context": 200000,
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      },
+      "chatgpt-4o*": {
+        "images": true,
+        "context": 128000
+      }
+    }
+  },
+  "anthropic": {
+    "route": {
+      "stream": true,
+      "images": true,
+      "videoFile": false,
+      "audioIn": false,
+      "audioOut": false,
+      "liveAudio": false,
+      "liveVideo": false
+    },
+    "fallback": {
+      "context": 200000,
+      "images": true,
+      "stream": true
+    },
+    "models": {
+      "claude-opus-4*": {
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      },
+      "claude-sonnet-4*": {
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      },
+      "claude-haiku-4*": {
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      },
+      "claude-3-7-sonnet*": {
+        "reasoning": {"levels": ["low", "medium", "high"], "default": null}
+      }
+    }
   }
 }

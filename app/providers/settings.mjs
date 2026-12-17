@@ -5,8 +5,9 @@ import {loopbackHost} from './common.mjs';
 import {EFFORTS} from '../reasoning.mjs';
 
 // Provider settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
-// Only the Chat Completions kind exists so far; the other kinds join this set with their adapters.
-const KINDS=new Set(['openai-chat']);
+// Kinds: a Chat Completions server (any address) and two key-only cloud APIs with a fixed address (the address in a saved file or request is ignored).
+export const FIXED_BASE={'openai-responses':'https://api.openai.com/v1',anthropic:'https://api.anthropic.com/v1'};
+const KINDS=new Set(['openai-chat',...Object.keys(FIXED_BASE)]);
 const RESERVED=new Set(['chatgpt','demo']);
 const MAX_PROVIDERS=8,MAX_MODELS=200;
 const fail=message=>{throw Error(message);};
@@ -22,6 +23,10 @@ function validateModel(key,m){
   if(m.images!==undefined)out.images=bool(m.images);
   if(m.tools!==undefined)out.tools=bool(m.tools);
   if(m.hidden!==undefined)out.hidden=bool(m.hidden);
+  if(m.maxOutput!==undefined){
+    Number.isInteger(m.maxOutput)&&m.maxOutput>=256&&m.maxOutput<=1000000||fail('The reply limit must be a whole number from 256 to 1,000,000.');
+    out.maxOutput=m.maxOutput;
+  }
   if(m.context!==undefined){
     Number.isInteger(m.context)&&m.context>=4096&&m.context<=2000000||fail('The context size must be a whole number from 4096 to 2,000,000.');
     out.context=m.context;
@@ -41,16 +46,20 @@ export function validateProvider(input,existing=[]){
   typeof id==='string'&&/^[a-z0-9-]{1,32}$/.test(id)&&!RESERVED.has(id)||fail('The provider ID must be 1 to 32 characters: a-z, 0-9 and "-". "chatgpt" and "demo" are taken.');
   KINDS.has(input.kind)||fail('This provider type is not supported.');
   const label=input.label===undefined?id:printable(input.label,60)?input.label:fail('The label must be 1 to 60 characters.');
-  const auth=input.auth===undefined?'none':['none','key'].includes(input.auth)?input.auth:fail('Authentication must be none or key.');
-  let url;
-  try{url=new URL(input.baseURL);}catch{fail('Enter a valid server address (for example http://127.0.0.1:11434/v1).');}
-  typeof input.baseURL==='string'&&input.baseURL.length<=200&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash||
-    fail('The server address must be http or https, up to 200 characters, with no user name, password, query or fragment.');
-  const remote=bool(input.remote,false);
-  if(!loopbackHost(url.hostname)){
-    remote||fail('This server is not on this PC. Turn on the remote setting to send text and screenshots to it.');
-    url.protocol==='https:'||fail('A server outside this PC must use https.');
-  }else if(remote)fail('The remote setting is only for servers outside this PC.');
+  const fixed=FIXED_BASE[input.kind];
+  const auth=fixed?'key':input.auth===undefined?'none':['none','key'].includes(input.auth)?input.auth:fail('Authentication must be none or key.');
+  let url,remote=true;
+  if(fixed)url=new URL(fixed);
+  else{
+    try{url=new URL(input.baseURL);}catch{fail('Enter a valid server address (for example http://127.0.0.1:11434/v1).');}
+    typeof input.baseURL==='string'&&input.baseURL.length<=200&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash||
+      fail('The server address must be http or https, up to 200 characters, with no user name, password, query or fragment.');
+    remote=bool(input.remote,false);
+    if(!loopbackHost(url.hostname)){
+      remote||fail('This server is not on this PC. Turn on the remote setting to send text and screenshots to it.');
+      url.protocol==='https:'||fail('A server outside this PC must use https.');
+    }else if(remote)fail('The remote setting is only for servers outside this PC.');
+  }
   const o=input.options??{};
   plain(o)||fail('The options are not valid.');
   const options={streamUsage:bool(o.streamUsage,true),midSystem:o.midSystem===undefined?'user':['user','system'].includes(o.midSystem)?o.midSystem:fail('midSystem must be user or system.'),

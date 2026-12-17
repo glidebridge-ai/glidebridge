@@ -153,7 +153,7 @@ test('settings: validation rules',()=>{
   const base={id:'p1',kind:'openai-chat',baseURL:'http://127.0.0.1:8080/v1'};
   const bad=(patch,re)=>assert.throws(()=>validateProvider({...base,...patch}),re);
   assert.equal(validateProvider(base).enabled,true);
-  bad({id:'Bad'},/provider ID/);bad({id:'chatgpt'},/provider ID/);bad({id:'a/b'},/provider ID/);bad({kind:'anthropic'},/not supported/);
+  bad({id:'Bad'},/provider ID/);bad({id:'chatgpt'},/provider ID/);bad({id:'a/b'},/provider ID/);bad({kind:'bogus'},/not supported/);
   bad({baseURL:'ftp://127.0.0.1/'},/http or https/);bad({baseURL:'http://u:p@127.0.0.1/v1'},/user name/);bad({baseURL:'http://127.0.0.1/v1?x=1'},/query/);bad({baseURL:'nonsense'},/valid server address/);
   bad({baseURL:'https://api.example.com/v1'},/remote setting/);bad({baseURL:'http://api.example.com/v1',remote:true},/https/);bad({remote:true},/only for servers outside/);
   assert.equal(validateProvider({...base,baseURL:'https://api.example.com/v1',remote:true,auth:'key'}).remote,true);

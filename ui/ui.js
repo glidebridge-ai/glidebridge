@@ -1335,8 +1335,10 @@ function renderModels() {
   }
 }
 // Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
-const kindNames = {'openai-chat': 'Chat Completions server'};
-const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio) or another Chat Completions server. Messages and screenshots go to the server you add.';
+const kindNames = {'openai-chat': 'Chat Completions server', 'openai-responses': 'OpenAI API', anthropic: 'Anthropic API'};
+// OpenAI and Anthropic have a fixed address and always need a key; the server decides nothing else.
+const fixedKinds = {'openai-responses': {name: 'OpenAI API', url: 'https://api.openai.com/v1'}, anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1'}};
+const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), another Chat Completions server, or an OpenAI or Anthropic API key. Messages and screenshots go to the server you add.';
 let providerData = {providers: []}, providerEdit = null, providerConfirm = null, providerSignature = '';
 const providerResults = {}, providerTesting = new Set();
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
@@ -1459,6 +1461,10 @@ function renderProviderForm() {
   const current = providerData.providers.find(p => p.id === providerEdit);
   const form = document.createElement('form');
   form.noValidate = true;
+  // The type is chosen when a server is added and then fixed.
+  const kind = document.createElement('select');
+  for (const [value, name] of Object.entries(kindNames)) kind.append(new Option(name, value));
+  kind.value = current?.kind ?? 'openai-chat'; kind.disabled = !!current;
   const label = providerInput('text', current?.label ?? '', 60);
   const url = providerInput('text', current?.baseURL ?? 'http://127.0.0.1:11434/v1', 200);
   const auth = document.createElement('select');
@@ -1472,23 +1478,33 @@ function renderProviderForm() {
   enabled.type = 'checkbox'; enabled.checked = current?.enabled !== false;
   const enabledRow = node('label', null, 'check');
   enabledRow.append(enabled, node('span', 'Use this server'));
-  const sync = () => { remoteRow.hidden = isLoopback(url.value.trim()); };
-  url.oninput = sync; sync();
+  const fixedNote = node('p', null, 'providerNote');
+  const urlRow = providerField('Server address', url, 'providerURL'), authRow = providerField('Key', auth, 'providerAuth');
+  let lastKind = kind.value;
+  const sync = () => {
+    const fixed = fixedKinds[kind.value];
+    if (!current && kind.value !== lastKind) { if (!label.value.trim() || Object.values(fixedKinds).some(k => k.name === label.value) ) label.value = fixed?.name ?? ''; url.value = fixed?.url ?? 'http://127.0.0.1:11434/v1'; lastKind = kind.value; }
+    urlRow.hidden = authRow.hidden = !!fixed;
+    remoteRow.hidden = !!fixed || isLoopback(url.value.trim());
+    fixedNote.hidden = !fixed;
+    fixedNote.textContent = fixed ? 'Your messages and screenshots are sent to ' + hostOf(fixed.url) + ' with your key.' : '';
+  };
+  url.oninput = sync; kind.onchange = sync; sync();
   const buttons = node('div', null, 'providerActions');
   const save = node('button', 'Save', 'primary'); save.type = 'submit';
   const cancel = node('button', 'Cancel'); cancel.type = 'button';
   cancel.onclick = () => { providerEdit = null; renderProviderForm(); renderProviders(); };
   buttons.append(save, cancel);
   form.append(node('h3', current ? 'Edit server' : 'Add server'),
-    providerField('Name', label, 'providerLabel'), providerField('Server address', url, 'providerURL'),
-    providerField('Key', auth, 'providerAuth'), remoteRow, enabledRow, buttons);
+    providerField('Type', kind, 'providerKind'), providerField('Name', label, 'providerLabel'), urlRow, authRow, fixedNote, remoteRow, enabledRow, buttons);
   form.onsubmit = async event => {
     event.preventDefault();
-    const address = url.value.trim();
-    if (!isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); return; }
-    const {hasKey, ...saved} = current ?? {kind: 'openai-chat', options: {}, models: {}};
+    const fixed = fixedKinds[kind.value];
+    const address = fixed ? fixed.url : url.value.trim();
+    if (!fixed && !isLoopback(address) && !remote.checked) { providerMessage('Tick the box to confirm that this server is on another computer.', true); return; }
+    const {hasKey, ...saved} = current ?? {kind: kind.value, options: {}, models: {}};
     const name = label.value.trim() || hostOf(address) || 'Server';
-    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, baseURL: address, auth: auth.value, remote: !isLoopback(address) && remote.checked, enabled: enabled.checked};
+    const payload = {...saved, id: current?.id ?? newProviderId(name), label: name, baseURL: address, auth: fixed ? 'key' : auth.value, remote: fixed ? true : !isLoopback(address) && remote.checked, enabled: enabled.checked};
     if (await call('saveProvider', payload, result => { providerData = result; })) {
       providerEdit = payload.auth === 'key' ? payload.id : null;
       renderProviderForm(); renderProviders();

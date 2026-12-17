@@ -3,10 +3,18 @@ import catalog from './capabilities.json' with { type: 'json' };
 import { effort, effortList } from './reasoning.mjs';
 
 // `override` is a per-model user setting of a configured provider (app/providers/settings.mjs); it wins over the catalog.
+// Exact entry first; else the longest catalog key that ends in `*` and is a prefix of the model id.
+function entryFor(models, key) {
+  if (!models) return undefined;
+  if (Object.hasOwn(models, key)) return models[key];
+  let best = '';
+  for (const name of Object.keys(models)) if (name.endsWith('*') && key.startsWith(name.slice(0, -1)) && name.length > best.length) best = name;
+  return best ? models[best] : undefined;
+}
 export function describe(model, config = catalog['chatgpt-plan'], override = {}) {
   const {slug:id, displayName:label, modalities, context} = model;
   const key = id.replace(/-\d{4}-\d{2}-\d{2}$/, '');
-  const caps = {...config.fallback, ...config.models?.[key], ...override};
+  const caps = {...config.fallback, ...entryFor(config.models, key), ...override};
   if (Array.isArray(modalities)) caps.images = modalities.includes('image');
   // Thinking levels: the listing first, then the catalog entry, else null (Auto: nothing is sent and the picker is hidden).
   const listed = effortList(model.supportedReasoningLevels), from = listed.length ? {levels:listed,default:model.defaultReasoningLevel} : caps.reasoning;
