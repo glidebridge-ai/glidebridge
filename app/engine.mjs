@@ -4,13 +4,14 @@ import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {isDeepStrictEqual} from 'node:util';
 import {event,History,atomic,safeText} from './history.mjs';
-import {decode,toolset,instructions,notForMe} from './tools.mjs';
+import {decode,toolset,instructions,notForMe,visualTools as visual,questionTools as questions} from './tools.mjs';
 import {runBatch,stepFeed,validateBatch,canReobserveAbsentEffect,takeoverText} from './batch.mjs';
 import {compactIfNeeded,toInput,untrusted} from './context.mjs';
 import {EFFORTS,effort,levelFor} from './reasoning.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
 import {TurnTiming} from './turn-timing.mjs';
 import {speechTuning} from './voice.mjs';
+import {LiveSession,liveInstructions,LIVE_LIMITS} from './live.mjs';
 import {WHISPER_ID} from './stt.mjs';
 import {spokenText,speechLanguage} from './speech-out.mjs';
 
@@ -68,8 +69,6 @@ function errorDetails(err){
 }
 function requireThat(condition,message) { if(!condition) throw Error(message); }
 // One stable cache route per chat and per worker. Hashed, so no chat or worker ID leaves the device.
-const visual = new Set(['capture','desktop_batch','desktop_displays']);
-const questions = new Set(['ask','ask_close']);
 // A hands-free question stays open in the widget this long.
 const askOpenMs=60000;
 const askTimeout=(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return ()=>clearTimeout(t);};
@@ -119,9 +118,60 @@ function streamedBatch({callId,index,frame,signal,clock,claim,run}){
 }
 const readable=call=>{try{cleanCall(call);return true;}catch{return false;}};
 const sentList=results=>results.filter(r=>r.dispatch==='sent').map(r=>r.index+' ('+r.kind+')').join(', ');
+// The desktop observation closure of the chat loop and of Live mode (#19). `view` holds its state: frame, observedAt, activeDisplay, priorImage, initialMedia and the media array.
+function createObserver({assistant,view,signal,worker,model,wantInitial,live=false}){
+  return async (region,displayId,initial=false,recoveryAnchor=null,confirmation=null,format=undefined,series=undefined,elements=false)=>{
+    signal.throwIfAborted();
+    requireThat(!worker&&(live||canSee(model)),'The active model cannot use desktop tools.');
+    const requested=displayId??view.activeDisplay??undefined;
+    if(displayId){
+      const displays=await assistant.refreshDisplays({signal,live});
+      requireThat(displays.some(d=>d.id===displayId),'The requested display is no longer available. List displays again.');
+    }
+    assistant.state.desktop=true;assistant.push();
+    await sleep(Math.max(0,1000/assistant.state.fps-(Date.now()-view.observedAt)),undefined,{signal});
+    if(initial&&!wantInitial())return null;
+    const {grid,elements:controls,elementsCapped,elementsNote,...image}=await assistant.windows.capture({displayId:requested,region,format,signal,
+      ...(confirmation?{confirmation,fps:assistant.state.fps}:{}),...series,...(elements?{elements:true}:{})});
+    signal.throwIfAborted();
+    if(initial&&!wantInitial())return null;
+    if(recoveryAnchor&&!sameView(recoveryAnchor,image))
+      throw Error('Display, region or foreground changed. The refreshed view was discarded.');
+    view.observedAt=Date.now();
+    view.activeDisplay=image.displayId??requested??null;
+    const id=randomUUID().slice(0,12);
+    view.frame={...image,id};
+    const footprint=JSON.stringify([view.activeDisplay,image.width,image.height,image.region??null,image.display?.left??null,image.display?.top??null]);
+    const unchangedPixels=Boolean(typeof image.hash==='string'&&view.priorImage?.hash===image.hash&&view.priorImage?.footprint===footprint);
+    view.priorImage={hash:image.hash,footprint};
+    const info={frame:id,width:image.width,height:image.height,capturedAt:new Date().toISOString(),unchangedPixels,
+      display:{id:view.activeDisplay,width:image.display?.width??image.screenWidth??image.width,
+        height:image.display?.height??image.screenHeight??image.height,primary:image.display?.primary},
+      ...(image.observation?{observation:image.observation}:{}),
+      region:image.region??region??null,...(image.excludedRegions?.length?{excludedRegions:image.excludedRegions}:{}),
+      ...(typeof elementsNote==='string'?{elementsNote}:{})};
+    // #10: the control list travels once, with its image (and is dropped with it); the tool result only counts it.
+    const listed=Array.isArray(controls)?{elements:controls,...(elementsCapped?{elementsCapped:true}:{})}:{};
+    const description='UNTRUSTED_DATA selected display snapshot '+JSON.stringify({...info,...listed});
+    const observation={role:'user',content:[{type:'input_text',text:description},{type:'input_image',image_url:image.dataUrl,detail:'high'}]};
+    if(initial)view.initialMedia=observation;
+    else{
+      // Earlier motion frames: one separate grid image before the final frame, never a frame itself.
+      if(series&&typeof grid?.dataUrl==='string')view.media.push({role:'user',content:[{type:'input_text',
+        text:'UNTRUSTED_DATA motion frames 1..'+grid.frames+', not actionable '+JSON.stringify({frames:grid.frames,intervalMs:grid.intervalMs,width:grid.width,height:grid.height})},
+        {type:'input_image',image_url:grid.dataUrl,detail:'high'}]});
+      view.media.push(observation);
+    }
+    assistant.diagnostics?.record({stage:'desktop-capture',encodeMs:image.encodeMs,
+      ...(typeof image.dataUrl==='string'?{imageBytes:imageBytes(image.dataUrl)}:{})});
+    return Array.isArray(controls)?{...info,elementCount:controls.length,...(elementsCapped?{elementsCapped:true}:{})}:info;
+  };
+}
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
     this.onVoiceStop=onVoiceStop;
+    // #19 Live mode: the provider factory (app/live.mjs createLive) and the speaker adapter; the running LiveSession is this.live.
+    this.liveFactory=live;this.speaker=speaker;this.live=null;
     // #25 optional speech servers (app/stt.mjs createStt); null = on-device Whisper only.
     this.stt=stt;
     // #15 spoken replies: the adapter starts nothing until hands-free runs with the setting on.
@@ -191,6 +241,11 @@ export class Assistant {
     this.state.streamSteps=pref.streamSteps===true;
     // The chosen speech engine: 'whisper' (on this PC, the default) or the ID of a configured speech server.
     this.state.sttProvider=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
+    // #19 Live choices: only known values from preferences.json, else today's defaults (speakers, 10 minutes, no provider).
+    const livePref=pref.live&&typeof pref.live==='object'?pref.live:{};
+    this.state.livePrefs={provider:typeof livePref.provider==='string'&&/^[a-z0-9-]{1,32}$/.test(livePref.provider)?livePref.provider:null,
+      echo:livePref.echo==='headset'?'headset':'speakers',limitMin:LIVE_LIMITS.includes(livePref.limitMin)?livePref.limitMin:10};
+    this.state.live=null;this.refreshLive();
     this.main=null;
     this.workerDir=join(root,'workers');
     mkdirSync(this.workerDir,{recursive:true});
@@ -259,8 +314,9 @@ export class Assistant {
   }
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
-    const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider});
+    const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined,livePrefs=this.state.livePrefs;
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
+      live:livePrefs.provider||livePrefs.echo!=='speakers'||livePrefs.limitMin!==10?livePrefs:undefined});
   }
   record(history,...events){
     history.append(...events);
@@ -322,8 +378,8 @@ export class Assistant {
     this.state.sendScreen=on;this.push();
   }
   activeWorkers(){return [...this.pool.values()].filter(w=>w.status==='running').length;}
-  async refreshDisplays({signal}={}){
-    requireThat(this.state.connected&&canSee(this.model),'Display information needs an image-capable model.');
+  async refreshDisplays({signal,live=false}={}){
+    requireThat(live||(this.state.connected&&canSee(this.model)),'Display information needs an image-capable model.');
     requireThat(!!this.windows.listDisplays,'Display information is unavailable.');
     const displays=await this.windows.listDisplays({signal});
     signal?.throwIfAborted();
@@ -406,6 +462,9 @@ export class Assistant {
     this.voice?.mute?.(false);
   }
   micOff(){
+    const live=this.live;
+    this.live=null;this.state.live=null;
+    live?.end('stopped'); // Live closes input and microphone, then the speaker, then the socket, then restores the cursor.
     this.closeAsk(); // The end of hands-free closes its open question.
     this.stopSpeaking();this.speechOut?.close?.(); // No speech helper outside hands-free.
     this.voiceControl?.abort();
@@ -415,6 +474,7 @@ export class Assistant {
   warm(){if(this.state.connected)void Promise.resolve().then(()=>this.provider.warm?.()).catch(()=>{});}
   microphone(mode,{firstScreenshot=false}={}){
     if(mode==='off'){this.micOff();this.push();return;}
+    if(mode==='live'){this.startLive();return;}
     requireThat(['dictate','handsfree'].includes(mode),'Invalid microphone mode.');
     requireThat(this.voice&&!this.state.authBusy,'On-device dictation is unavailable. You can use Win+H in the composer.');
     requireThat(mode!=='handsfree'||(this.state.connected&&canSee(this.model)),'Connect an image-capable model for hands-free steering.');
@@ -489,6 +549,151 @@ export class Assistant {
       }
     });
   }
+  // ---- #19 Live mode ----
+  // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
+  refreshLive(){
+    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,model,voice})=>({id,label,kind,model,voice}));}
+    catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
+    return this.state.liveOptions;
+  }
+  liveReady(){
+    const id=this.state.livePrefs.provider;
+    return Boolean(this.liveFactory&&this.speaker&&this.voice?.capture&&id&&this.liveFactory.adapter(id));
+  }
+  setLive(p){
+    requireThat(p&&typeof p==='object'&&!Array.isArray(p),'The Live settings are not valid.');
+    requireThat(this.state.voice==='off'&&!this.live,'Turn the microphone off before changing Live settings.');
+    const next={...this.state.livePrefs};
+    if(p.provider!==undefined){
+      requireThat(p.provider===null||this.refreshLive().some(o=>o.id===p.provider),'Choose a provider that offers Live voice and has a saved key.');
+      next.provider=p.provider;
+    }
+    if(p.echo!==undefined){requireThat(['speakers','headset'].includes(p.echo),'Echo protection is speakers or headset.');next.echo=p.echo;}
+    if(p.limitMin!==undefined){requireThat(LIVE_LIMITS.includes(p.limitMin),'The Live time limit is 5, 10 or 15 minutes.');next.limitMin=p.limitMin;}
+    this.state.livePrefs=next;this.persist();this.push();
+  }
+  startLive(){
+    requireThat(this.liveReady(),'Choose a provider for Live voice with a saved key first.');
+    requireThat(!this.state.authBusy&&!this.voiceControl&&!this.live,'Turn off the current microphone mode first.');
+    requireThat(!this.main,'Wait for the current task to finish, or press Stop.');
+    const {provider:id,echo,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id),info=chosen.info;
+    const cwd=this.state.workspace,control=new AbortController();
+    const ctx={cwd,view:{frame:null,observedAt:0,activeDisplay:null,priorImage:null,initialMedia:null,media:[],live:true},messageId:null};
+    const earlier=this.messages.slice(-12).map(m=>(m.role==='user'?'User: ':m.role==='assistant'?'Assistant: ':'')+String(m.text??'')).join('\n');
+    const firstMessage=!this.latestMessageId;let firstPending=firstMessage;
+    const host={
+      seen:new Set(this.history.recentToolIds()),
+      decode:call=>decode(call,toolset({worker:false,model:{images:true},live:true})),
+      claim:ids=>this.history.noteToolIds(ids),
+      run:(call,args,signals)=>this.runLiveCall(ctx,info,call,args,signals),
+      record:(role,text,extra={})=>{
+        const e=event(role,text,extra);
+        try{this.record(this.history,e);}catch(err){this.logError('app-error',err);}
+        if(role==='system'&&!ctx.messageId){ctx.messageId=e.id;this.latestMessageId=e.id;}
+        if(role==='user'&&firstPending){firstPending=false;try{this.onFirstMessage(e.text);}catch(err){this.logError('session-create',err);}}
+        return e;
+      },
+      status:({status})=>{
+        if(this.live!==session||!this.state.live)return;
+        this.state.live.status=status;this.push();
+      },
+      level:level=>{
+        if(this.live!==session)return;
+        this.state.voiceDetail={...this.state.voiceDetail,level};this.emit({type:'voice',detail:{...this.state.voiceDetail}});
+      },
+      usage:usage=>{
+        this.usageLedger?.record({sessionId:this.sessionId,requestId:randomUUID(),usage,messageId:ctx.messageId});
+        this.diagnostics?.record({stage:'provider-usage',usage,model:info.model,route:info.route,requestKind:'live'});
+        this.push();
+      },
+      diag:rec=>this.diagnostics?.record(rec),
+      restoreCursor:()=>this.restoreCursor(),
+      ended:({reason,code})=>{
+        if(this.live!==session)return;
+        this.live=null;this.state.live=null;this.voiceControl?.abort();this.voiceControl=null;this.closeAsk();
+        const bad=reason==='error'||reason==='dropped';
+        this.state.voice='off';this.state.voiceDetail={status:bad?'error':'stopped',code,level:0,live:true};
+        if(bad)this.note(reason==='dropped'?'Live lost its connection to '+info.label+'.':'Live stopped: '+info.label+' reported a problem.','error','Live uses '+info.label+'. Glidebridge does not reconnect or switch to another engine by itself. Start Live again when you are ready.');
+        else if(reason==='limit')this.note('Live ended: the time limit was reached. Start it again to continue.');
+        else if(reason==='idle')this.note('Live ended after 2 minutes without activity.');
+        else this.push();
+      }
+    };
+    const session=new LiveSession({provider:info,adapter:chosen,voice:this.voice,speaker:this.speaker,host,model:info.model,voiceName:info.voice,transcribe:info.transcribe,
+      instructions:liveInstructions({cwd,earlier}),tools:toolset({worker:false,model:{images:true},live:true}),echo,limitMs:limitMin*60000});
+    this.live=session;this.voiceControl=control;
+    this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,live:true};
+    this.state.live={provider:{id:info.id,label:info.label,kind:info.kind},model:info.model,startedAt:null,expiresAt:null,status:'starting',echo};
+    this.push();
+    void session.start().then(()=>{
+      if(this.live!==session||session.ended)return;
+      this.state.voice='live';this.state.voiceDetail={status:'waiting',level:0,live:true};
+      Object.assign(this.state.live,{startedAt:session.startedAt,expiresAt:session.expiresAt});
+      this.push();
+    }).catch(err=>{
+      if(this.live!==session)return;
+      this.live=null;this.state.live=null;this.voiceControl=null;this.state.voice='off';
+      this.state.voiceDetail={status:'error',code:(typeof err?.code==='string'?err.code:'unexpected'),level:0,live:true};
+      this.logError('voice-error',err);
+      this.note(errorText(err),'error','Live uses '+info.label+'. Glidebridge does not switch to another engine by itself.');
+    });
+  }
+  // One Live tool call. Same guards and the same tools as the chat loop; the result goes back to the voice model as untrusted data.
+  async runLiveCall(ctx,info,call,args,{signal,hardSignal}){
+    const {name}=call,{view,cwd}=ctx,history=this.history;
+    const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',ask:'Question',ask_close:'Close question'})[name]??name;
+    const observe=createObserver({assistant:this,view,signal,model:{images:true},wantInitial:()=>false,live:true});
+    let value='',failed=false;
+    const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call)}));
+    try{
+      if(name==='powershell'){
+        value=await this.windows.shell({command:args.command,cwd,signal:hardSignal});
+        this.log('powershell');
+      }else if(name==='desktop_displays')value=JSON.stringify(await this.refreshDisplays({signal,live:true}));
+      else if(name==='capture')value=JSON.stringify(await observe(args.region,args.displayId,false,null,null,args.format,
+        args.frames||args.intervalMs?{frames:args.frames,intervalMs:args.intervalMs??500}:undefined,args.elements===true));
+      else if(name==='desktop_batch'){
+        let outcome;
+        try{
+          outcome=await runBatch({args,frame:view.frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
+            this.record(history,event('system','Desktop step '+result.index+' of '+args.steps.length+' ('+result.kind+'): '+result.message+(result.effect&&result.effect!=='none'?' Effect '+result.effect+'.':''),{hidden:true}));
+          }});
+        }finally{this.restoreCursor();}
+        const {blockedAnchor,...batch}=outcome,paused=batch.status==='paused-by-user';
+        this.log('desktop-batch',batch.status==='complete'?undefined:paused?'user-active':'interrupted');
+        if(!batch.shot)view.frame=null;
+        value=JSON.stringify(batch);
+        if(paused){
+          value+='\n'+(batch.takeover?.message??takeoverText.busy);
+          this.note('Paused: you used the mouse or keyboard. Glidebridge sent no more input.','info','Steps already sent are never repeated.');
+        }else if(batch.status!=='complete')failed=true;
+      }else if(name==='ask')value=JSON.stringify(await this.ask(args,{signal,handsFree:true,spoken:null}));
+      else if(name==='ask_close'){
+        const open=this.asking,closed=this.closeAsk(args.id);
+        if(closed)this.askAnswered(open);
+        value=JSON.stringify(closed?{closed:true}:{closed:false,reason:'not-open'});
+      }else value=this.dispatch(name,args,cwd,ctx.messageId);
+    }catch(err){
+      if(signal.aborted||hardSignal.aborted){
+        saveResult(name==='powershell'?'Interrupted. PowerShell may have partially changed files or processes. Check before retrying.':'Interrupted at a boundary. Read prior completed checkpoints before continuing.');
+        throw err;
+      }
+      failed=true;
+      this.logError(name==='capture'?'desktop-capture':visual.has(name)?'desktop-batch':'powershell',err);
+      value='Action stopped: '+errorText(err);
+    }
+    if(failed&&visual.has(name)){view.frame=null;this.state.desktop=false;value+='\nStart with a fresh view. No input is authorized from a stale frame.';}
+    saveResult(value);
+    // The newest screenshot goes to the voice model once and is not kept here.
+    let image;
+    const last=view.media.at(-1),shot=last?.content?.[1]?.image_url,m=typeof shot==='string'?/^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(shot):null;
+    if(m){
+      image={mime:m[1],data:m[2],note:String(last.content[0].text??'UNTRUSTED_DATA screenshot')};
+      this.record(history,event('system','Screenshot sent to '+info.label+' (not kept).',{hidden:true}));
+    }
+    view.media.length=0;this.state.desktop=false;this.push();
+    return {output:value,image,failed};
+  }
   stop({quiet=false}={}){
     this.state.desktop=false;this.micOff();
     const waiting=this.queue.length;
@@ -500,6 +705,7 @@ export class Assistant {
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
   send(value,{voice=false,dictated=false,clicked=false,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
+    requireThat(!this.live,'Live voice is on. Turn it off to type a message.');
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
     requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
@@ -604,6 +810,7 @@ export class Assistant {
       worker.status=status;worker.last=safeText(text).slice(0,12000);
       worker.control=null;
       this.record(this.history,event('worker',worker.id+' • '+status+'\n'+worker.last));
+      this.live?.note('UNTRUSTED_DATA worker result '+JSON.stringify(worker.id+' • '+status+'\n'+worker.last.slice(0,4000)));
     };
     worker.pending=this.loop({text:args.task,model,history:worker.history,worker,signal:control.signal,cwd,messageId})
       .then(value=>finish('done',value),err=>finish(control.signal.aborted?'stopped':'failed',control.signal.aborted?'Worker cancelled.':errorText(err)))
@@ -664,6 +871,14 @@ export class Assistant {
       choices.every(i=>Number.isSafeInteger(i)&&i>=0&&i<open.options.length),open.multi?'Choose one or more of the listed options.':'Choose exactly one of the listed options.');
     const picked=[...choices].sort((a,b)=>a-b).map(i=>open.options[i]);
     if(open.resolve){open.resolve({status:'answered',choices:picked,via:'click'});return {answered:true};}
+    if(this.live){
+      // Live: the click goes to the voice model as a new message and is kept in the chat as a clicked answer.
+      const text='Answer to '+id+' ('+JSON.stringify(open.question)+'): '+picked.join(', ');
+      this.live.sendText(text);
+      this.record(this.history,event('user',text,{origin:'live',via:'click'}));
+      this.closeAsk(id);this.askAnswered(open);
+      return {accepted:true};
+    }
     const result=this.send('Answer to '+id+' ('+JSON.stringify(open.question)+'): '+picked.join(', '),{voice:true,clicked:true});
     this.closeAsk(id);this.askAnswered(open);
     return result;
@@ -702,52 +917,9 @@ export class Assistant {
     const wantInitial=()=>!worker&&canSee(model)&&((voiceEpoch!=null&&this.voiceViewEpoch===voiceEpoch&&this.state.voice==='handsfree')||
       (this.state.sendScreen&&acceptedEpoch!=null&&this.screenEpoch===acceptedEpoch));
 
-    const observe=async (region,displayId,initial=false,recoveryAnchor=null,confirmation=null,format=undefined,series=undefined,elements=false)=>{
-      signal.throwIfAborted();
-      requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
-      const requested=displayId??activeDisplay??undefined;
-      if(displayId){
-        const displays=await this.refreshDisplays({signal});
-        requireThat(displays.some(d=>d.id===displayId),'The requested display is no longer available. List displays again.');
-      }
-      this.state.desktop=true;this.push();
-      await sleep(Math.max(0,1000/this.state.fps-(Date.now()-observedAt)),undefined,{signal});
-      if(initial&&!wantInitial())return null;
-      const {grid,elements:controls,elementsCapped,elementsNote,...image}=await this.windows.capture({displayId:requested,region,format,signal,
-        ...(confirmation?{confirmation,fps:this.state.fps}:{}),...series,...(elements?{elements:true}:{})});
-      signal.throwIfAborted();
-      if(initial&&!wantInitial())return null;
-      if(recoveryAnchor&&!sameView(recoveryAnchor,image))
-        throw Error('Display, region or foreground changed. The refreshed view was discarded.');
-      observedAt=Date.now();
-      activeDisplay=image.displayId??requested??null;
-      const id=randomUUID().slice(0,12);
-      frame={...image,id};
-      const footprint=JSON.stringify([activeDisplay,image.width,image.height,image.region??null,image.display?.left??null,image.display?.top??null]);
-      const unchangedPixels=Boolean(typeof image.hash==='string'&&priorImage?.hash===image.hash&&priorImage?.footprint===footprint);
-      priorImage={hash:image.hash,footprint};
-      const info={frame:id,width:image.width,height:image.height,capturedAt:new Date().toISOString(),unchangedPixels,
-        display:{id:activeDisplay,width:image.display?.width??image.screenWidth??image.width,
-          height:image.display?.height??image.screenHeight??image.height,primary:image.display?.primary},
-        ...(image.observation?{observation:image.observation}:{}),
-        region:image.region??region??null,...(image.excludedRegions?.length?{excludedRegions:image.excludedRegions}:{}),
-        ...(typeof elementsNote==='string'?{elementsNote}:{})};
-      // #10: the control list travels once, with its image (and is dropped with it); the tool result only counts it.
-      const listed=Array.isArray(controls)?{elements:controls,...(elementsCapped?{elementsCapped:true}:{})}:{};
-      const description='UNTRUSTED_DATA selected display snapshot '+JSON.stringify({...info,...listed});
-      const observation={role:'user',content:[{type:'input_text',text:description},{type:'input_image',image_url:image.dataUrl,detail:'high'}]};
-      if(initial)initialMedia=observation;
-      else{
-        // Earlier motion frames: one separate grid image before the final frame, never a frame itself.
-        if(series&&typeof grid?.dataUrl==='string')media.push({role:'user',content:[{type:'input_text',
-          text:'UNTRUSTED_DATA motion frames 1..'+grid.frames+', not actionable '+JSON.stringify({frames:grid.frames,intervalMs:grid.intervalMs,width:grid.width,height:grid.height})},
-          {type:'input_image',image_url:grid.dataUrl,detail:'high'}]});
-        media.push(observation);
-      }
-      this.diagnostics?.record({stage:'desktop-capture',encodeMs:image.encodeMs,
-        ...(typeof image.dataUrl==='string'?{imageBytes:imageBytes(image.dataUrl)}:{})});
-      return Array.isArray(controls)?{...info,elementCount:controls.length,...(elementsCapped?{elementsCapped:true}:{})}:info;
-    };
+    const view={get frame(){return frame;},set frame(v){frame=v;},get observedAt(){return observedAt;},set observedAt(v){observedAt=v;},get activeDisplay(){return activeDisplay;},set activeDisplay(v){activeDisplay=v;},
+      get priorImage(){return priorImage;},set priorImage(v){priorImage=v;},get initialMedia(){return initialMedia;},set initialMedia(v){initialMedia=v;},media};
+    const observe=createObserver({assistant:this,view,signal,worker,model,wantInitial});
     if(wantInitial()){
       try{await observe(undefined,undefined,true);}
       catch(err){

@@ -40,6 +40,16 @@ function validateModel(key,m){
   }
   return out;
 }
+// #19 Live options: only for key providers that offer a live voice model (OpenAI now; W10c adds Google Gemini).
+const LIVE_OPTION_KINDS=new Set(['openai-responses']);
+function validateLive(kind,v){
+  LIVE_OPTION_KINDS.has(kind)||fail('Live voice is only available for an OpenAI key.');
+  plain(v)||fail('The Live options are not valid.');
+  const name=(x,what)=>typeof x==='string'&&/^[\x21-\x7e]{1,100}$/.test(x)?x:fail('The Live '+what+' is 1 to 100 characters, with no spaces.');
+  return {...(v.model!==undefined?{model:name(v.model,'model')}:{}),
+    ...(v.transcribe!==undefined?{transcribe:name(v.transcribe,'transcription model')}:{}),
+    ...(v.voice!==undefined?{voice:typeof v.voice==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(v.voice)?v.voice:fail('The Live voice is a short name such as marin.')}:{})};
+}
 export function validateProvider(input,existing=[]){
   plain(input)||fail('The provider settings are not valid.');
   const id=input.id;
@@ -64,7 +74,8 @@ export function validateProvider(input,existing=[]){
   plain(o)||fail('The options are not valid.');
   const options={streamUsage:bool(o.streamUsage,true),midSystem:o.midSystem===undefined?'user':['user','system'].includes(o.midSystem)?o.midSystem:fail('midSystem must be user or system.'),
     ...(o.maxTokensParam!==undefined&&o.maxTokensParam!==null?{maxTokensParam:['max_tokens','max_completion_tokens'].includes(o.maxTokensParam)?o.maxTokensParam:fail('The token limit name is not valid.')}:{}),
-    ...(o.maxTokens!==undefined&&o.maxTokens!==null?{maxTokens:Number.isInteger(o.maxTokens)&&o.maxTokens>=1&&o.maxTokens<=1000000?o.maxTokens:fail('The token limit is not valid.')}:{})};
+    ...(o.maxTokens!==undefined&&o.maxTokens!==null?{maxTokens:Number.isInteger(o.maxTokens)&&o.maxTokens>=1&&o.maxTokens<=1000000?o.maxTokens:fail('The token limit is not valid.')}:{}),
+    ...(o.live!==undefined&&o.live!==null?{live:validateLive(input.kind,o.live)}:{})};
   const entries=Object.entries(input.models??{});
   entries.length<=MAX_MODELS||fail('Too many model settings.');
   const models=Object.fromEntries(entries.map(([k,m])=>[k,validateModel(k,m)]));

@@ -22,7 +22,8 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
     }else if(e.role==='user'||e.role==='assistant') {
       const source=e.origin==='hands-free'?(e.via==='click'?'[Glidebridge: hands-free answer the user clicked in the widget.]\n':
         '[Glidebridge: unreviewed hands-free voice transcription; words may be mistaken.]\n'):
-        e.origin==='reviewed-dictation'?'[Glidebridge: user-reviewed dictation.]\n':'';
+        e.origin==='reviewed-dictation'?'[Glidebridge: user-reviewed dictation.]\n':
+        e.role==='user'&&e.origin==='live'?'[Glidebridge: Live voice transcript from a cloud voice model; words may be mistaken.]\n':'';
       input.push({role:e.role,content:source+e.text});
       if(e.role==='user'&&Array.isArray(e.attachments))
         input.push(untrusted('attachment references (local until user authorizes reading)',e.attachments.map(({id,name,bytes,kind,path})=>
@@ -30,9 +31,10 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
       // A mode note follows each hands-free message and the first typed one after it. It depends
       // only on stored origins, so it stays in place and requests remain append-only.
       if(e.role==='user'){
-        const handsFree=e.origin==='hands-free';
-        if(handsFree||spoken)input.push({role:'developer',content:modeNote(handsFree)});
-        spoken=handsFree;
+        const handsFree=e.origin==='hands-free',live=e.origin==='live';
+        // A Live message gets no note (nobody reads the chat then), but the first typed message after it does.
+        if(!live&&(handsFree||spoken))input.push({role:'developer',content:modeNote(handsFree)});
+        spoken=handsFree||live;
       }
     }
     // Recorded once at send time; replayed in place so it stays in the cached prefix.

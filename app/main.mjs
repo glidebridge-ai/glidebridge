@@ -20,8 +20,10 @@ import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
 import {ProviderSettings} from './providers/settings.mjs';
 import {createStt,validateStt} from './stt.mjs';
+import {createLive} from './live.mjs';
+import {Speaker} from './speaker.mjs';
 import {createRouter} from './providers/router.mjs';
-import {demoAdapter,demoFetch,demoProvider,demoSafeStorage,demoStt} from './demo.mjs';
+import {demoAdapter,demoFetch,demoProvider,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -44,7 +46,7 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null;
+let deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null,liveFactory=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
@@ -156,28 +158,31 @@ function widgetState(a){
   const detail=a?.state.voiceDetail??{}, phase=detail.status;
   const level=detail.levelObserved&&Number.isFinite(detail.level)?Math.max(0,Math.min(100,detail.level)):null;
   const talk=widgetTalk(a);
+  // #19 Live reuses the existing widget states; its own labels come with the Live UI (W10d).
+  const live=a?.state.live,liveName=live?.provider.label;
   const status=phase==='error'?'error':detail.code==='queue-full'?'queue-full':detail.code==='expired'?'expired':
+    live?({starting:'starting',speaking:'speaking',thinking:'acting',acting:'acting'}[live.status]??'listening'):
     ['speech','queued','transcribing','rejected'].includes(phase)?phase:
     phase==='no-signal'||a?.state.voice==='off'?'paused':
     a?.state.speaking?'speaking':a?.main?'acting':talk.ignored?'ignored':a?.state.voice==='starting'?'starting':'listening';
   const detailText={
-    error:'The local microphone stopped. Restore Glidebridge for details.',
+    error:detail.live?'Live stopped. Restore Glidebridge for details.':'The local microphone stopped. Restore Glidebridge for details.',
     'queue-full':'Voice stopped. Pending phrases cleared. Restore and restart.',
-    expired:'20-minute limit reached. Restore to start again.',
+    expired:detail.live?'Live time limit reached. Restore to start again.':'20-minute limit reached. Restore to start again.',
     speech:'Listening. Pause to finish your instruction.',
     queued:'Processing '+detail.depth+' phrases in order.',
     transcribing:'Converting speech to text on this device.',
-    acting:'Working on the current instruction. You can steer or stop.',
-    speaking:'Reading the reply aloud. The mic waits until it ends. Stop cuts it.',
+    acting:live?'Live: working on it. Speak to interrupt, or stop.':'Working on the current instruction. You can steer or stop.',
+    speaking:live?'Live: '+liveName+' is speaking. Speak to interrupt, or stop.':'Reading the reply aloud. The mic waits until it ends. Stop cuts it.',
     rejected:detail.code==='too-long'?'Too long. Try a phrase under 20 seconds.':detail.code==='soft-tail'?'Unclear ending. Repeat the whole phrase.':'No text was sent. Try a shorter phrase.',
     ignored:'Not for me. Say "Glide" first if it was.',
     paused:phase==='no-signal'?'No microphone signal. Check the default input.':'Microphone stopped.',
-    starting:'Preparing your local speech model.',
-    listening:'Speak, then pause. Only finalized text is sent.'
+    starting:live?'Connecting to '+liveName+'.':'Preparing your local speech model.',
+    listening:live?'Live: audio goes to '+liveName+'. Speak any time.':'Speak, then pause. Only finalized text is sent.'
   }[status];
   // Only an open hands-free question (it has expiresAt) is shown and answerable in the widget.
   const ask=a?.state.ask?.expiresAt?a.state.ask:null;
-  return {active:!!widgetRef,status,detail:detailText,level,depth:detail.depth??0,expiresAt:detail.expiresAt,code:detail.code,
+  return {active:!!widgetRef,status,detail:detailText,level,depth:detail.depth??0,expiresAt:detail.expiresAt,code:detail.code,...(live||detail.live?{live:true}:{}),
     ...talk,ask,shortcut:hotkey.effective};
 }
 function publishWidget(a){
@@ -199,9 +204,12 @@ function secureWindow(w){
 }
 async function startWidget(p){
   if(quitting)throw Error('Glidebridge is closing.');
-  if(p.screenshotAcknowledged!==true)throw Error('Confirm that the first spoken instruction includes a screenshot.');
+  const live=p.live===true;
+  if(live?p.acknowledged!==true:p.screenshotAcknowledged!==true)
+    throw Error(live?'Confirm that microphone audio and screenshots go to the Live provider.':'Confirm that the first spoken instruction includes a screenshot.');
   if(widgetRef||widgetStarting)throw Error('The hands-free widget is already active.');
-  if(!assistant.state.connected||!assistant.model?.images)
+  if(live){if(!assistant.liveReady())throw Error('Choose a provider for Live voice with a saved key first.');}
+  else if(!assistant.state.connected||!assistant.model?.images)
     throw Error('Choose a connected image-capable model first.');
   if(assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy)
     throw Error('Finish work and turn off dictation before starting hands-free.');
@@ -230,7 +238,7 @@ async function startWidget(p){
     // Do not turn on the microphone until the reachable Stop/Restore surface is visible.
     // Minimize (not hide) so the main window stays on the taskbar during hands-free.
     windowRef.minimize();
-    owner.microphone('handsfree',{firstScreenshot:true});
+    if(live)owner.microphone('live');else owner.microphone('handsfree',{firstScreenshot:true});
     owner.push();publishWidget(owner);
     return widgetState(owner);
   }catch(err){
@@ -253,7 +261,7 @@ function sessionMetadata(a) {
 function newAssistant(){
   const rootDir=store.activeRoot;
   const w=windowRef;
-  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir})};
+  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir}),speaker:new Speaker({nativeDir})};
   let next=null;
   const id=store.activeId;
   const mediaBase=join(rootDir,'media');
@@ -263,7 +271,7 @@ function newAssistant(){
   const mediaStore=new MediaStore({directory:mediaBase,chatId:id,safeStorage:smoke?{
     isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString('utf8')
   }:safeStorage});
-  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
+  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,live:liveFactory,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
     onVoiceStop:()=>{if(next===assistant)stop();},
     onFirstMessage:line=>{
       if(assistant===next&&store.activeId===id&&store.nameFromFirstMessage(id,line)){
@@ -429,6 +437,7 @@ async function request(name,p={}) {
       return result;
     }
     case 'answerAsk':return assistant.answerAsk(p);
+    case 'setLive':return assistant.setLive(p);
     case 'listSkills':return scanSkills();
     case 'selectSkill':
       if(typeof p.id!=='string'||typeof p.on!=='boolean')throw Error('Invalid skill selection.');
@@ -457,7 +466,7 @@ async function request(name,p={}) {
       assistant.state.skillsFolder=skillsRoot;assistant.persist();
       return scanSkills();
     case 'microphone':
-      if(p.mode==='handsfree')return startWidget(p);
+      if(p.mode==='handsfree'||p.mode==='live')return startWidget({...p,live:p.mode==='live'});
       if(widgetRef||widgetStarting)throw Error('Stop hands-free before changing microphone mode.');
       return assistant.microphone(p.mode);
     case 'listVoiceLanguages':return assistant.listVoiceLanguages();
@@ -548,12 +557,17 @@ async function boot(){
     sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(keyDir,'stt-keys.json'),safeStorage:demoSafeStorage,validate:validateStt});
     if(!sttSettings.list().length)sttSettings.save(demoStt);
     sttRouter=createStt({settings:sttSettings,fetch:demoFetch()});
+    // The demo's Live provider lives in its own settings and is not given to the chat router.
+    const demoLiveSettings=new ProviderSettings({file:join(keyDir,'live-providers.json'),keyFile:join(keyDir,'live-keys.json'),safeStorage:demoSafeStorage});
+    demoLiveSettings.save(demoLive);demoLiveSettings.setKey(demoLive.id,'demo-live-key-0000');
+    liveFactory=createLive({settings:demoLiveSettings,WebSocket:DemoRealtimeSocket,fetch:demoFetch()});
     router=createRouter({chatgpt:fake.provider,settings:providerSettings,fetch:demoFetch(),trace});
     adapters={...fake,provider:router};
   }else{
     providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(base,'account','provider-keys.json'),safeStorage});
     sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(base,'account','stt-keys.json'),safeStorage,validate:validateStt});
     sttRouter=createStt({settings:sttSettings});
+    liveFactory=createLive({settings:providerSettings});
     router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace});
     adapters={provider:router};
   }

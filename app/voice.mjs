@@ -260,6 +260,101 @@ export class Voice {
     if (signal?.aborted) throw Object.assign(new Error('Speech language lookup cancelled.'), { name: 'AbortError' })
     return { cultures: [...LANG], defaultCulture: 'auto' }
   }
+  // The microphone child (Mic.cs) shared by start() and capture(): 100 ms frames, the mute gate (frames are zeroed and dropped while
+  // muted and during the tail), the duration cap. `setup(stop)` runs once the child exists and returns the hooks
+  // {onFrame(frame), onGate(), onStop(), onReady(expiresAt)}. Resolves the reason ('expired', or undefined after abort); rejects with failure('microphone').
+  openMic({ host, env, signal, local, duration, setup }) {
+    return new Promise((resolve, reject) => {
+      let mic
+      try { mic = this.launch(host, ['-NoLogo','-NoProfile','-NonInteractive','-Command',MIC_SCRIPT], {
+        windowsHide: true, stdio: ['ignore','pipe','ignore'],
+        cwd: dirname(this.source), env: { ...env, GLIDE_MIC_SOURCE: this.source }
+      }) } catch { return reject(failure('microphone')) }
+      let ready = false, finished = false, pending = Buffer.alloc(0), gated = false, expiresAt, hooks = {}
+      let timer = setTimeout(() => stop(failure('microphone')), 30000)
+      function stop(error, reason) {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+        pending.fill(0)
+        pending = Buffer.alloc(0)
+        hooks.onStop?.()
+        local.abort()
+        mic.kill()
+        if (error) reject(error)
+        else resolve(reason)
+      }
+      const abort = () => stop()
+      hooks = setup(stop) ?? {}
+      signal.addEventListener('abort', abort, { once: true })
+      mic.on('error', () => stop(failure('microphone')))
+      mic.stdout.on('error', () => stop(failure('microphone')))
+      mic.on('close', code => ready && code === 0 && Date.now() >= expiresAt-1000 ?
+        stop(null, 'expired') : stop(failure('microphone')))
+      mic.stdout.on('data', data => {
+        if (finished) return
+        try {
+          if (data.length > 131072) return stop(failure('microphone'))
+          pending = Buffer.concat([pending, data])
+          if (!ready && pending.length >= MAGIC.length) {
+            if (!pending.subarray(0, MAGIC.length).equals(MAGIC)) return stop(failure('microphone'))
+            ready = true
+            pending = pending.subarray(MAGIC.length)
+            expiresAt = Date.now()+duration
+            clearTimeout(timer)
+            timer = setTimeout(()=>stop(null,'expired'),duration)
+            hooks.onReady?.(expiresAt)
+          }
+          while (!finished && ready && pending.length >= FRAME) {
+            const frame = Buffer.from(pending.subarray(0, FRAME))
+            pending.fill(0,0,FRAME)
+            pending = pending.subarray(FRAME)
+            if (this.muted || Date.now() < this.mutedUntil) {
+              frame.fill(0)
+              if (!gated) { gated = true; hooks.onGate?.() }
+              continue
+            }
+            gated = false
+            hooks.onFrame?.(frame)
+          }
+        } catch { stop(failure('helper')) }
+      })
+      if (signal.aborted) abort()
+    })
+  }
+  // Live mode (#19): raw 16 kHz mono PCM16 frames of 3200 bytes, no segmenter, no Whisper, no speech server. Same child, same single-microphone
+  // lock, same mute gate and tail, same 'expired' end as start(). Each frame is zeroed after onFrame returns. Resolves the end reason.
+  async capture({ signal, onReady = () => {}, onFrame, onStatus = () => {}, duration }) {
+    if (signal.aborted) return
+    if (this.active && !this.active.aborted) throw Error('Microphone already active.')
+    this.active = signal
+    this.muted = false
+    this.mutedUntil = 0
+    const local = new AbortController()
+    const cancel = () => local.abort()
+    signal.addEventListener('abort',cancel,{once:true})
+    const host = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const env = { ...windowsEnv, TEMP:process.env.TEMP, TMP:process.env.TMP }
+    const limit = Math.max(1, Math.min(VOICE_LIMIT_MS, duration ?? this.duration))
+    try {
+      onStatus({ status: 'starting' })
+      const reason = await this.openMic({ host, env, signal, local, duration: limit, setup: () => ({
+        onFrame: frame => { try { onFrame(frame) } finally { frame.fill(0) } },
+        onReady: at => { onStatus({ status: 'waiting', expiresAt: at }); onReady(at) }
+      }) })
+      if (!signal.aborted) onStatus({ status: 'stopped', code: reason })
+      return reason
+    } catch (error) {
+      if (signal.aborted) return
+      onStatus({ status: 'error', code: error.code ?? 'helper' })
+      throw error
+    } finally {
+      signal.removeEventListener('abort',cancel)
+      local.abort()
+      if (this.active === signal) this.active = null
+    }
+  }
   // `stt` (#25): an optional speech server {transcribe(pcm,{signal,language})}. With it the phrases are sent there instead of to local Whisper; there is no local fallback, and a failure stops the microphone with the server's error.
   async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false, tuning, stt = null }) {
     if (signal.aborted) return
@@ -307,28 +402,7 @@ export class Voice {
       }
       if (signal.aborted) return
       if (workerDied) throw failure('helper')
-      const reason=await new Promise((resolve, reject) => {
-        let mic
-        try { mic = this.launch(host, ['-NoLogo','-NoProfile','-NonInteractive','-Command',MIC_SCRIPT], {
-          windowsHide: true, stdio: ['ignore','pipe','ignore'],
-          cwd: dirname(this.source), env: { ...env, GLIDE_MIC_SOURCE: this.source }
-        }) } catch { return reject(failure('microphone')) }
-        let ready = false, finished = false, pending = Buffer.alloc(0), gated = false
-        let timer = setTimeout(() => stop(failure('microphone')), 30000)
-        function stop(error, reason) {
-          if (finished) return
-          finished = true
-          clearTimeout(timer)
-          signal.removeEventListener('abort', abort)
-          pending.fill(0)
-          pending = Buffer.alloc(0)
-          consume.clear()
-          local.abort()
-          mic.kill()
-          if (error) reject(error)
-          else resolve(reason)
-        }
-        const abort = () => stop()
+      const reason=await this.openMic({ host, env, signal, local, duration: this.duration, setup: stop => {
         rejectWorker = error => stop(error?.stt ? error : failure(['runtime','cpu'].includes(error?.code) ? error.code : 'helper'))
         const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,endpointMs,
           onOverflow:()=>stop(null,'queue-full'),
@@ -345,44 +419,19 @@ export class Voice {
           onTooShort: () => jobs.reject(),
           onUtterance: pcm => jobs.finalize(pcm)
         })
-        signal.addEventListener('abort', abort, { once: true })
-        mic.on('error', () => stop(failure('microphone')))
-        mic.stdout.on('error', () => stop(failure('microphone')))
-        mic.on('close', code => ready && code === 0 && Date.now() >= expiresAt-1000 ?
-          stop(null, 'expired') : stop(failure('microphone')))
-        mic.stdout.on('data', data => {
-          if (finished) return
-          try {
-            if (data.length > 131072) return stop(failure('microphone'))
-            pending = Buffer.concat([pending, data])
-            if (!ready && pending.length >= MAGIC.length) {
-              if (!pending.subarray(0, MAGIC.length).equals(MAGIC)) return stop(failure('microphone'))
-              ready = true
-              pending = pending.subarray(MAGIC.length)
-              warmupMs = Date.now()-start
-              expiresAt = Date.now()+this.duration
-              clearTimeout(timer)
-              timer = setTimeout(()=>stop(null,'expired'),this.duration)
-              onReady(culture)
-              if (!finished) status({ status:'waiting', culture })
-            }
-            while (!finished && ready && pending.length >= FRAME) {
-              const frame = Buffer.from(pending.subarray(0, FRAME))
-              pending.fill(0,0,FRAME)
-              pending = pending.subarray(FRAME)
-              // Gate: drop (zero) the frame; a phrase cut by the gate is discarded, not sent.
-              if (this.muted || Date.now() < this.mutedUntil) {
-                frame.fill(0)
-                if (!gated) { gated = true; consume.clear(); jobs.reject(); onStatus({ status: 'audio', level: 0 }) }
-                continue
-              }
-              gated = false
-              consume(frame)
-            }
-          } catch { stop(failure('helper')) }
-        })
-        if (signal.aborted) abort()
-      })
+        return {
+          onFrame: consume,
+          // Gate: a phrase cut by the gate is discarded, not sent.
+          onGate: () => { consume.clear(); jobs.reject(); onStatus({ status: 'audio', level: 0 }) },
+          onStop: () => consume.clear(),
+          onReady: at => {
+            expiresAt = at
+            warmupMs = Date.now()-start
+            onReady(culture)
+            status({ status:'waiting', culture })
+          }
+        }
+      } })
       status({status:'stopped',code:reason})
     } catch (error) {
       if (signal.aborted) return
