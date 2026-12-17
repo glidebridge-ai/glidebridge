@@ -74,13 +74,14 @@ export function validateProvider(input,existing=[]){
   return {id,kind:input.kind,label,baseURL:url.origin+url.pathname.replace(/\/+$/,''),auth,remote,enabled:bool(input.enabled,true),options,models};
 }
 export class ProviderSettings {
-  constructor({file,keyFile,safeStorage}){
-    this.file=file;this.keyFile=keyFile;this.safeStorage=safeStorage;this.providers=[];this.error='';
+  // `validate` lets another store (speech-to-text servers, app/stt.mjs) reuse the same files-and-keys logic with its own rules.
+  constructor({file,keyFile,safeStorage,validate=validateProvider}){
+    this.validate=validate;this.file=file;this.keyFile=keyFile;this.safeStorage=safeStorage;this.providers=[];this.error='';
     try{
       if(existsSync(file)){
         const data=JSON.parse(readFileSync(file,'utf8'));
         data?.version===1&&Array.isArray(data.providers)||fail('Unknown provider file.');
-        for(const p of data.providers)this.providers.push(validateProvider(p,this.providers));
+        for(const p of data.providers)this.providers.push(this.validate(p,this.providers));
       }
     }catch{this.providers=[];this.error='The saved provider settings could not be read.';}
   }
@@ -95,7 +96,7 @@ export class ProviderSettings {
   writeProviders(providers){mkdirSync(dirname(this.file),{recursive:true});atomic(this.file,{version:1,providers});this.providers=providers;}
   publicView(){return {providers:this.providers.map(p=>({...structuredClone(p),hasKey:this.hasKey(p.id)})),...(this.error?{error:this.error}:{})};}
   save(input){
-    const clean=validateProvider(input,this.providers),at=this.providers.findIndex(p=>p.id===clean.id);
+    const clean=this.validate(input,this.providers),at=this.providers.findIndex(p=>p.id===clean.id);
     this.writeProviders(at<0?[...this.providers,clean]:this.providers.map((p,i)=>i===at?clean:p));
     return this.publicView();
   }

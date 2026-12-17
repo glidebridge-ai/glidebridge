@@ -10,6 +10,7 @@ import {EFFORTS,effort,levelFor} from './reasoning.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
 import {TurnTiming} from './turn-timing.mjs';
 import {speechTuning} from './voice.mjs';
+import {WHISPER_ID} from './stt.mjs';
 import {spokenText,speechLanguage} from './speech-out.mjs';
 
 const maxTurns=24, maxParallel=4, maxRequestImages=30*1024*1024;
@@ -94,8 +95,10 @@ const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
   typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
 const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
     this.onVoiceStop=onVoiceStop;
+    // #25 optional speech servers (app/stt.mjs createStt); null = on-device Whisper only.
+    this.stt=stt;
     // #15 spoken replies: the adapter starts nothing until hands-free runs with the setting on.
     this.speechOut=speechOut;this.speaking=null;
     this.clock=clock;this.askTimer=askTimer;this.asking=null;
@@ -157,6 +160,8 @@ export class Assistant {
     this.speechTuning=speechTuning(pref.speechTuning);
     // #15: off unless preferences.json says exactly true.
     this.state.spokenReplies=pref.spokenReplies===true;this.state.speaking=false;
+    // The chosen speech engine: 'whisper' (on this PC, the default) or the ID of a configured speech server.
+    this.state.sttProvider=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
     this.main=null;
     this.workerDir=join(root,'workers');
     mkdirSync(this.workerDir,{recursive:true});
@@ -226,7 +231,7 @@ export class Assistant {
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined});
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider});
   }
   record(history,...events){
     history.append(...events);
@@ -309,6 +314,25 @@ export class Assistant {
       'Choose English, Persian, or Automatic.');
     this.state.voiceLanguage=culture||'auto';this.persist();this.push();
   }
+  // #25: pick on-device Whisper or a configured speech server. Never changes while the microphone is on.
+  setSttProvider(id){
+    requireThat(this.state.voice==='off','Stop the microphone before changing the speech engine.');
+    requireThat(id===WHISPER_ID||typeof id==='string'&&!!this.stt?.transcriber(id),'Choose on-device Whisper or one of your speech servers.');
+    this.state.sttProvider=id;this.persist();this.push();
+  }
+  // Wraps one speech server for Voice: records only the kind, the duration and the class of the result (never audio, text or keys).
+  measuredStt(server){
+    const sttKind=server.kind==='stt-deepgram'?'deepgram':'openai';
+    return {transcribe:async(pcm,options)=>{
+      const started=Date.now();
+      const record=statusClass=>this.diagnostics?.record({stage:'stt',sttKind,ms:Date.now()-started,statusClass});
+      try{const text=await server.transcribe(pcm,options);record('2xx');return text;}
+      catch(err){
+        record(err?.status>=500?'5xx':err?.status>=400?'4xx':err?.code==='timeout'?'timeout':err?.code==='aborted'?'aborted':err?.code==='network'?'network':'2xx');
+        throw err;
+      }
+    }};
+  }
   // #15 spoken replies. Toggle in Preferences; stored in preferences.json only when on.
   setSpokenReplies(on){
     requireThat(typeof on==='boolean','Invalid toggle.');
@@ -361,6 +385,13 @@ export class Assistant {
     requireThat(this.voice&&!this.state.authBusy,'On-device dictation is unavailable. You can use Win+H in the composer.');
     requireThat(mode!=='handsfree'||(this.state.connected&&canSee(this.model)),'Connect an image-capable model for hands-free steering.');
     if(this.voiceControl)throw Error('Turn off the current microphone mode first.');
+    // A selected speech server is used for every phrase. If it is gone or fails there is no switch to Whisper; the user picks the engine.
+    let stt=null;
+    if(this.state.sttProvider!==WHISPER_ID){
+      const server=this.stt?.transcriber(this.state.sttProvider);
+      requireThat(server,'The selected speech server is not available. Choose another speech engine in Preferences → Voice.');
+      stt=this.measuredStt(server);
+    }
     const control=new AbortController();
     this.voiceArm=mode==='handsfree'&&firstScreenshot===true?{epoch:++this.voiceViewEpoch,available:true}:null;
     if(mode==='handsfree'){this.warm();this.windows?.warm?.();if(this.state.spokenReplies)this.openSpeech();}
@@ -391,7 +422,7 @@ export class Assistant {
       }
       this.emit({type:'voice',detail:{...this.state.voiceDetail}});
     };
-    void Promise.resolve().then(()=>this.voice.start({signal:control.signal,handsFree:mode==='handsfree',tuning:this.speechTuning,culture:this.state.voiceLanguage||undefined,onReady:culture=>{
+    void Promise.resolve().then(()=>this.voice.start({signal:control.signal,handsFree:mode==='handsfree',tuning:this.speechTuning,stt,culture:this.state.voiceLanguage||undefined,onReady:culture=>{
       if(this.voiceControl===control){this.state.voice=mode;voiceUpdate({status:'waiting',culture});checkSignal();this.push();}
     },onStatus:voiceUpdate,onText:text=>{
       if(this.voiceControl!==control||control.signal.aborted||this.state.voice!==mode)return;
@@ -408,7 +439,7 @@ export class Assistant {
         catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
       }
     }})).catch(err=>{
-      if(this.voiceControl===control){voiceUpdate({status:'error',code:err?.code??'helper'});this.logError('voice-error',err);this.note(errorText(err),'error','Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
+      if(this.voiceControl===control){voiceUpdate({status:'error',code:err?.code??'helper'});this.logError('voice-error',err);this.note(errorText(err),'error',stt?'Speech goes to the server chosen in Preferences → Voice. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
     }).finally(()=>{
       clearTimeout(noSignal);
       if(this.voiceControl===control){

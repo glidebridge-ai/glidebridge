@@ -111,7 +111,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('document.activeElement.id+":"+document.querySelector("#settingsPages [role=tabpanel]:not([hidden])").id'),'tab-privacy:sec-privacy');
   await tab('models');
   assert.equal(await sections(),'sec-models');
-  assert.equal(await run('document.getElementById("sttProvider").children.length===0&&document.getElementById("sttProvider").hidden&&document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")'),true);
+  assert.equal(await run('document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")'),true);
   // Model servers (#17): the demo server card shows up without a key; the key box is write-only; Test shows a result; the model then joins the list.
   await until(()=>run('document.querySelectorAll("#providerList .providerCard").length===1'),'demo server card');
   assert.equal(await run('(()=>{const t=document.querySelector("#providerList .providerCard").textContent;return t.includes("Demo server")&&t.includes("127.0.0.1:11434")&&t.includes("Key needed")&&t.includes("No key saved yet")})()'),true);
@@ -160,6 +160,17 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('Array.from(document.querySelector("#voiceLanguage").options).some(o=>o.value==="en")'),'bundled local languages in settings');
   await run('(()=>{let s=document.querySelector("#voiceLanguage");s.value="en";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.voiceLanguage==='en','pinned voice language');
+  // Speech servers (#25): the select lists Whisper and the demo server; picking it is saved; Test needs no microphone.
+  await until(()=>run('[...document.getElementById("sttSelect").options].map(o=>o.value).join()==="whisper,demo-speech"'),'speech select lists the demo server');
+  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("Audio is sent")&&document.getElementById("sttForm").hidden'),true);
+  await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.sttProvider==='demo-speech','speech server chosen');
+  await queryClick('#sttList .sttTest');
+  await until(()=>run('document.querySelector("#sttList .providerResult")?.textContent.includes("The server answered")'),'speech test result');
+  await queryClick('#sttList .sttEditButton');
+  await until(()=>run('(()=>{const k=document.getElementById("sttKey");return !!k&&k.type==="password"&&k.value===""})()'),'speech form with write-only key box');
+  await run('(()=>{const s=document.getElementById("sttSelect");s.value="whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.sttProvider==='whisper','back to Whisper');
   await screen('prefs-voice');
   await tab('desktop');
   assert.equal(await sections(),'sec-desktop');
