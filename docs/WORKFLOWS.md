@@ -57,6 +57,26 @@ In a dense window, such as File Explorer with many rows or a browser toolbar, th
 
 In Preferences → Voice, turn on **Read hands-free replies aloud** (off by default). Start Hands-free and say a short question, for example “What is open on my screen?” When the turn ends, the widget shows **Speaking…** and a Windows voice reads the start of the reply (up to about 250 characters, no code or links). The microphone ignores sound until the voice ends, plus 0.3 seconds, so speak after it. Press Stop or your global shortcut to cut it at once; this also ends Hands-free. A Persian reply is not read unless Windows has a Persian voice. Turn the box off to go back to silent replies.
 
+## Add a local model server
+
+Install Ollama or LM Studio and start it. In **Preferences → Models** choose **Add server**, keep the type **Chat Completions server**, use `http://127.0.0.1:11434/v1` (Ollama) or `http://127.0.0.1:1234/v1` (LM Studio) and Save. Choose **Test**: it lists the models and sends no chat. Open the model picker and choose a model with the server name. Ask a plain text question. Nothing leaves this PC. A model that has no image setting is text only: for a screen task, set `images: true` for that model in `providers.json` (see the [Guide](GUIDE.md)). Choose the ChatGPT model again to go back.
+
+## Use an OpenAI or Anthropic key
+
+In **Preferences → Models → Add server** choose **OpenAI API** or **Anthropic API**, Save, paste the key in **Key text** and choose **Set key**. The box empties and the card says "A key is saved on this PC." The key is never shown again; **Clear key** removes it. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
+
+## Use a speech server
+
+In **Preferences → Voice → Speech engine** choose **Add server**, then **OpenAI-compatible server** (address, model, optional key) or **Deepgram** (key). Choose **Test** (it sends half a second of silence). Select the server in the **Speech engine** list and dictate one sentence. The audio of each finished phrase goes to that server. If it fails you see an error and nothing is sent elsewhere. Choose **On-device Whisper** again to stop sending audio.
+
+## Try Live voice
+
+Add an OpenAI API or Google Gemini key (above). In **Preferences → Voice → Live voice** choose the provider, **Headset** and 5 minutes. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
+
+## Start desktop steps early
+
+Turn on **Preferences → Desktop → Start desktop steps early**. In the practice form ask for a long batch, for example five fields. Open **Show log file** and find the `desktop-stream` row: `firstStepMs` is when the first step started and `responseMs` is when the model finished writing. Press Stop while it runs to see that the remaining steps are not sent. Turn the setting off to return to the normal rule: wait for the whole batch.
+
 ## Check the speech meter and diagnostics
 
 With local speech enabled, speak briefly while watching the input meter. A signal indicates input, not successful recognition. Select English or Persian instead of Automatic if detection struggles, and confirm the correct Windows default recording device. Win+H can work even if the local Whisper path fails. Rejected speech is never sent. There is no automatic fallback to Microsoft’s online service. In Settings, open **Show log file**. Inspect the rotated diagnostic JSONL locally. Share only an excerpt you reviewed and redacted; Glidebridge does not upload it.

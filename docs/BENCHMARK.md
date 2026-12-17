@@ -139,6 +139,56 @@ The bench in [TESTING.md](TESTING.md) used synthetic speech and a 36-thread PC. 
 | Small CPU (4–8 logical processors, or a laptop on battery) | `auto` uses 4 threads. Check that speech, the screen task and the UI stay responsive, and the time after the last word is not worse than with `threads: 1`-`4`. |
 | Phrase with a pause inside (hands-free) | Stays one phrase with the default `handsFreeEnd`. Do not lower it without repeating this check. |
 
+## Phase 3 manual checks (not yet done with real keys)
+
+Use a disposable account and keys with a small spending limit. Never paste a key into a chat or a log.
+
+### Thinking level and model servers (#22, #17)
+
+| Check | Expected result |
+| --- | --- |
+| ChatGPT: choose Low, then High, on a model that lists levels; send the same task | `provider-usage` rows show `reasoningTokens`; High is slower to the first text. A refused level is retried once without it and remembered for the chat and model. |
+| Ollama or LM Studio on this PC (add server, **Test**, pick a model, set `images` in `providers.json` if needed) | Streamed text, one tool call and (with an image model) a screenshot task work. Nothing leaves the PC. A stopped server gives a clear error and no switch to another model. |
+| A Chat Completions server on another computer | Saving needs `https` and the remote setting. The notice says text and screenshots go there. |
+| OpenAI API key and Anthropic key | **Test** lists models. A desktop task works. With Anthropic, two tool turns in a row with a thinking level keep working (signed thinking is passed back). Key box is empty after saving and the key is never shown again. |
+| Web question on a non-ChatGPT model | The model uses `powershell` (`Invoke-WebRequest`) and treats results as untrusted. |
+
+### Speech servers (#25)
+
+| Check | Expected result |
+| --- | --- |
+| A local OpenAI-compatible server, a cloud one and Deepgram: dictate and Hands-free, English and Persian | Compare words and time after the last word with on-device Whisper (same phrases). |
+| **Test**, a wrong key, a stopped server, a 30 s stall | A visible error each time. Glidebridge does not switch to Whisper. |
+| Device check | Still uses Whisper and sends nothing. |
+
+### Streamed desktop steps (#18)
+
+Same practice-form batch, `Start desktop steps early` off, then on, 10 runs each, same PC and model.
+
+| Check | Expected result |
+| --- | --- |
+| `desktop-stream` rows | `firstStepMs` is smaller than `responseMs` on long batches. Record medians of `speechToDesktopMs` and `speechToEndMs` off vs on. |
+| Stop during a streamed batch | Input stops at once, the cursor is restored, the model is told which steps were sent. |
+| Drop the network mid-reply | The batch stops after the steps already sent. Nothing is repeated. |
+| User takeover during a streamed batch | Same pause and resume as a normal batch (#11). |
+
+### Live voice (#19)
+
+Use a headset first, then speakers.
+
+| Check | Expected result |
+| --- | --- |
+| Start Live (OpenAI, then Gemini) | Notice names the provider. The widget shows Live. The chat records "Live session started". |
+| Ask for a simple desktop task by voice | A batch runs with the usual checks and the answer is spoken. The chat has the transcript. |
+| Barge-in with a headset | The voice stops within a moment. The model continues from what you said. |
+| Speakers | The model does not hear itself. Note whether it feels slow (the microphone waits while it talks). |
+| Stop (the widget button or the global shortcut) | Sound and microphone stop at once. Measure Stop latency. |
+| Time limit, 2 minutes idle, unplug the network | Live ends with the matching note. It never reconnects. |
+| Side talk or a video | Note how often the model acts on speech that was not for it. |
+| `live` diagnostics rows | Counts and codes only, no audio or text. The request trace shows nothing from Live. |
+
+Unknowns to settle with a real key (from the Live design record): **L1** `gpt-realtime-2.1` with server voice detection, tools and image items together, and image cost; **L2** exact `response.done` usage fields; **L3** an answer request while a response runs; **L4** status of an interrupted tool call; **L5** transcription model name and ordering; **L6** Gemini model id, `speechConfig` and voice names; **L7** the Gemini WebSocket accepting the `x-goog-api-key` header; **L8** Gemini screenshot with a tool result; **L9** Gemini usage per turn or total; **L10** blocking tool calls with thinking; **L11** the Electron 42 global `WebSocket` with headers (only checked in plain Node 24.24.0); **L12** `waveOut` start time, `waveOutReset` speed and position accuracy; **L13** real echo with laptop speakers; **L14** Gemini 120 s inactivity; **L15** a realtime model staying silent for speech not meant for it; **L16** rate limits; **L17** Gemini `goAway` timing within 15 minutes; **L18** the Windows microphone prompt for the PowerShell child.
+
 ## Compare builds fairly
 
 For a comparison, use the same PC, microphone distance, input, language setting, account, model, task, permissions, screen scale and initial window placement. Separate cold launches from warm turns. Alternate order and use at least ten repetitions per scenario for a useful first look. Record the build and test conditions. A missing feature or incompatible Windows version is **not comparable**, not a zero or a win.
