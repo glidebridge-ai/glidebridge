@@ -480,6 +480,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>agent.state.liveOptions[0].voice==='cedar','Live voice saved');
   await until(()=>run('document.querySelector("#liveVoice").value==="cedar"'),'Live voice shown');
   assert.equal(agent.liveFactory.list()[0].voice,'cedar');
+  assert.equal(await run('document.querySelector("#liveBackendRow").hidden'),true);
   await run('(()=>{const s=document.querySelector("#liveVoice");s.value="\\u0000other";s.dispatchEvent(new Event("change"));})()');
   await until(()=>run('!document.querySelector("#liveVoiceOther").hidden'),'Other voice box shown');
   await run('(()=>{const t=document.querySelector("#liveVoiceOther");t.value="bad voice!";t.dispatchEvent(new Event("change"));})()');

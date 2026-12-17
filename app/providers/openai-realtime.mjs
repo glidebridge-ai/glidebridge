@@ -16,7 +16,7 @@ export function realtimeUsage(u){
   return {input_tokens:input,output_tokens:output,...(cached!==undefined&&cached<=input?{input_tokens_details:{cached_tokens:cached}}:{})};
 }
 // An error event or close becomes one of our own errors; the server text is never passed on.
-function failure(label,code='',type=''){
+export function failure(label,code='',type=''){
   const c=String(code)+' '+String(type);
   if(/invalid_api_key|authentication|unauthorized|permission|forbidden/i.test(c))return new ProviderError('auth',label+' refused the request. Check the key and access rights.');
   if(/rate_limit|quota|insufficient/i.test(c))return new ProviderError('rate_limit',label+' is rate limiting requests. Try again later.',{retryable:true});

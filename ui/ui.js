@@ -2672,7 +2672,7 @@ $('cancelLive').onclick = () => panel.close();
 // Live choices in Preferences → Voice. Changes are only allowed while the microphone is off (the engine checks too).
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.host,o.models,o.voices]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   const select = $('liveProvider');
@@ -2685,11 +2685,14 @@ function renderLive() {
   if (chosen) {
     liveChoice('model',chosen.models.map(m => m.name),chosen.model);
     liveChoice('voice',chosen.voices,chosen.voice);
-    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+    show('liveBackendRow',chosen.format === 'gpt-live');
+    $('liveBackend').replaceChildren(new Option('None — talk only (no tools)',''),...(chosen.backends || []).map(name => new Option(name,name)));
+    $('liveBackend').value = chosen.backend || '';
+    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tools through ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
 // A model or voice list: the format's own names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
@@ -2720,6 +2723,7 @@ $('liveModelSelect').onchange = () => liveSelect('model');
 $('liveVoice').onchange = () => liveSelect('voice');
 $('liveModelOther').onchange = () => liveText('model');
 $('liveVoiceOther').onchange = () => liveText('voice');
+$('liveBackend').onchange = () => saveLive({backend: $('liveBackend').value || null});
 $('liveProvider').onchange = () => saveLive({provider:$('liveProvider').value || null});
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
 $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});
