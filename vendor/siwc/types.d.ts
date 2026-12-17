@@ -1,5 +1,6 @@
 // MODIFIED BY GLIDEBRIDGE. Local modifications under the included SIWC Noncommercial License v1.
 // Adds inline PNG inputs, namespaced function tools, call records and measured usage for desktop tasks.
+// Also adds the optional onToolDelta listener for tool-call progress.
 export interface SessionIdentity {
     name?: string;
     email?: string;
@@ -73,6 +74,15 @@ export interface StreamResponseOptions {
     instructions?: string;
     signal?: AbortSignal;
     onDelta?: (delta: string) => void;
+    /** Tool-call progress while the response streams. Information only: the returned calls are the only authority. */
+    onToolDelta?: (event: ToolDelta) => void;
+}
+export interface ToolDelta {
+    kind: "start" | "args" | "end";
+    index: number;
+    callId?: string;
+    name?: string;
+    delta?: string;
 }
 export interface SignInOptions {
     signal?: AbortSignal;

@@ -28,7 +28,7 @@ export function demoAdapter(){
     session, async models(){return [model,{...model,id:'demo-text',label:'Demo Text',images:false,webSearchPotential:false,reasoning:null}];},
     async warm(){},
     async signIn(){connected=true;return session();}, async disconnect(){connected=false;},cancelSignIn(){},
-    async run({input,signal,onDelta,instructions,tools,webSearch}){
+    async run({input,signal,onDelta,onToolDelta,instructions,tools,webSearch}){
       const guidance=instructions??input[0]?.content??'';
       if(guidance.startsWith('Summarize')) return {text:'Demo continuity: preserve the original goals and refer to the linked archive for older tasks.'};
       const allowed=name=>tools?.[0]?.tools.some(t=>t.name===name);
@@ -61,6 +61,12 @@ export function demoAdapter(){
         calls.push(call('worker_create',{model:'demo-text',task:'Review the simulated workspace.'}));text='I’ll delegate a file review.';
       } else text='You’re in the offline demo. This is a scripted, streamed reply.\n\nTry asking me to list files, inspect a folder or delegate a task. All demo actions are simulated.';
       for(const piece of text.match(/.{1,7}/gs)){await sleep(32,undefined,{signal});onDelta?.(piece);}
+      // #18: the calls stream too (start, argument pieces, end), like a real server, so early desktop steps can be tried offline.
+      if(onToolDelta)for(const [index,c] of calls.entries()){
+        onToolDelta({kind:'start',index,callId:c.call_id,name:c.name});
+        for(const piece of c.arguments.match(/.{1,12}/gs)){await sleep(16,undefined,{signal});onToolDelta({kind:'args',index,callId:c.call_id,name:c.name,delta:piece});}
+        onToolDelta({kind:'end',index,callId:c.call_id,name:c.name});
+      }
       return {text,calls,...(webSearch&&!last&&/public source/i.test(prompt)?{citations:[{url:'https://example.com/',title:'Sample source (offline demo)',start:0,end:text.length}]}:{})};
     }
   };

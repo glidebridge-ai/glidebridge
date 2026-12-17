@@ -307,6 +307,8 @@ function renderVoiceLanguages() {
   show('voiceLanguageHint',Boolean(hint));
   $('spokenReplies').checked = state?.spokenReplies === true;
   $('spokenReplies').disabled = pending.has('setSpokenReplies');
+  $('streamSteps').checked = state?.streamSteps === true;
+  $('streamSteps').disabled = pending.has('setStreamSteps');
 }
 async function loadVoiceLanguages() {
   if (!state || state.voice !== 'off') return;
@@ -2088,6 +2090,10 @@ $('voiceLanguage').onchange = async () => {
 $('spokenReplies').onchange = async () => {
   const on = $('spokenReplies').checked;
   if (!(await call('setSpokenReplies',{on}))) $('spokenReplies').checked = state?.spokenReplies === true;
+};
+$('streamSteps').onchange = async () => {
+  const on = $('streamSteps').checked;
+  if (!(await call('setStreamSteps',{on}))) $('streamSteps').checked = state?.streamSteps === true;
 };
 $('traceMode').onchange = () => {
   $('traceAcknowledge').checked = false;

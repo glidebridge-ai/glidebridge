@@ -463,6 +463,7 @@ async function request(name,p={}) {
     case 'listVoiceLanguages':return assistant.listVoiceLanguages();
     case 'setVoiceLanguage':return assistant.setVoiceLanguage(p.culture);
     case 'setSpokenReplies':return assistant.setSpokenReplies(p.on);
+    case 'setStreamSteps':return assistant.setStreamSteps(p.on);
     case 'attachFiles': {
       canPick();
       if(smoke){await assistant.attachments.add([join(base,'sample-note.md')]);assistant.push();return;}

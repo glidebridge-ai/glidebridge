@@ -23,7 +23,7 @@ const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','desktop-helper','speech-out','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
@@ -56,6 +56,13 @@ function captureStat({imageBytes,encodeMs}){
   const safe={};
   if(Number.isSafeInteger(imageBytes)&&imageBytes>=0&&imageBytes<=12_000_000)safe.imageBytes=imageBytes;
   if(Number.isSafeInteger(encodeMs)&&encodeMs>=0&&encodeMs<=60_000)safe.encodeMs=encodeMs;
+  return safe;
+}
+// #18 one streamed desktop batch: counts and times only, never step text.
+function streamStat(input){
+  const safe={};
+  for(const key of ['steps','sent'])if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=12)safe[key]=input[key];
+  for(const key of ['firstStepMs','responseMs'])if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=600_000)safe[key]=input[key];
   return safe;
 }
 const turnOutcomes=new Set(['completed','stopped','error','steered','ignored']);
@@ -100,6 +107,7 @@ export class Diagnostics{
         ...(stage==='voice-turn'?voiceTurn(input):{}),
         ...(stage==='stt'?sttStat(input):{}),
         ...(stage==='desktop-capture'?captureStat(input):{}),
+        ...(stage==='desktop-stream'?streamStat(input):{}),
         ...((stage==='desktop-helper'||stage==='speech-out')&&Number.isSafeInteger(input.startMs)&&input.startMs>=0&&input.startMs<=120_000?{startMs:input.startMs}:{}),
         ...(codes.has(code)?{code}:{}),
         ...(typeof retryable==='boolean'?{retryable}:{}),
