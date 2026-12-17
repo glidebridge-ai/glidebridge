@@ -344,6 +344,27 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(userTexts().length,turns);
   assert.equal(captureCount,prior);
   agent.windows.capture=capture;
+  // #19 Live in the demo: the offline Live provider is the only choice, so the button is ready. No real audio, key or network.
+  await until(()=>run('!document.querySelector("#liveEntry").disabled'),'Live button ready');
+  assert.deepEqual(agent.state.liveOptions.map(o=>o.id),['demo-live']);
+  await click('liveEntry');
+  await until(()=>run('!document.querySelector("#livePanel").hidden&&document.querySelector("#panel").open'),'Live disclosure');
+  assert.match(await run('document.querySelector("#livePanel").textContent'),/Demo Live[\s\S]*per minute[\s\S]*10 minutes/);
+  assert.equal(agent.state.voice,'off');
+  await screen('live-disclosure');
+  await click('confirmLive');
+  await until(()=>!!widget()&&agent.state.voice==='live'&&!!agent.live,'Live started with the widget');
+  await until(()=>widgetRun('document.querySelector("#widget").dataset.live==="true"&&document.querySelector("#widgetStatus").textContent.startsWith("Live")'),'widget shows a Live label');
+  await until(()=>run('document.querySelector("#voiceInline").textContent.startsWith("Live")||document.querySelector("#voiceInline").textContent.startsWith("Connecting")'),'status shows Live');
+  assert.equal(await run('document.querySelector("#liveEntry").getAttribute("aria-pressed")'),'true');
+  assert.equal(await widgetRun('window.bridge.call("send",{text:"must fail"}).then(()=>false,e=>e.message.includes("only controls"))'),true);
+  await until(()=>userTexts().includes('Show me the files in the sample folder.'),'Live transcript saved');
+  await until(()=>run('document.querySelectorAll(".liveTag").length>0'),'Live label on the saved transcript');
+  await screen('live-widget',widget());
+  await widgetRun('document.querySelector("#widgetStop").click()');
+  await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&!agent.live&&!agent.state.live&&!agent.voiceControl&&agent.state.voice==='off','Live Stop ends Live and the microphone');
+  assert.equal(await run('document.querySelector("#liveEntry").getAttribute("aria-pressed")'),'false');
+  assert.ok(current().messages.some(m=>m.role==='system'&&m.text.startsWith('Live session ended')));
   agent.voice.start=async ({onStatus})=>{
     onStatus({status:'error',code:'microphone'});
     throw Object.assign(Error('Default microphone not available.'),{code:'microphone'});
@@ -387,5 +408,5 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   if(await run('document.querySelector("#panel").open'))await click('close');
   await click('activity');
   await screen('usage');
-  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, direct dictation, hands-free widget Stop/Restore, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
+  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, direct dictation, hands-free widget Stop/Restore, Live disclosure/widget/transcript/Stop, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
 }

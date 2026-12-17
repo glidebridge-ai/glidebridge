@@ -158,7 +158,7 @@ function widgetState(a){
   const detail=a?.state.voiceDetail??{}, phase=detail.status;
   const level=detail.levelObserved&&Number.isFinite(detail.level)?Math.max(0,Math.min(100,detail.level)):null;
   const talk=widgetTalk(a);
-  // #19 Live reuses the existing widget states; its own labels come with the Live UI (W10d).
+  // #19 Live reuses the widget states; the widget shows its own Live labels (the `live` flag below).
   const live=a?.state.live,liveName=live?.provider.label;
   const status=phase==='error'?'error':detail.code==='queue-full'?'queue-full':detail.code==='expired'?'expired':
     live?({starting:'starting',speaking:'speaking',thinking:'acting',acting:'acting'}[live.status]??'listening'):
@@ -400,12 +400,13 @@ async function request(name,p={}) {
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
     case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':{
       if(name==='providers')return providerSettings.publicView();
-      if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy)throw Error('Stop the current task before changing providers.');
-      // Replies never contain a key; only hasKey.
-      if(name==='saveProvider')return providerSettings.save(p);
-      if(name==='removeProvider')return providerSettings.remove(p.id);
-      if(name==='setProviderKey')return providerSettings.setKey(p.id,p.key);
-      if(name==='clearProviderKey')return providerSettings.clearKey(p.id);
+      if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
+      // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
+      const changed=r=>{assistant.refreshLive();assistant.push();return r;};
+      if(name==='saveProvider')return changed(providerSettings.save(p));
+      if(name==='removeProvider')return changed(providerSettings.remove(p.id));
+      if(name==='setProviderKey')return changed(providerSettings.setKey(p.id,p.key));
+      if(name==='clearProviderKey')return changed(providerSettings.clearKey(p.id));
       return router.test(p.id);
     }
     // #25 speech servers. Replies never contain a key; only hasKey. Nothing changes while the microphone is on.

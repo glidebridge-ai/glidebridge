@@ -17,6 +17,12 @@ const labels = {
   expired:'20-minute limit · mic off', 'queue-full':'Voice queue full · mic off', stopped:'Microphone off',
   ignored:'Not for me', speaking:'Speaking…'
 };
+// Live mode (the `live` flag from the app): its own short labels. The widget still sends only Stop and Restore.
+const liveLabels = {
+  starting:'Live · connecting', listening:'Live · listening', waiting:'Live · listening', ready:'Live · listening', audio:'Live · listening',
+  speech:'Live · listening', speaking:'Live · speaking', acting:'Live · running a step', paused:'Live · ending', stopped:'Live ended',
+  error:'Live stopped', expired:'Live time limit · ended'
+};
 let busy = false;
 let revision = 0;
 const askBox = byId('widgetAsk');
@@ -118,7 +124,8 @@ function render(next) {
   const shortcut = typeof next?.shortcut === 'string' ? next.shortcut : '';
   const detail = typeof next?.detail === 'string' ? next.detail : '';
   // The status line shows only status text. The AI reply has its own area below.
-  const secondary = detail || (finished ? '' : 'On-device microphone');
+  const isLive = next?.live === true;
+  const secondary = detail || (finished ? '' : isLive ? 'Audio goes to the Live provider' : 'On-device microphone');
   const heard = typeof next?.heard === 'string' ? next.heard : '';
   const reply = typeof next?.reply === 'string' ? next.reply : '';
   widget.classList.toggle('talking',!!heard);
@@ -130,10 +137,11 @@ function render(next) {
   replyText.classList.toggle('pending',!reply);
   replyText.classList.toggle('streaming',!!reply && next?.replying === true);
   widget.dataset.status = code;
+  widget.dataset.live = isLive ? 'true' : 'false';
   widget.classList.toggle('signal', measured && level > 0);
   widget.classList.toggle('finished',finished);
   const headline = code === 'queued' && depth ?
-    depth + (depth === 1 ? ' phrase queued' : ' phrases queued') : labels[code];
+    depth + (depth === 1 ? ' phrase queued' : ' phrases queued') : isLive && liveLabels[code] || labels[code];
   text(statusText,headline);
   expiresAt = !finished && Number.isFinite(next?.expiresAt) ? next.expiresAt : 0;
   tick();
@@ -145,7 +153,7 @@ function render(next) {
   meter.hidden = !measured;
   meter.value = level;
   renderAsk(finished ? null : next?.ask);
-  const label = 'Stop hands-free and return to chat';
+  const label = isLive ? 'Stop Live and return to chat' : 'Stop hands-free and return to chat';
   stop.title = label + (shortcut ? ' · ' + shortcut : '');
   stop.setAttribute('aria-label', label);
   stop.setAttribute('aria-keyshortcuts', 'Escape' + (shortcut ? ' ' + shortcut.replace('Ctrl','Control') : ''));
