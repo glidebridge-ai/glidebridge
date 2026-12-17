@@ -21,7 +21,7 @@ powershell.exe -NoProfile -STA -Command "Add-Type -LiteralPath '.\tests\practice
 
 ## Voice checks
 
-First open **Preferences → Device check**. Verify the screen probe reports a small sample without moving your mouse or sending a model request. Select **English**, press **Check mic**, then say “The library is open today.” Repeat in **Persian** with “امروز کتابخانه باز است”. The input meter should rise while speaking. One final transcript should remain for review with the mic off. Close and reopen: text should be gone. Confirm the chat, usage and request trace have not changed. Try denying microphone access and stopping during warm-up. Do not apply a simulated result to a physical device.
+First open **Preferences → Voice → Device check**. Verify the screen probe reports a small sample without moving your mouse or sending a model request. Select **English**, press **Check mic**, then say “The library is open today.” Repeat in **Persian** with “امروز کتابخانه باز است”. The input meter should rise while speaking. One final transcript should remain for review with the mic off. Close and reopen: text should be gone. Confirm the chat, usage and request trace have not changed. Try denying microphone access and stopping during warm-up. Do not apply a simulated result to a physical device.
 
 | Scenario | Expected result |
 | --- | --- |
@@ -148,7 +148,7 @@ For a comparison, use the same PC, microphone distance, input, language setting,
 | Current | | | | | | |
 | Comparison | | | | | | |
 
-Measure last spoken word → final text → first visible action → verified outcome with a stopwatch. Count failed runs separately from completed latency measurements. **Activity → Latest run timing** and `voice-turn.elapsedMs` in **Preferences → Show log file** start at submission; the latter groups milestones by local ordinal. For hands-free, the “Speech end →” rows and `voice-turn.afterSpeechMs` start at the last spoken word (approximate: the fixed 800 ms end-of-speech wait plus decoding), and the `turn-end` row closes the turn with its `outcome`. Only the newest instruction responsible for a turn is measured. Device check time to final text and `voice.afterQuietMs` start **after** endpoint detection. A desktop receipt measures dispatch, not the outcome. Never publish a speed claim without reporting correctness and interruption failures.
+Measure last spoken word → final text → first visible action → verified outcome with a stopwatch. Count failed runs separately from completed latency measurements. **Activity → Latest run timing** and `voice-turn.elapsedMs` in **Preferences → Privacy & diagnostics → Show log file** start at submission; the latter groups milestones by local ordinal. For hands-free, the “Speech end →” rows and `voice-turn.afterSpeechMs` start at the last spoken word (approximate: the fixed 800 ms end-of-speech wait plus decoding), and the `turn-end` row closes the turn with its `outcome`. Only the newest instruction responsible for a turn is measured. Device check time to final text and `voice.afterQuietMs` start **after** endpoint detection. A desktop receipt measures dispatch, not the outcome. Never publish a speed claim without reporting correctness and interruption failures.
 
 ## Before using live content
 

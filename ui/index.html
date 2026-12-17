@@ -125,125 +125,158 @@
       <div class="spacer"></div>
       <button id="close" class="icon" aria-label="Close" title="Close (Esc)" autofocus><svg><use href="#cross"/></svg></button>
     </div>
-    <nav id="settingsJump" aria-label="Preferences sections" hidden>
-      <button data-jump="login">General</button>
-      <button data-jump="voiceSetup">Voice</button>
-      <button data-jump="toolSafety">Tools</button>
-      <button data-jump="diagnostics">Logs</button>
-      <button data-jump="settingsForm">Limits</button>
-    </nav>
     <div id="panelNotice" hidden role="status"></div>
     <div id="panelBody">
       <section id="settingsPanel" hidden>
-        <div id="login" tabindex="-1">
-          <div>
-            <h3 id="accountTitle">ChatGPT</h3>
-            <p id="accountStatus"></p>
-          </div>
-          <button id="disconnect" hidden>Disconnect</button>
-        </div>
-        <div class="setting" id="shortcutSettings">
-          <div class="row"><label for="stopHotkey">Global Stop shortcut</label><select id="stopHotkey">
-            <option value="Ctrl+Alt+Backspace">Ctrl + Alt + Backspace</option>
-            <option value="Ctrl+Shift+Backspace">Ctrl + Shift + Backspace</option>
-            <option value="Ctrl+Alt+Space">Ctrl + Alt + Space</option>
-            <option value="F9">F9</option>
-          </select></div>
-          <p id="stopHotkeyStatus" role="status"></p>
-        </div>
-        <div class="setting" id="voiceSetup" tabindex="-1">
-        <div class="row"><h3>Microphone</h3>
-          <button id="openDeviceCheck" data-device-check type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#pulse"/></svg>Device check</button>
-        </div>
-        <div id="voiceReadout">
-          <h3 id="voiceStatus" role="status">Microphone off</h3>
-          <meter id="voiceMeter" hidden min="0" max="100" value="0" aria-label="Local microphone input level"></meter>
-          <p id="voiceCulture" hidden></p>
-          <p id="voiceHint" hidden></p>
-          <p id="decoderStatus" hidden></p>
-        </div>
-        <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. No live audio.</p>
-        <div id="voiceLanguageSettings">
-          <div class="row">
-            <label for="voiceLanguage">Recognition language</label>
-          </div>
-          <select id="voiceLanguage" aria-describedby="voiceLanguageHint">
-            <option value="auto">Automatic</option>
-          </select>
-          <p id="voiceLanguageHint" role="status"></p>
-          <p id="voiceLanguageHelp">Automatic, English, or Persian. No Windows Speech language pack is required.</p>
-        </div>
-        <div id="spokenReplySettings">
-          <label class="row" for="spokenReplies">Read hands-free replies aloud <input type="checkbox" id="spokenReplies" aria-describedby="spokenRepliesHelp"></label>
-          <p id="spokenRepliesHelp">Off by default. Uses an English Windows voice on this PC; nothing is sent online. Reads up to about 250 characters of the final reply; other languages stay silent. The microphone ignores sound while it speaks. Stop or a new message cuts it. Headphones work best.</p>
-        </div>
-        <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
-        <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
-        <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes.</p>
-        </div>
-        <div class="setting" id="toolSafety" tabindex="-1">
-          <h3>Windows tools</h3>
-          <p>With a compatible model, Glidebridge can use PowerShell and control the desktop during tasks you request. Commands run as your Windows user, not as administrator, and may affect files outside the chat’s working folder.</p>
-          <p>Glidebridge does not capture the screen in the background. In a regular chat, ask for a screenshot as part of a task. Authorized screenshots go to ChatGPT and are encrypted locally so later messages in the same chat can reuse them until compaction or clearing.</p>
-          <p id="demoRisk" hidden>Demo only: all actions are simulated. No account or computer access.</p>
-          <p>Stop a task with <kbd>Esc</kbd> in chat, the Stop button, or your global shortcut.</p>
-        </div>
-        <div class="setting" id="diagnostics" tabindex="-1">
-          <div class="row"><h3>Diagnostics</h3><button id="openLog">Show log file</button></div>
-          <p>Show the local troubleshooting log in File Explorer.</p>
-        </div>
-        <div class="setting" id="requestTrace">
-          <div class="row">
-            <h3>Request trace</h3>
-            <span id="traceStatus" role="status">Off</span>
-          </div>
-          <p id="traceLocation">Saved in Glidebridge’s local app-data folder. The trace is never sent automatically.</p>
-          <p id="traceLimits">Recording stops automatically at its time or size limit.</p>
-          <p id="traceEnded" hidden></p>
-          <p id="traceExpiry" hidden></p>
-          <p id="traceFileState" hidden>Clear the saved file before starting a new trace.</p>
-          <form id="traceForm">
-            <label for="traceMode">What to record</label>
-            <select id="traceMode">
-              <option value="metadata" selected>Metadata only</option>
-              <option value="detailed">Detailed text (redacted)</option>
-            </select>
-            <p id="traceModeHelp">Records event names, timing, and usage counts without chat or tool text.</p>
-            <div id="traceWarning" hidden>
-              <p>Redaction may miss private information. A detailed trace may contain chats, skill instructions, file paths, and tool arguments. Tool outputs are summarized, but their contents can still appear elsewhere in a request. Review the file before sharing.</p>
-              <label for="traceAcknowledge">
-                <input id="traceAcknowledge" type="checkbox">
-                <span>I understand the detailed trace can contain sensitive text.</span>
-              </label>
+        <div id="settingsLayout">
+          <nav id="settingsNav" role="tablist" aria-orientation="vertical" aria-label="Preferences sections">
+            <button role="tab" id="tab-general" aria-controls="sec-general" data-section="general" data-jump="login" aria-selected="true" tabindex="0">General</button>
+            <button role="tab" id="tab-models" aria-controls="sec-models" data-section="models" data-jump="settingsForm" aria-selected="false" tabindex="-1">Models</button>
+            <button role="tab" id="tab-voice" aria-controls="sec-voice" data-section="voice" data-jump="voiceSetup" aria-selected="false" tabindex="-1">Voice</button>
+            <button role="tab" id="tab-desktop" aria-controls="sec-desktop" data-section="desktop" data-jump="toolSafety" aria-selected="false" tabindex="-1">Desktop</button>
+            <button role="tab" id="tab-privacy" aria-controls="sec-privacy" data-section="privacy" data-jump="diagnostics" aria-selected="false" tabindex="-1">Privacy &amp; diagnostics</button>
+          </nav>
+          <div id="settingsPages">
+            <section role="tabpanel" id="sec-general" aria-labelledby="tab-general" tabindex="-1">
+              <h3 class="secTitle">General</h3>
+            <div id="login" tabindex="-1">
+              <div>
+                <h3 id="accountTitle">ChatGPT</h3>
+                <p id="accountStatus"></p>
+              </div>
+              <button id="disconnect" hidden>Disconnect</button>
             </div>
-            <button id="traceStart" class="primary" type="submit">Start recording</button>
-          </form>
-          <div class="buttonGroup" id="traceActions">
-            <button id="traceStop" hidden>Stop recording</button>
-            <button id="traceOpen">Show trace file</button>
-            <button id="traceClear" class="danger">Clear trace…</button>
-          </div>
-          <div id="traceClearConfirm" hidden>
-            <p>Delete the local request trace? This cannot be undone.</p>
-            <div class="buttonGroup">
-              <button id="traceCancelClear">Cancel</button>
-              <button id="traceConfirmDelete" class="danger">Delete trace</button>
+            <div class="setting" id="shortcutSettings">
+              <div class="row"><label for="stopHotkey">Global Stop shortcut</label><select id="stopHotkey">
+                <option value="Ctrl+Alt+Backspace">Ctrl + Alt + Backspace</option>
+                <option value="Ctrl+Shift+Backspace">Ctrl + Shift + Backspace</option>
+                <option value="Ctrl+Alt+Space">Ctrl + Alt + Space</option>
+                <option value="F9">F9</option>
+              </select></div>
+              <p id="stopHotkeyStatus" role="status"></p>
             </div>
+            </section>
+            <section role="tabpanel" id="sec-models" aria-labelledby="tab-models" tabindex="-1" hidden>
+              <h3 class="secTitle">Models</h3>
+              <div class="setting" id="modelSettings">
+                <div class="row"><span>Active model</span><button id="chooseModel" type="button" aria-haspopup="dialog">Choose active model</button></div>
+                <p>Pick the model used for new messages. Capabilities are listed in the model panel.</p>
+              </div>
+              <div id="providerList"></div>
+              <div id="providerForm" hidden></div>
+              <div id="thinkingDefaults" hidden></div>
+              <div class="setting" id="contextSetting">
+                <label class="row" for="threshold">Compact context at
+                  <input type="number" id="threshold" form="settingsForm" min="4000" max="500000" step="1" required aria-describedby="contextHelp">
+                </label>
+                <p id="contextHelp">4,000 to 500,000 estimated input tokens. The model’s context limit may trigger compaction earlier.</p>
+              </div>
+            </section>
+            <section role="tabpanel" id="sec-voice" aria-labelledby="tab-voice" tabindex="-1" hidden>
+              <h3 class="secTitle">Voice</h3>
+            <div class="setting" id="voiceSetup" tabindex="-1">
+            <div class="row"><h3>Microphone</h3>
+              <button id="openDeviceCheck" data-device-check type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#pulse"/></svg>Device check</button>
+            </div>
+            <div id="voiceReadout">
+              <h3 id="voiceStatus" role="status">Microphone off</h3>
+              <meter id="voiceMeter" hidden min="0" max="100" value="0" aria-label="Local microphone input level"></meter>
+              <p id="voiceCulture" hidden></p>
+              <p id="voiceHint" hidden></p>
+              <p id="decoderStatus" hidden></p>
+            </div>
+            <p id="voiceNote">Bundled Whisper transcribes on this computer, independently of your ChatGPT plan. Glidebridge sends only the text you submit, not microphone audio. No live audio.</p>
+            <div id="voiceLanguageSettings">
+              <div class="row">
+                <label for="voiceLanguage">Recognition language</label>
+              </div>
+              <select id="voiceLanguage" aria-describedby="voiceLanguageHint">
+                <option value="auto">Automatic</option>
+              </select>
+              <p id="voiceLanguageHint" role="status"></p>
+              <p id="voiceLanguageHelp">Automatic, English, or Persian. No Windows Speech language pack is required.</p>
+            </div>
+            <div id="spokenReplySettings">
+              <label class="row" for="spokenReplies">Read hands-free replies aloud <input type="checkbox" id="spokenReplies" aria-describedby="spokenRepliesHelp"></label>
+              <p id="spokenRepliesHelp">Off by default. Uses an English Windows voice on this PC; nothing is sent online. Reads up to about 250 characters of the final reply; other languages stay silent. The microphone ignores sound while it speaks. Stop or a new message cuts it. Headphones work best.</p>
+            </div>
+            <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
+            <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
+            <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes.</p>
+            </div>
+              <div id="sttProvider" hidden></div>
+            </section>
+            <section role="tabpanel" id="sec-desktop" aria-labelledby="tab-desktop" tabindex="-1" hidden>
+              <h3 class="secTitle">Desktop</h3>
+            <div class="setting" id="toolSafety" tabindex="-1">
+              <h3>Windows tools</h3>
+              <p>With a compatible model, Glidebridge can use PowerShell and control the desktop during tasks you request. Commands run as your Windows user, not as administrator, and may affect files outside the chat’s working folder.</p>
+              <p>Glidebridge does not capture the screen in the background. In a regular chat, ask for a screenshot as part of a task. Authorized screenshots go to ChatGPT and are encrypted locally so later messages in the same chat can reuse them until compaction or clearing.</p>
+              <p id="demoRisk" hidden>Demo only: all actions are simulated. No account or computer access.</p>
+              <p>Stop a task with <kbd>Esc</kbd> in chat, the Stop button, or your global shortcut.</p>
+            </div>
+              <div class="setting" id="fpsSetting">
+                <label class="row" for="fps">Screen capture rate
+                  <select id="fps" form="settingsForm">
+                    <option value="0.25">0.25 fps</option><option value="0.5">0.5 fps</option>
+                    <option value="1">1 fps</option><option value="2">2 fps</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+            <section role="tabpanel" id="sec-privacy" aria-labelledby="tab-privacy" tabindex="-1" hidden>
+              <h3 class="secTitle">Privacy &amp; diagnostics</h3>
+            <div class="setting" id="diagnostics" tabindex="-1">
+              <div class="row"><h3>Diagnostics</h3><button id="openLog">Show log file</button></div>
+              <p>Show the local troubleshooting log in File Explorer.</p>
+            </div>
+            <div class="setting" id="requestTrace">
+              <div class="row">
+                <h3>Request trace</h3>
+                <span id="traceStatus" role="status">Off</span>
+              </div>
+              <p id="traceLocation">Saved in Glidebridge’s local app-data folder. The trace is never sent automatically.</p>
+              <p id="traceLimits">Recording stops automatically at its time or size limit.</p>
+              <p id="traceEnded" hidden></p>
+              <p id="traceExpiry" hidden></p>
+              <p id="traceFileState" hidden>Clear the saved file before starting a new trace.</p>
+              <form id="traceForm">
+                <label for="traceMode">What to record</label>
+                <select id="traceMode">
+                  <option value="metadata" selected>Metadata only</option>
+                  <option value="detailed">Detailed text (redacted)</option>
+                </select>
+                <p id="traceModeHelp">Records event names, timing, and usage counts without chat or tool text.</p>
+                <div id="traceWarning" hidden>
+                  <p>Redaction may miss private information. A detailed trace may contain chats, skill instructions, file paths, and tool arguments. Tool outputs are summarized, but their contents can still appear elsewhere in a request. Review the file before sharing.</p>
+                  <label for="traceAcknowledge">
+                    <input id="traceAcknowledge" type="checkbox">
+                    <span>I understand the detailed trace can contain sensitive text.</span>
+                  </label>
+                </div>
+                <button id="traceStart" class="primary" type="submit">Start recording</button>
+              </form>
+              <div class="buttonGroup" id="traceActions">
+                <button id="traceStop" hidden>Stop recording</button>
+                <button id="traceOpen">Show trace file</button>
+                <button id="traceClear" class="danger">Clear trace…</button>
+              </div>
+              <div id="traceClearConfirm" hidden>
+                <p>Delete the local request trace? This cannot be undone.</p>
+                <div class="buttonGroup">
+                  <button id="traceCancelClear">Cancel</button>
+                  <button id="traceConfirmDelete" class="danger">Delete trace</button>
+                </div>
+              </div>
+            </div>
+            </section>
+          </div>
+          <form id="settingsForm" novalidate></form>
+          <div id="settingsFooter">
+            <span id="saveStatus" role="status"></span>
+            <button type="submit" form="settingsForm" class="primary" id="save">Save preferences</button>
           </div>
         </div>
-        <form class="setting" id="settingsForm" tabindex="-1">
-          <label class="row" for="fps">Screen capture rate
-            <select id="fps">
-              <option value="0.25">0.25 fps</option><option value="0.5">0.5 fps</option>
-              <option value="1">1 fps</option><option value="2">2 fps</option>
-            </select>
-          </label>
-          <label class="row" for="threshold">Compact context at
-            <input type="number" id="threshold" min="4000" max="500000" step="1" required aria-describedby="contextHelp">
-          </label>
-          <p id="contextHelp">4,000 to 500,000 estimated input tokens. The model’s context limit may trigger compaction earlier.</p>
-          <button type="submit" class="primary" id="save">Save preferences</button>
-        </form>
       </section>
       <section id="modelsPanel" hidden>
         <div class="row"><h3>Available models</h3><button id="refresh">Refresh</button></div>

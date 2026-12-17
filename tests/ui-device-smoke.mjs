@@ -151,6 +151,7 @@ try {
   assert.deepEqual(await evaluate(()=>window.calls.at(-1)),{name:'stopDeviceCheck',payload:{close:true}},'even a read-only open closes the IPC viewer');
   await evaluate(()=>window.appChange({busy:true}));
   await click('preferences');
+  await q('tab-voice').click();
   await click('openDeviceCheck');
   assert.equal(await q('deviceClose').getAttribute('aria-label'),'Back to Preferences');
   assert(await q('deviceMicRun').isDisabled(),'never starts mid-task');
