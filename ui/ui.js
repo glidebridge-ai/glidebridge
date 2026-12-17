@@ -12,6 +12,8 @@ const pending = new Set();
 const displayed = new Map();
 let state;
 let activePanel;
+let prefSection = 'general';
+const prefKey = 'gb.prefSection';
 let follow = true;
 let modelSignature = '';
 let attachmentSignature = '';
@@ -1491,17 +1493,37 @@ function placeStop() {
   else if (panel.open) $('close').before($('stop'));
   else $('send').before($('stop'));
 }
+const prefTabs = () => [...$('settingsNav').querySelectorAll('[role=tab]')];
+function rememberedSection() {
+  try { const id = localStorage.getItem(prefKey); if (id && $('tab-' + id)) return id; } catch { /* Storage may be unavailable; the in-memory choice is used. */ }
+  return $('tab-' + prefSection) ? prefSection : 'general';
+}
+function showSection(id, focus) {
+  if (!$('tab-' + id)) id = 'general';
+  prefSection = id;
+  try { localStorage.setItem(prefKey, id); } catch { /* In-memory fallback only. */ }
+  for (const tab of prefTabs()) {
+    const on = tab.dataset.section === id;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    show('sec-' + tab.dataset.section, on);
+  }
+  $('settingsPages').scrollTop = 0;
+  if (id === 'voice') void loadVoiceLanguages();
+  if (focus === 'panel') $('sec-' + id).focus({preventScroll:true});
+  else if (focus === 'tab') $('tab-' + id).focus();
+}
 function openPanel(name, section) {
   if (!state || panel.open || previewDialog.open) return;
   activePanel = name;
   panel.classList.toggle('drawer',name === 'sessions');
   panel.dataset.view = name;
-  show('settingsJump', name === 'settings');
   for (const key in titles) show(key+'Panel', name === key);
   $('panelTitle').textContent = titles[name];
   show('panelNotice', false);
   $('fps').value = state.fps;
   $('threshold').value = state.threshold;
+  $('saveStatus').textContent = '';
   renderPanel();
   panel.showModal();
   placeStop();
@@ -1516,7 +1538,8 @@ function openPanel(name, section) {
     void refreshTrace(true);
     traceTimer = setInterval(() => { renderTrace(); void refreshTrace(); },1000);
     if (section === 'voiceSetup' || state.voice === 'off') void loadVoiceLanguages();
-    if (section) $(section).scrollIntoView({block:'start'});
+    const jump = prefTabs().find(tab => tab.dataset.jump === section);
+    showSection(jump ? jump.dataset.section : rememberedSection(), jump ? 'panel' : '');
   } else if (name === 'activity') {
     void refreshUsage();
     usageTimer = setInterval(refreshUsage, 15000);
@@ -1527,13 +1550,16 @@ function openPanel(name, section) {
     $('sessionQuery').focus({preventScroll:true});
   }
 }
-for (const button of $('settingsJump').querySelectorAll('button')) {
-  button.onclick = () => {
-    const section = $(button.dataset.jump);
-    section.focus({preventScroll:true});
-    section.scrollIntoView({block:'start'});
-  };
-}
+for (const tab of prefTabs()) tab.onclick = () => showSection(tab.dataset.section, 'tab');
+$('settingsNav').onkeydown = event => {
+  const tabs = prefTabs(), at = tabs.indexOf(document.activeElement), step = {ArrowDown:1, ArrowRight:1, ArrowUp:-1, ArrowLeft:-1}[event.key];
+  if (at < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : step ? (at + step + tabs.length) % tabs.length : -1;
+  if (next < 0) return;
+  event.preventDefault();
+  showSection(tabs[next].dataset.section, 'tab');
+};
+$('chooseModel').onclick = () => { panel.close(); openPanel('models'); };
 panel.onclose = () => {
   if (!panel.open) {
     activePanel = null;
@@ -1695,7 +1721,15 @@ $('disconnect').onclick = async () => {
 };
 $('settingsForm').onsubmit = async event => {
   event.preventDefault();
-  if (await call('settings', {fps: Number($('fps').value),threshold: Number($('threshold').value)}) && activePanel === 'settings') panel.close();
+  const fps = Number($('fps').value), threshold = Number($('threshold').value), status = $('saveStatus');
+  if (!Number.isInteger(threshold) || threshold < 4000 || threshold > 500000) {
+    status.textContent = 'Compact context at must be a whole number from 4,000 to 500,000.';
+    showSection('models', '');
+    $('threshold').focus();
+    return;
+  }
+  status.textContent = '';
+  if (await call('settings', {fps, threshold}) && activePanel === 'settings') status.textContent = 'Preferences saved.';
 };
 
 const starters = {

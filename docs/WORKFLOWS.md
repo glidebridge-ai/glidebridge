@@ -4,7 +4,7 @@ Try **Glidebridge Offline Demo** first. For live checks, use a standard Windows 
 
 ## See what your microphone actually hears
 
-Open **Preferences → Device check**, choose English or Persian and press **Check mic**. Speak one short phrase after the meter appears or the panel says Listening. Pause and compare the transcript with what you said. The mic stops on the first result. Close the panel to discard it. This uses no model request and does not draft a chat message.
+Open **Preferences → Voice → Device check**, choose English or Persian and press **Check mic**. Speak one short phrase after the meter appears or the panel says Listening. Pause and compare the transcript with what you said. The mic stops on the first result. Close the panel to discard it. This uses no model request and does not draft a chat message.
 
 Press **Check screen** separately to test a tiny sample of your main display. It will not move the pointer, save an image, or authorize an agent. A pass tells you Windows capture could read that sample, not that input will reach another app.
 
@@ -19,7 +19,7 @@ Press **Check screen** separately to test a tiny sample of your main display. It
 
 Click **Microphone**, wait until listening, then say “The library is open today.” It appears as an editable draft. Review it before sending. Click the mic again to stop. In a separate safe setup, close sensitive windows, click **Hands-free**, review the first-use notice and start. The main window minimizes to the taskbar (open it from there to watch the chat while listening); the small widget always has **Stop** and **Restore**. Check the visible state and speak one ordinary reversible instruction. Only the first finalized phrase includes an initial screenshot. Extra screenshots happen only if the task specifically requires the model’s capture tool, or as the one view after a batch that sent input. Say something unrelated near the microphone: the widget should show **Not for me** and do nothing. For a risky request (for example “send this email”), the widget shows a short question with buttons for up to 60 seconds; click one and the answer is sent as a new message. While a batch acts you see the agent cursor, and your normal cursor returns after it. Use Stop/Restore or your configured global shortcut to end listening and running work. Do not use hands-free on a sensitive screen.
 
-Try “Give me five tips for organizing a test folder”, then after a pause “Make it two tips instead.” Watch the queue while the first phrase decodes. Neither a partial transcript nor a moving meter is a submitted instruction. Use the widget Stop or registered hotkey for an immediate stop; spoken Stop must be recognized first. If local recognition is not working, choose **English** or **Persian** in Preferences and check the Windows recording device. **Win+H** is the separate Microsoft online fallback, not an app-integrated service.
+Try “Give me five tips for organizing a test folder”, then after a pause “Make it two tips instead.” Watch the queue while the first phrase decodes. Neither a partial transcript nor a moving meter is a submitted instruction. Use the widget Stop or registered hotkey for an immediate stop; spoken Stop must be recognized first. If local recognition is not working, choose **English** or **Persian** in Preferences → Voice and check the Windows recording device. **Win+H** is the separate Microsoft online fallback, not an app-integrated service.
 
 ## Compare an authorized retained image across messages
 
@@ -63,7 +63,7 @@ With local speech enabled, speak briefly while watching the input meter. A signa
 
 ## Compare consecutive requests
 
-1. Open **Preferences → Request trace**, keep **Metadata only** selected and choose **Start recording**. It is off by default and does not alter what goes to OpenAI.
+1. Open **Preferences → Privacy & diagnostics → Request trace**, keep **Metadata only** selected and choose **Start recording**. It is off by default and does not alter what goes to OpenAI.
 2. Start in a disposable chat and keep the same model. Ask two text-only follow-ups, then ask only to list the names in a disposable, empty workspace, with no desktop capture. Try a separate intentionally image-based step only if the screen has no sensitive material.
 3. Stop capture. Open the JSONL file. Find paired `request` and `completed` rows with the same `call`. Check `prefix.change`, `prefix.sharedItems` and `prefix.firstDifferentIndex` on follow-ups. Compare ordered input-item fingerprints and tool namespace fingerprints across consecutive requests. Prefer request rows within the same kind and model; summaries and workers have separate contexts. A retained screenshot now keeps its exact input position and data until compaction. A changing model, offered tools, selected skill, or compaction can shorten the shared prefix.
 4. The trace file will expire. Select **Clear trace** and confirm when finished. Only select **Detailed text** when metadata cannot answer the question, and inspect/redact any locally copied excerpt before sharing.
