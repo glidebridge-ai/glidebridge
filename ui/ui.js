@@ -36,7 +36,10 @@ let voiceModeRequested;
 let handsfreeDisclosed = false;
 let liveDisclosed = false;
 let liveSignature = '';
-const liveOther = {model: false, voice: false};
+const liveOther = {model: false, voice: false, transcribe: false};
+// The list and Other… box of each Live choice; the transcription model is OpenAI Realtime only.
+const LIVE_IDS = {model: ['liveModelSelect','liveModelOther'], voice: ['liveVoice','liveVoiceOther'], transcribe: ['liveTranscribe','liveTranscribeOther']};
+const LIVE_TRANSCRIBE = ['gpt-4o-mini-transcribe','gpt-4o-transcribe'];
 const liveAutoTried = new Set();
 const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on', live:'Live on'};
 let lastNotice = '';
@@ -1942,37 +1945,51 @@ function renderChecklist() {
   const chatRow = node('label', null, 'check'); chatRow.append(chatOnly, node('span', 'Chat models only'));
   const list = node('div', null, 'checkList'); list.id = 'checklistRows';
   const advice = node('p', null, 'providerNote'); advice.id = 'checklistAdvice';
-  const draw = () => {
-    const rows = checklistRows(), needle = c.search.trim().toLowerCase();
-    const visible = rows.filter(r => (!c.chatOnly || isChatItem(r) || c.picked.has(r.remoteId)) && (!needle || (r.remoteId + ' ' + r.label).toLowerCase().includes(needle)));
+  let visible = [];
+  const drawCounts = (rows = checklistRows()) => {
     const chat = rows.filter(isChatItem).length;
     counts.textContent = rows.length + ' found · ' + chat + ' chat · ' + c.picked.size + ' chosen' + (c.truncated ? ' · the list was cut at 1,000' : '');
     advice.textContent = provider.modelMode !== 'all' ? '' : chat > 50 ? 'This server has many models. "Only the ones I choose" keeps the model list short. Save choice switches to it.' : 'Save choice switches this server to "Only the ones I choose".';
-    list.replaceChildren();
-    for (const r of visible.slice(0, c.shown)) {
-      const box = document.createElement('input'); box.type = 'checkbox'; box.checked = c.picked.has(r.remoteId);
-      box.onchange = () => {
-        if (box.checked && c.picked.size >= MAX_CHOSEN) { box.checked = false; c.message = 'You can choose up to ' + MAX_CHOSEN + ' models for one server.'; message.textContent = c.message; return; }
-        if (box.checked) c.picked.set(r.remoteId, null); else c.picked.delete(r.remoteId);
-        draw();
-      };
-      const row = node('label', null, 'check');
-      const bits = [r.remoteId, r.deprecated && '(retiring)', r.live && 'Live', r.added && 'added by name', c.picked.get(r.remoteId) && formatNames[c.picked.get(r.remoteId)]];
-      row.append(box, node('span', bits.filter(Boolean).join(' · ')));
-      list.append(row);
-    }
-    if (visible.length > c.shown) {
-      const more = node('button', 'Show more (' + (visible.length - c.shown) + ')'); more.type = 'button'; more.id = 'checklistMore';
-      more.onclick = () => { c.shown += 200; draw(); };
-      list.append(more);
-    }
-    if (!visible.length) list.append(node('p', c.listed ? 'No model matches.' : 'No models yet. Press Get models, or add one by name.', 'providerNote'));
-    all.onclick = () => {
-      for (const r of visible) { if (c.picked.size >= MAX_CHOSEN) break; if (!r.deprecated && !c.picked.has(r.remoteId)) c.picked.set(r.remoteId, null); }
-      draw();
+  };
+  // One row. A tick changes only its row and the counts: rebuilding the list would remove the focused box, and Chromium then scrolls the list to the top.
+  const rowOf = r => {
+    const box = document.createElement('input'); box.type = 'checkbox'; box.checked = c.picked.has(r.remoteId);
+    const text = node('span');
+    const label = () => { text.textContent = [r.remoteId, r.deprecated && '(retiring)', r.live && 'Live', r.added && 'added by name', c.picked.get(r.remoteId) && formatNames[c.picked.get(r.remoteId)]].filter(Boolean).join(' · '); };
+    box.onchange = () => {
+      if (box.checked && c.picked.size >= MAX_CHOSEN) { box.checked = false; c.message = 'You can choose up to ' + MAX_CHOSEN + ' models for one server.'; message.textContent = c.message; return; }
+      if (box.checked) c.picked.set(r.remoteId, null); else c.picked.delete(r.remoteId);
+      label(); drawCounts();
     };
+    label();
+    const row = node('label', null, 'check'); row.append(box, text);
+    return row;
+  };
+  // Show more adds the next rows under the old ones and moves the focus to the first new box (the same reason: the focused element is never removed).
+  const moreButton = () => {
+    const more = node('button', 'Show more (' + (visible.length - c.shown) + ')'); more.type = 'button'; more.id = 'checklistMore';
+    more.onclick = () => {
+      const added = visible.slice(c.shown, c.shown + 200).map(rowOf);
+      c.shown += 200;
+      more.before(...added);
+      added[0]?.querySelector('input').focus({preventScroll: true});
+      if (visible.length > c.shown) more.textContent = 'Show more (' + (visible.length - c.shown) + ')'; else more.remove();
+    };
+    return more;
+  };
+  const draw = () => {
+    const rows = checklistRows(), needle = c.search.trim().toLowerCase();
+    visible = rows.filter(r => (!c.chatOnly || isChatItem(r) || c.picked.has(r.remoteId)) && (!needle || (r.remoteId + ' ' + r.label).toLowerCase().includes(needle)));
+    drawCounts(rows);
+    list.replaceChildren(...visible.slice(0, c.shown).map(rowOf));
+    if (visible.length > c.shown) list.append(moreButton());
+    if (!visible.length) list.append(node('p', c.listed ? 'No model matches.' : 'No models yet. Press Get models, or add one by name.', 'providerNote'));
   };
   const all = node('button', 'Select all shown'); all.type = 'button'; all.id = 'checklistAll';
+  all.onclick = () => {
+    for (const r of visible) { if (c.picked.size >= MAX_CHOSEN) break; if (!r.deprecated && !c.picked.has(r.remoteId)) c.picked.set(r.remoteId, null); }
+    draw();
+  };
   const none = node('button', 'Clear'); none.type = 'button'; none.id = 'checklistNone';
   none.onclick = () => { c.picked.clear(); draw(); };
   search.oninput = () => { c.search = search.value; c.shown = 200; draw(); };
@@ -2111,7 +2128,9 @@ function renderModelForm() {
   drawPill();
   const checkRow = node('div', null, 'row'); checkRow.append(pill, check);
   const buttons = node('div', null, 'providerActions');
-  const save = node('button', 'Save model', 'primary'); save.type = 'submit'; save.id = 'modelSave'; save.dataset.busyLock = '1';
+  // Save keeps the popup open, so Check model can test the saved settings at once. Save and close (also Enter) is the old Save model.
+  const stay = node('button', 'Save'); stay.type = 'button'; stay.id = 'modelSaveStay'; stay.dataset.busyLock = '1';
+  const save = node('button', 'Save and close', 'primary'); save.type = 'submit'; save.id = 'modelSave'; save.dataset.busyLock = '1';
   const cancel = node('button', 'Cancel'); cancel.type = 'button';
   cancel.onclick = () => modelsDialog.close();
   // Remove from list: the same rule as Save choice. An entry with settings, or one on an "all" server, is kept as hidden; else it is deleted.
@@ -2128,15 +2147,14 @@ function renderModelForm() {
       await applyProviders('Removed from the list.');
     }
   };
-  buttons.append(save, cancel, remove, sure, keep);
+  buttons.append(stay, save, cancel, remove, sure, keep);
   form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
     providerField('Name in the list', label, 'modelLabel'), imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
     providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), formatRow, limitRow,
     node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'),
     busyNote(), buttons);
-  form.onsubmit = async event => {
-    event.preventDefault();
+  const store = async close => {
     const next = {...entry};
     const pin = (key, value, start) => { if (key in entry || value !== start) next[key] = value; else delete next[key]; };
     const whole = (input, key, start) => {
@@ -2155,11 +2173,15 @@ function renderModelForm() {
     if (!levels.length) delete next.reasoning;
     else { const value = {levels, default: defaultLevel.value || null}; if ('reasoning' in entry || JSON.stringify(value) !== JSON.stringify(reasoning && {levels: reasoning.levels, default: reasoning.default ?? null})) next.reasoning = value; else delete next.reasoning; }
     const {hasKey, ...saved} = provider;
-    if (await call('saveProvider', {...saved, models: {...saved.models, [remoteId]: next}}, result => { providerData = result; })) {
-      modelsDialog.close(); renderProviders();
-      await applyProviders('Model saved.');
-    }
+    if (!(await call('saveProvider', {...saved, models: {...saved.models, [remoteId]: next}}, result => { providerData = result; }))) return;
+    if (close) modelsDialog.close();
+    // Save: draw the form again from the saved settings, so the next Save compares with them.
+    else if (form.isConnected) { renderModelForm(); syncDialogBusy(); $('modelSaveStay')?.focus(); }
+    renderProviders();
+    await applyProviders('Model saved.');
   };
+  stay.onclick = () => void store(false);
+  form.onsubmit = event => { event.preventDefault(); void store(true); };
   holder.append(form);
 }
 function providerField(text, control, id) {
@@ -2951,7 +2973,7 @@ $('cancelLive').onclick = () => panel.close();
 // Live choices in Preferences → Voice. Changes are only allowed while the microphone is off (the engine checks too).
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   const select = $('liveProvider');
@@ -2964,19 +2986,22 @@ function renderLive() {
   if (chosen) {
     liveChoice('model',chosen.models.map(m => m.name),chosen.model);
     liveChoice('voice',chosen.voices,chosen.voice);
+    const realtime = chosen.format === 'realtime';
+    show('liveTranscribeRow',realtime);
+    if (realtime) liveChoice('transcribe',LIVE_TRANSCRIBE,chosen.transcribe || LIVE_TRANSCRIBE[0]);
     show('liveBackendRow',chosen.format === 'gpt-live');
     $('liveBackend').replaceChildren(new Option('None — talk only (no tools)',''),...(chosen.backends || []).map(name => new Option(name,name)));
     $('liveBackend').value = chosen.backend || '';
-    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tools through ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + (chosen.transcribe || LIVE_TRANSCRIBE[0]) : '') + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tools through ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
-// A model or voice list: the format's own names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
+// A model, voice or transcription list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
 function liveChoice(kind, names, current) {
-  const select = $(kind === 'model' ? 'liveModelSelect' : 'liveVoice'), text = $(kind === 'model' ? 'liveModelOther' : 'liveVoiceOther');
+  const select = $(LIVE_IDS[kind][0]), text = $(LIVE_IDS[kind][1]);
   const other = liveOther[kind] || !names.includes(current);
   select.replaceChildren(...names.map(name => new Option(name,name)),new Option('Other…','\u0000other'));
   select.value = other ? '\u0000other' : current;
@@ -2987,13 +3012,13 @@ async function saveLive(change) {
   if (!(await call('setLive',change))) { liveSignature = ''; renderLive(); }
 }
 function liveSelect(kind) {
-  const value = $(kind === 'model' ? 'liveModelSelect' : 'liveVoice').value;
-  if (value === '\u0000other') { liveOther[kind] = true; liveSignature = ''; renderLive(); $(kind === 'model' ? 'liveModelOther' : 'liveVoiceOther').focus(); return; }
+  const value = $(LIVE_IDS[kind][0]).value;
+  if (value === '\u0000other') { liveOther[kind] = true; liveSignature = ''; renderLive(); $(LIVE_IDS[kind][1]).focus(); return; }
   liveOther[kind] = false;
   return saveLive({[kind]: value});
 }
 function liveText(kind) {
-  const value = $(kind === 'model' ? 'liveModelOther' : 'liveVoiceOther').value.trim();
+  const value = $(LIVE_IDS[kind][1]).value.trim();
   if (!value) return;
   liveOther[kind] = false;
   return saveLive({[kind]: value});
@@ -3002,6 +3027,8 @@ $('liveModelSelect').onchange = () => liveSelect('model');
 $('liveVoice').onchange = () => liveSelect('voice');
 $('liveModelOther').onchange = () => liveText('model');
 $('liveVoiceOther').onchange = () => liveText('voice');
+$('liveTranscribe').onchange = () => liveSelect('transcribe');
+$('liveTranscribeOther').onchange = () => liveText('transcribe');
 $('liveBackend').onchange = () => saveLive({backend: $('liveBackend').value || null});
 $('liveProvider').onchange = () => saveLive({provider:$('liveProvider').value || null});
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});

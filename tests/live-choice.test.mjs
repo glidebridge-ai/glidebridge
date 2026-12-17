@@ -68,6 +68,29 @@ test('an OpenAI server accepts a typed model ("Other…") because its preset has
   const v=live.setOptions('oa',{model:'gpt-realtime-mini'});
   assert.equal(v.model,'gpt-realtime-mini');assert.equal(v.format,'realtime');assert.deepEqual(v.models,[{name:'gpt-realtime-2.1',format:'realtime'}]);
 });
+test('setOptions saves a realtime transcription model; another format refuses it and a format change drops it',async t=>{
+  const {settings,file,live}=rig(t);
+  settings.save({...azure,models:{...azure.models,'live-dep':{format:'gpt-live'}}});settings.setKey('az',KEY);
+  const saved=()=>JSON.parse(readFileSync(file,'utf8')).providers[0].options.live;
+  assert.equal(live.setOptions('az',{model:'rt-prod'}).transcribe,'gpt-4o-mini-transcribe');
+  assert.equal(live.setOptions('az',{transcribe:'my-transcribe-dep'}).transcribe,'my-transcribe-dep');
+  assert.equal(live.list()[0].transcribe,'my-transcribe-dep');
+  assert.deepEqual(saved(),{model:'rt-prod',transcribe:'my-transcribe-dep'});
+  assert.throws(()=>live.setOptions('az',{transcribe:'two words'}),/transcription model/);
+  // the saved name is sent in session.update
+  const a=live.adapter('az'),p=a.connect({model:a.info.model,voice:a.info.voice,transcribe:a.info.transcribe,instructions:'I',tools:[],onEvent:()=>{}});
+  const ws=FakeSocket.last;ws.readyState=1;ws.fire('open',{});ws.fire('message',{data:JSON.stringify({type:'session.updated'})});
+  await p;
+  assert.deepEqual(ws.sent[0].session.audio.input.transcription,{model:'my-transcribe-dep'});
+  // gpt-live has no transcription model: the change drops it, and setting one is refused
+  const g=live.setOptions('az',{model:'live-dep'});
+  assert.deepEqual([g.format,g.transcribe,saved().transcribe],['gpt-live',undefined,undefined]);
+  assert.throws(()=>live.setOptions('az',{transcribe:'gpt-4o-transcribe'}),/Only OpenAI Realtime/);
+  // the same change may choose the format and the transcription model; null goes back to the default
+  assert.equal(live.setOptions('az',{model:'rt-prod',transcribe:'gpt-4o-transcribe'}).transcribe,'gpt-4o-transcribe');
+  assert.equal(live.setOptions('az',{transcribe:null}).transcribe,'gpt-4o-mini-transcribe');
+  assert.deepEqual(saved(),{model:'rt-prod'});
+});
 test('Azure realtime: the socket address and the api-key header come from the resource; the key is not in the address',async t=>{
   const {settings,live}=rig(t);
   settings.save({...azure});settings.setKey('az',KEY);
@@ -104,6 +127,10 @@ test('engine: setLive changes the model and voice of the chosen provider only wh
   assert.equal(a.state.liveOptions[0].voice,'cedar');
   a.setLive({provider:'demo-live',model:'gpt-realtime-mini'});
   assert.equal(a.state.liveOptions[0].model,'gpt-realtime-mini');
+  assert.equal(a.state.liveOptions[0].transcribe,'gpt-4o-mini-transcribe');
+  a.setLive({transcribe:'gpt-4o-transcribe'});
+  assert.equal(a.state.liveOptions[0].transcribe,'gpt-4o-transcribe');
+  assert.throws(()=>a.setLive({transcribe:'two words'}),/transcription model/);
   a.microphone('live');
   assert.throws(()=>a.setLive({voice:'ash'}),/Turn the microphone off/);
 });

@@ -571,7 +571,7 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #voiceLanguageHint {color:var(--alert)}
 #spokenReplySettings,#liveSettings {margin-top:12px}
 #liveSettings select,#liveSettings input[type=text] {margin-bottom:4px}
-#liveHelp,#liveEchoHelp,#liveModel,#liveStatus,#liveBackendHelp {font-size:12px}
+#liveHelp,#liveEchoHelp,#liveModel,#liveStatus,#liveBackendHelp,#liveTranscribeHelp {font-size:12px}
 #spokenReplies {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
 #spokenRepliesHelp {font-size:12px}
 #streamSteps {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}

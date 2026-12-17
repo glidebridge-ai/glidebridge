@@ -195,6 +195,13 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   // Check model locks the popup (one server request at a time) and shows its own Stop check; both are set before the request goes out.
   assert.equal(await run('(()=>{document.getElementById("modelCheck").click();const b=document.querySelector("#modelForm .busyHint");return JSON.stringify([document.getElementById("modelSave").disabled,document.getElementById("modelCheck").disabled,!b.hidden,!b.querySelector(".busyStop").hidden])})()'),'[true,true,true,true]');
   await until(()=>run('!document.getElementById("modelSave").disabled&&document.querySelector("#modelForm .busyHint").hidden&&document.getElementById("modelsDialogStatus").textContent.startsWith("Checked 1 model")'),'check model done, popup unlocked');
+  // Save keeps the popup open (so Check model can test the saved settings), draws the form again and updates the model list; Save and close closes it.
+  await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Stay";})()');
+  await click('modelSaveStay');
+  await until(()=>run('document.getElementById("modelsDialogStatus").textContent==="Model saved. The model list is updated."'),'Save keeps the popup open');
+  assert.equal(await run('JSON.stringify([document.getElementById("modelsDialog").open,!document.getElementById("modelForm").hidden,document.getElementById("modelLabel").value,document.activeElement.id])'),'[true,true,"Demo Chat Stay","modelSaveStay"]');
+  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers[0].models["demo-chat"].label)'),'Demo Chat Stay','Save stores the value');
+  assert.ok(agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Stay'),'Save updates the model list');
   await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Renamed";})()');
   await click('modelSave');
   await until(()=>agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Renamed'),'renamed model listed');
@@ -226,6 +233,15 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await click('getModels');
   await until(()=>run('!!document.getElementById("checklistCounts")&&document.getElementById("checklistCounts").textContent.startsWith("1000 found")'),'checklist with 1000 models');
   assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 0 chosen")&&document.getElementById("checklistRows").querySelectorAll("input").length===200&&!!document.getElementById("checklistMore")'),true);
+  // A real click focuses the box first. A tick must not rebuild the list: removing the focused box makes Chromium scroll the list to the top.
+  const tick=JSON.parse(await run('(async()=>{const l=document.getElementById("checklistRows"),c=()=>document.getElementById("checklistCounts").textContent;l.scrollTop=600;const top=l.scrollTop,o=l.getBoundingClientRect();'+
+    'const b=[...l.querySelectorAll("input")].find(i=>{const r=i.getBoundingClientRect();return r.top>=o.top&&r.bottom<=o.bottom;});b.focus({preventScroll:true});b.click();await new Promise(r=>setTimeout(r,150));'+
+    'const out=[top,l.scrollTop,c().includes(" 1 chosen"),document.activeElement===b];b.click();return JSON.stringify([...out,c().includes(" 0 chosen")]);})()'));
+  assert.ok(tick[0]>0,'the list was scrolled');assert.deepEqual(tick.slice(1),[tick[0],true,true,true],'a tick keeps the list scroll and updates the counts');
+  // Show more adds rows under the old ones and moves the focus to the first new box; the scroll stays.
+  const more=JSON.parse(await run('(async()=>{const l=document.getElementById("checklistRows");l.scrollTop=l.scrollHeight;const top=l.scrollTop,m=document.getElementById("checklistMore");m.focus({preventScroll:true});m.click();await new Promise(r=>setTimeout(r,150));'+
+    'const a=document.activeElement;return JSON.stringify([top,l.scrollTop,l.querySelectorAll("input").length,a.type==="checkbox"&&l.contains(a)&&a===l.querySelectorAll("input")[200]]);})()'));
+  assert.ok(more[0]>0,'the list was scrolled to Show more');assert.deepEqual(more.slice(1),[more[0],400,true],'Show more keeps the scroll, adds 200 rows and focuses the first new one');
   await setValue('checklistSearch','demo-embed');
   assert.equal(await run('document.getElementById("checklistRows").querySelectorAll("input").length'),0,'the chat filter hides the embedding models');
   await run('document.getElementById("checklistChatOnly").click()');
@@ -510,6 +526,13 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   // P6: the Live model and voice are chosen in Preferences → Voice and saved with the provider.
   assert.equal(await run('document.querySelector("#liveModelSelect").value+"|"+document.querySelector("#liveVoice").value'),'gpt-realtime-2.1|marin');
   assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
+  // The transcription model shows for OpenAI Realtime only (the demo has no gpt-live or Gemini server, so the hidden case is a unit test).
+  assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
+    '[false,"gpt-4o-mini-transcribe","gpt-4o-mini-transcribe,gpt-4o-transcribe,Other…",true,true]');
+  await run('(()=>{const s=document.querySelector("#liveTranscribe");s.value="gpt-4o-transcribe";s.dispatchEvent(new Event("change"));})()');
+  await until(()=>agent.state.liveOptions[0].transcribe==='gpt-4o-transcribe','Live transcription model saved');
+  // Live choices draw only while Preferences is open, so draw them by hand here.
+  await until(()=>run('(renderLive(),document.querySelector("#liveTranscribe").value==="gpt-4o-transcribe"&&document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-transcribe"))'),'Live transcription model shown');
   await run('(()=>{const s=document.querySelector("#liveVoice");s.value="cedar";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].voice==='cedar','Live voice saved');
   await until(()=>run('document.querySelector("#liveVoice").value==="cedar"'),'Live voice shown');
