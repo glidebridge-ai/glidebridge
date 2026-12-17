@@ -1,8 +1,17 @@
 // MODIFIED BY GLIDEBRIDGE. Local modifications under the included SIWC Noncommercial License v1.
 // Adds inline PNG and JPEG inputs, namespaced function tools, call records (also from output_item.done when the completed output is empty) and measured usage for desktop tasks.
+// Also sends reasoning:{effort} only for an allowlisted options.reasoning and maps a refused level to reasoning_unsupported.
 import OpenAI from "openai";
 import { apiError, ChatGPTError, isObject } from "./errors.js";
 const SEARCH_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-sol"]);
+const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+// A 400/422 about the reasoning parameter (or a clear reasoning error code) before any stream event.
+function reasoningError(error) {
+    if (([400, 422].includes(error.status) && typeof error.param === "string" && /^reasoning(?:[.\[]|$)/.test(error.param)) ||
+        (typeof error.code === "string" && /reasoning/.test(error.code)))
+        return new ChatGPTError("reasoning_unsupported", "ChatGPT did not accept this thinking level for the model.", false, error.status);
+    return error;
+}
 function searchError(error) {
     if (["context_length_exceeded", "max_context_length_exceeded", "input_too_large", "request_too_large"].includes(error.code) || error.status === 413)
         return new ChatGPTError("web_search_context_limit",
@@ -56,6 +65,8 @@ export function responseCitations(output, text) {
 }
 export async function streamResponse(accessToken, options, signal) {
     const webSearch = options.webSearch === true;
+    const reasoning = EFFORTS.includes(options.reasoning) ? options.reasoning : undefined;
+    const mapError = error => { const mapped = reasoning ? reasoningError(error) : error; return mapped !== error ? mapped : webSearch ? searchError(error) : error; };
     if (webSearch && !SEARCH_MODELS.has(options.model.replace(/-\d{4}-\d{2}-\d{2}$/, "")))
         throw new ChatGPTError("web_search_unavailable", "Choose GPT-6.3 Astra or GPT-6.2 Sol for hosted web search.");
     const input = typeof options.input === "string" ? [{ role: "user", content: options.input }] : options.input;
@@ -106,6 +117,7 @@ export async function streamResponse(accessToken, options, signal) {
             input,
             ...(tools.length ? {tools} : {}),
             ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
+            ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
             // Glidebridge: optional per-chat/per-worker cache route; an opaque hash, never chat text.
             ...(typeof options.promptCacheKey === "string" && /^[\w:-]{1,64}$/.test(options.promptCacheKey) ? { prompt_cache_key: options.promptCacheKey } : {}),
             ...(["in_memory", "24h"].includes(options.promptCacheRetention) ? { prompt_cache_retention: options.promptCacheRetention } : {}),
@@ -172,14 +184,14 @@ export async function streamResponse(accessToken, options, signal) {
         if (signal.aborted)
             throw new ChatGPTError("cancelled", "The response was cancelled.");
         if (error instanceof ChatGPTError)
-            throw webSearch ? searchError(error) : error;
+            throw mapError(error);
         // SDK errors can contain submitted text. Only expose our sanitized diagnostics,
         // including errors the SDK raises while decoding an SSE 'error' event.
         if (error instanceof OpenAI.APIError && !(error instanceof OpenAI.APIConnectionError) && !(error instanceof OpenAI.APIUserAbortError)) {
             // The SDK also unwraps the string in an OAuth { error: "code" } response.
             const detail = typeof error.error === "string" ? { error: error.error } : error.error;
             const sanitized = apiError(detail, error.status ?? response?.status, error.requestID ?? response?.headers.get("x-request-id"));
-            throw webSearch ? searchError(sanitized) : sanitized;
+            throw mapError(sanitized);
         }
         if (!response)
             throw new ChatGPTError("network_error", "Could not reach ChatGPT. Check your connection and try again.", true);

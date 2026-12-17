@@ -161,7 +161,7 @@ try {
   assert.equal(await visible(),'sec-general');
   await nav('Home');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'tab-general');
-  assert.deepEqual(await page.evaluate(()=>['providerList','providerForm','thinkingDefaults','sttProvider'].map(id=>document.getElementById(id).children.length)),[0,0,0,0]);
+  assert.deepEqual(await page.evaluate(()=>['providerList','providerForm','sttProvider'].map(id=>document.getElementById(id).children.length)),[0,0,0]);
   await q('tab-models').click();
   await q('threshold').fill('100');
   await click('save');

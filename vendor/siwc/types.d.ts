@@ -35,7 +35,7 @@ export interface LoginProfile {
 }
 export interface ChatGPTModel {
     slug: string;
-    displayName: string; context?: number; modalities?: string[];
+    displayName: string; context?: number; modalities?: string[]; supportedReasoningLevels?: string[]; defaultReasoningLevel?: string;
 }
 /** Implement in the trusted local process with an OS-backed secret store. Never use plaintext or a hardcoded key. */
 export interface CredentialEncryption {

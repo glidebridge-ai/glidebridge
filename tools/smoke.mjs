@@ -63,6 +63,17 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('!document.querySelector("#deviceDialog").open'),'back to chat after cancelled mic check');
   assert.equal(agent.messages.length,0);
   await click('model');await screen('models');await click('close');
+  // Thinking level (#22): the picker shows for the demo model, is hidden for a model without levels, and the choice survives switching away and back.
+  assert.equal(await run('(()=>{const s=document.getElementById("thinking");return !s.hidden&&s.value==="auto"&&[...s.options].map(o=>o.value).join()==="auto,low,medium,high"&&s.options[0].text==="Auto (model default: medium)"})()'),true);
+  await run('(()=>{const s=document.getElementById("thinking");s.value="high";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.reasoning['demo-vision']==='high','thinking level chosen');
+  assert.equal(JSON.parse(readFileSync(agent.settingsPath,'utf8')).reasoning['demo-vision'],'high');
+  await run('window.bridge.call("model",{id:"demo-text"})');
+  await until(()=>run('document.getElementById("thinking").hidden'),'picker hidden without levels');
+  await run('window.bridge.call("model",{id:"demo-vision"})');
+  await until(()=>run('!document.getElementById("thinking").hidden&&document.getElementById("thinking").value==="high"'),'thinking level survives switching models');
+  await run('(()=>{const s=document.getElementById("thinking");s.value="auto";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.reasoning['demo-vision']===undefined,'thinking level back to Auto');
 
   await click('skills');
   await until(()=>run('document.querySelectorAll("#skillList button").length>0'),'local skills discovered');
@@ -100,7 +111,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('document.activeElement.id+":"+document.querySelector("#settingsPages [role=tabpanel]:not([hidden])").id'),'tab-privacy:sec-privacy');
   await tab('models');
   assert.equal(await sections(),'sec-models');
-  assert.equal(await run('["providerList","providerForm","thinkingDefaults","sttProvider"].every(id=>document.getElementById(id)&&document.getElementById(id).children.length===0)&&document.getElementById("providerForm").hidden&&document.getElementById("thinkingDefaults").hidden&&document.getElementById("sttProvider").hidden'),true);
+  assert.equal(await run('["providerList","providerForm","sttProvider"].every(id=>document.getElementById(id)&&document.getElementById(id).children.length===0)&&document.getElementById("providerForm").hidden&&!document.getElementById("thinkingDefaults").hidden&&document.getElementById("thinkingDefaults").textContent.includes("use low")&&document.getElementById("sttProvider").hidden'),true);
   await screen('prefs-models');
   const threshold=await run('document.querySelector("#threshold").value');
   await run('(()=>{const t=document.querySelector("#threshold");t.value="5000";t.dispatchEvent(new Event("input",{bubbles:true}));})()');

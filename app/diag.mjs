@@ -2,17 +2,21 @@ import {appendFileSync,lstatSync,mkdirSync,renameSync,unlinkSync} from 'node:fs'
 import {dirname,join,resolve} from 'node:path';
 import catalog from './capabilities.json' with {type:'json'};
 import {usageFieldStatus} from './usage.mjs';
+import {effort} from './reasoning.mjs';
 
 const routes=new Set(['siwc-http-v1','offline']);
 const requestKinds=new Set(['chat','worker','summary','follow-up']);
 const models=new Set(Object.keys(catalog['chatgpt-plan'].models));
-function providerUsage({usage,model,route,requestKind}){
+function providerUsage({usage,model,route,requestKind,reasoning}){
+  const tokens=usage?.output_tokens_details?.reasoning_tokens;
   const known=typeof model==='string'&&model.length<=64&&
     models.has(model.replace(/-\d{4}-\d{2}-\d{2}$/,''));
   return {fields:usageFieldStatus(usage),
     ...(known?{model}:{}),
     ...(routes.has(route)?{route}:{}),
-    ...(requestKinds.has(requestKind)?{requestKind}:{})};
+    ...(requestKinds.has(requestKind)?{requestKind}:{}),
+    ...(effort(reasoning)?{reasoning}:{}),
+    ...(Number.isSafeInteger(tokens)&&tokens>=0&&tokens<=1e9?{reasoningTokens:tokens}:{})};
 }
 
 const stages=new Set([
