@@ -31,23 +31,43 @@
       },
       "gpt-5.5": {
         "images": true,
-        "context": 1050000
+        "context": 1050000,
+        "reasoning": {
+          "levels": ["minimal", "low", "medium", "high"],
+          "default": "medium"
+        }
       },
       "gpt-5.4": {
         "images": true,
-        "context": 1050000
+        "context": 1050000,
+        "reasoning": {
+          "levels": ["minimal", "low", "medium", "high"],
+          "default": "medium"
+        }
       },
       "gpt-5.4-mini": {
         "images": true,
-        "context": 400000
+        "context": 400000,
+        "reasoning": {
+          "levels": ["minimal", "low", "medium", "high"],
+          "default": "medium"
+        }
       },
       "gpt-5.2": {
         "images": true,
-        "context": 400000
+        "context": 400000,
+        "reasoning": {
+          "levels": ["minimal", "low", "medium", "high"],
+          "default": "medium"
+        }
       },
       "gpt-5": {
         "images": true,
-        "context": 400000
+        "context": 400000,
+        "reasoning": {
+          "levels": ["minimal", "low", "medium", "high"],
+          "default": "medium"
+        }
       },
       "gpt-4.1": {
         "images": true,

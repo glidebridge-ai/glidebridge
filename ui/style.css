@@ -131,6 +131,9 @@ textarea {display:block; field-sizing:content; min-height:40px; max-height:min(1
 textarea::placeholder {color:var(--muted)}
 .actions {gap:5px; margin-top:10px}
 .actions button {padding:8px 10px; height:35px}
+#thinking {height:35px; min-width:0; max-width:34%; padding:0 6px; border:0; border-radius:8px; background:var(--subtle); color:var(--ink); font-size:.85em; text-overflow:ellipsis}
+#thinking[hidden] {display:none}
+#thinking:hover:not(:disabled) {background:var(--hover)}
 #model {font-weight:600; color:var(--ink); background-color:var(--subtle)}
 #model:hover:not(:disabled) {background:var(--hover)}
 #modelName {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}

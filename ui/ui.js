@@ -411,6 +411,7 @@ function controls() {
   setText('steering', steering ? 'Steering queued' : waitingAsk ? 'Enter to answer the question' : 'Enter to steer this task');
   $('askSend').disabled = pending.has('answerAsk') || !askChoices().length;
   $('model').disabled = locked || !connected || pending.has('model');
+  $('thinking').disabled = locked || !connected || pending.has('reasoning');
   $('attachFiles').disabled = !ready || editingChat || pending.has('send') || pending.has('attachFiles') || attachments.length >= 6;
   $('attachFiles').title = attachments.length >= 6 ? 'Attachment limit: 6 files' :
     'Attach up to 6 files, 16 MiB each (up to 3 images)';
@@ -549,6 +550,7 @@ function render(next) {
     'Type a message, dictate a draft or use hands-free on Windows.';
   $('modelName').textContent = connected ? currentModel()?.label || state.model || 'Model' : 'Model';
   $('model').title = currentModel() ? 'Choose a model · ' + state.model : 'Choose a model';
+  renderThinking();
   const title = state.sessions.find(chat => chat.id === state.sessionId)?.label;
   $('sessions').title = 'Chats (Ctrl + K)';
   setText('chatTitle',title || '');
@@ -1285,6 +1287,20 @@ function renderSkills() {
     if (button.dataset.skillId === oldFocus) button.focus();
   }
 }
+const levelLabels = {minimal:'Minimal', low:'Low', medium:'Medium', high:'High', xhigh:'Extra high', max:'Max'};
+// Thinking level picker: hidden when the model has no levels; Auto sends nothing (the model's default).
+function renderThinking() {
+  const model = currentModel(), info = model?.reasoning, select = $('thinking');
+  show('thinking', Boolean(state.connected && info?.levels?.length));
+  if (!info?.levels?.length) return;
+  const chosen = state.reasoning?.[model.id], value = info.levels.includes(chosen) ? chosen : 'auto';
+  const signature = JSON.stringify([model.id, info, value]);
+  if (select.dataset.signature === signature) return;
+  select.dataset.signature = signature;
+  select.replaceChildren(new Option('Auto (model default' + (info.default ? ': ' + info.default : '') + ')', 'auto'),
+    ...info.levels.map(level => new Option(levelLabels[level] || level, level)));
+  select.value = value;
+}
 function renderModels() {
   const signature = JSON.stringify([state.models, state.model]);
   if (signature === modelSignature) return;
@@ -1585,6 +1601,9 @@ previewDialog.onclose = () => {
 $('preferences').onclick = $('account').onclick = () => openPanel('settings');
 $('activity').onclick = () => openPanel('activity');
 $('model').onclick = () => openPanel('models');
+$('thinking').onchange = async () => {
+  if (!await call('reasoning', {model:state.model, level:$('thinking').value})) { $('thinking').dataset.signature = ''; renderThinking(); }
+};
 $('sessions').onclick = () => openPanel('sessions');
 $('newSession').onclick = $('quickNewSession').onclick = async () => {
   if (sessionLock() || !(await call('newSession'))) return;

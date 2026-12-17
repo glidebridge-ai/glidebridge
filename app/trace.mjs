@@ -2,6 +2,7 @@ import {createHmac,randomBytes} from 'node:crypto';
 import {appendFileSync,closeSync,fstatSync,lstatSync,mkdirSync,openSync,unlinkSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {safeText} from './history.mjs';
+import {effort} from './reasoning.mjs';
 
 const LIMIT=512*1024, RECORDS=200, TERMINAL_BYTES=1024, MINUTES=10*60_000, TEXT=8192, ITEMS=160;
 const endings=new Set(['user-stop','timeout','size-cap','event-cap','app-error','session-switch','app-quit','cleared']);
@@ -196,7 +197,7 @@ export class RequestTrace{
       const detail=indices(input.length,ITEMS);
       const written=this.append(state,{event:'request',call,route:['siwc-http-v1','offline'].includes(route)?route:undefined,requestKind:kinds.has(requestKind)?requestKind:undefined,
         prefix:baseline?compare(state.previous,baseline):undefined,
-        model:slug(payload.model),options:{stream:typeof payload.stream==='boolean'?payload.stream:undefined,
+        model:slug(payload.model),options:{reasoning:effort(payload.reasoning?.effort),stream:typeof payload.stream==='boolean'?payload.stream:undefined,
           store:typeof payload.store==='boolean'?payload.store:undefined,
           toolChoiceDigest:Object.hasOwn(payload,'tool_choice')?hashItem(payload.tool_choice):undefined,
           parallelToolCalls:typeof payload.parallel_tool_calls==='boolean'?payload.parallel_tool_calls:undefined},

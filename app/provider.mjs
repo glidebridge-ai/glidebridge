@@ -1,12 +1,16 @@
 import { createChatGPT } from '../vendor/siwc/index.js';
 import catalog from './capabilities.json' with { type: 'json' };
+import { effort, effortList } from './reasoning.mjs';
 
 export function describe(model, config = catalog['chatgpt-plan']) {
   const {slug:id, displayName:label, modalities, context} = model;
   const key = id.replace(/-\d{4}-\d{2}-\d{2}$/, '');
   const caps = {...config.fallback, ...config.models[key]};
   if (Array.isArray(modalities)) caps.images = modalities.includes('image');
-  const result = {id,label,webSearchPotential:caps.webSearchPotential === true,context:Number.isSafeInteger(context) && context >= 4096 ? context : caps.context};
+  // Thinking levels: the listing first, then the catalog entry, else null (Auto: nothing is sent and the picker is hidden).
+  const listed = effortList(model.supportedReasoningLevels), from = listed.length ? {levels:listed,default:model.defaultReasoningLevel} : caps.reasoning;
+  const levels = effortList(from?.levels), reasoning = levels.length ? {levels,default:levels.includes(effort(from.default)) ? from.default : null} : null;
+  const result = {id,label,webSearchPotential:caps.webSearchPotential === true,context:Number.isSafeInteger(context) && context >= 4096 ? context : caps.context,reasoning};
   for (const [flag,enabled] of Object.entries(config.route)) result[flag] = Boolean(enabled && caps[flag]);
   return result;
 }

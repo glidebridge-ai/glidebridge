@@ -98,6 +98,7 @@
       <span id="hint" class="sr-only">Enter sends or steers the current task. Shift + Enter adds a line. Escape stops work and the microphone. Escape closes an open dialog first. Ctrl + K finds chats. Ctrl + L focuses the message box.</span>
       <div class="actions">
         <button id="model" aria-haspopup="dialog" title="Choose a model"><svg><use href="#stack"/></svg><span id="modelName">Model</span><svg class="chevron"><use href="#down"/></svg></button>
+        <select id="thinking" aria-label="Thinking level" title="Thinking level: how much the model thinks before it answers" hidden></select>
         <div class="spacer"></div>
         <button id="skills" class="icon" aria-haspopup="dialog" aria-label="Skills" title="Choose a local skill"><svg><use href="#slashIcon"/></svg><span id="skillCount" hidden></span></button>
         <button id="attachFiles" class="icon" title="Attach files" aria-label="Attach files"><svg><use href="#paperclip"/></svg></button>
@@ -164,7 +165,7 @@
               </div>
               <div id="providerList"></div>
               <div id="providerForm" hidden></div>
-              <div id="thinkingDefaults" hidden></div>
+              <div class="setting" id="thinkingDefaults"><p>Choose the thinking level next to the model button in the chat. Hands-free and workers use low when the model offers it.</p></div>
               <div class="setting" id="contextSetting">
                 <label class="row" for="threshold">Compact context at
                   <input type="number" id="threshold" form="settingsForm" min="4000" max="500000" step="1" required aria-describedby="contextHelp">

@@ -5,11 +5,11 @@ import {setTimeout as sleep} from 'node:timers/promises';
 export function demoAdapter(){
   let connected=true;
   const model={id:'demo-vision',label:'Demo Vision',context:32768,images:true,stream:true,webSearchPotential:true,
-    audioIn:false,audioOut:false,liveAudio:false,liveVideo:false,videoFile:false};
+    audioIn:false,audioOut:false,liveAudio:false,liveVideo:false,videoFile:false,reasoning:{levels:['low','medium','high'],default:'medium'}};
   const session=async()=>({status:connected?'connected':'disconnected',sharing:connected});
   const call=(name,args)=>({type:'function_call',name,namespace:'glidebridge',call_id:randomUUID(),arguments:JSON.stringify(args)});
   const provider={
-    session, async models(){return [model,{...model,id:'demo-text',label:'Demo Text',images:false,webSearchPotential:false}];},
+    session, async models(){return [model,{...model,id:'demo-text',label:'Demo Text',images:false,webSearchPotential:false,reasoning:null}];},
     async warm(){},
     async signIn(){connected=true;return session();}, async disconnect(){connected=false;},cancelSignIn(){},
     async run({input,signal,onDelta,instructions,tools,webSearch}){

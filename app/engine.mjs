@@ -6,6 +6,7 @@ import {event,History,atomic,safeText} from './history.mjs';
 import {decode,toolset,instructions,notForMe} from './tools.mjs';
 import {runBatch,canReobserveAbsentEffect,takeoverText} from './batch.mjs';
 import {compactIfNeeded,toInput,untrusted} from './context.mjs';
+import {EFFORTS,effort,levelFor} from './reasoning.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
 import {TurnTiming} from './turn-timing.mjs';
 import {speechTuning} from './voice.mjs';
@@ -78,6 +79,12 @@ function anchoredCrop(anchor){
   requireThat(sameRegion(region,region)&&display&&typeof anchor.displayId==='string','Prior capture scope is unavailable.');
   return region.x===0&&region.y===0&&region.width===display.width&&region.height===display.height?undefined:region;
 }
+// preferences.json reasoning: {"<modelId>": level}; unknown levels, 'auto' and oversized input are dropped.
+function reasoningChoices(v){
+  const out={};
+  if(v&&typeof v==='object'&&!Array.isArray(v))for(const [id,level] of Object.entries(v).slice(0,64))if(id.length<=200&&EFFORTS.includes(level))out[id]=level;
+  return out;
+}
 const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
   typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
 const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
@@ -90,12 +97,14 @@ export class Assistant {
     this.timing=null;
     // Models for which ChatGPT refused hosted web search in this chat; kept in memory only (a new chat or restart tries again).
     this.searchRefused=new Set();
+    // Same for a thinking level the server refused (memory only; the request is retried once without it).
+    this.reasoningRefused=new Set();
     this.root=root;this.sessionId=sessionId;this.usageLedger=usageLedger;this.diagnostics=diagnostics;this.onFirstMessage=onFirstMessage;this.traceStatus=traceStatus;
-    this.provider={...provider,run:async request=>{
+    const once=async request=>{
       const requestId=randomUUID(),{messageId,requestKind,...options}=request;
       // Live requests are traced from the exact HTTP payload in the provider.
       const end=demo?trace?.begin({model:options.model,input:options.input,tools:options.tools,
-        instructions:options.instructions},{sessionId,requestKind,route:'offline'}):undefined;
+        instructions:options.instructions,...(effort(options.reasoning)?{reasoning:{effort:options.reasoning}}:{})},{sessionId,requestKind,route:'offline'}):undefined;
       this.log('provider-request');
       let traced=false;
       try{
@@ -104,9 +113,24 @@ export class Assistant {
         usageLedger?.record({sessionId,requestId,usage:result.usage??null,messageId});
         this.log('provider-stream');
         this.diagnostics?.record({stage:'provider-usage',usage:result.usage,model:options.model,
-          route:demo?'offline':'siwc-http-v1',requestKind});
+          route:demo?'offline':'siwc-http-v1',requestKind,reasoning:options.reasoning});
         this.push();return result;
       }catch(err){if(!traced)end?.(undefined,false);this.logError('provider-error',err);throw err;}
+    };
+    // A refused thinking level is retried once without it, only before any streamed text; the model is remembered. Covers chat, workers and summaries.
+    this.provider={...provider,run:async request=>{
+      let current=request,streamed=false;
+      const onDelta=request.onDelta&&(piece=>{streamed=true;request.onDelta(piece);});
+      for(;;){
+        if(current.reasoning&&this.reasoningRefused.has(current.model)){const {reasoning,...rest}=current;current=rest;}
+        try{return await once(onDelta?{...current,onDelta}:current);}
+        catch(err){
+          if(current.reasoning&&err?.code==='reasoning_unsupported'&&!streamed&&!current.signal?.aborted){
+            this.reasoningRefused.add(current.model);this.logError('provider-retry',err);continue;
+          }
+          throw err;
+        }
+      }
     }};
     this.windows=windows;this.emit=emit;this.voice=voice;this.attachments=attachments;this.queue=[];this.voiceControl=null;this.screenEpoch=0;
     this.history=new History(join(root,'history'));this.mediaStore=mediaStore;
@@ -118,7 +142,7 @@ export class Assistant {
     this.settingsPath=settingsPath;
     const pref=existsSync(this.settingsPath)?JSON.parse(readFileSync(this.settingsPath,'utf8')):{};
     this.state={
-      demo,model:typeof pref.model==='string'?pref.model:'',models:[],connected:false,authBusy:false,
+      demo,model:typeof pref.model==='string'?pref.model:'',reasoning:reasoningChoices(pref.reasoning),models:[],connected:false,authBusy:false,
       sendScreen:false,desktop:false,compact:false,workspace:this.defaultWorkspace,
       fps:[0.25,0.5,1,2].includes(pref.fps)?pref.fps:1,
       threshold:Number.isInteger(pref.threshold)&&pref.threshold>=4000&&pref.threshold<=500000?pref.threshold:500000,
@@ -171,6 +195,7 @@ export class Assistant {
   }
 
   get model(){return this.state.models.find(m=>m.id===this.state.model);}
+  thinking(model,kind){return this.reasoningRefused.has(model?.id)?undefined:levelFor(model,kind,this.state.reasoning[model?.id]);}
   snapshot(){
     return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
       timing:this.timing?.snapshot()??null,
@@ -194,9 +219,9 @@ export class Assistant {
     catch(err){this.logError('desktop-batch',err);}
   }
   persist(){
-    const {model,threshold,fps,skillsFolder,voiceLanguage}=this.state;
+    const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined});
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined});
   }
   record(history,...events){
     history.append(...events);
@@ -211,6 +236,14 @@ export class Assistant {
     this.state.model=id;
     if(!canSee(this.model)){this.state.sendScreen=false;if(this.state.voice==='handsfree')this.micOff();}
     this.state.usage=null;this.persist();this.push();
+  }
+  // Thinking level for one model: a level the model offers, or 'auto' (the model's default; nothing is sent).
+  setReasoning(id,level){
+    const model=this.state.models.find(m=>m.id===id);
+    requireThat(!this.main&&model?.reasoning,'This model has no thinking levels.');
+    requireThat(level==='auto'||model.reasoning.levels.includes(level),'Choose a thinking level this model offers.');
+    if(level==='auto')delete this.state.reasoning[id];else this.state.reasoning[id]=level;
+    this.persist();this.push();
   }
   settings({threshold,fps}){
     requireThat([0.25,0.5,1,2].includes(fps) && Number.isInteger(threshold)&&threshold>=4000&&threshold<=500000,'Invalid capture or context setting.');
@@ -678,7 +711,7 @@ export class Assistant {
         }
       }
       const force=archived.length+upcoming.length>=MEDIA_LIMITS.count-1||historicalBytes+extraBytes>maxRequestImages;
-      if(await compactIfNeeded({history,provider:this.provider,model,messageId,threshold:this.state.threshold,usage,signal,report,force,keepMedia})) {
+      if(await compactIfNeeded({history,provider:this.provider,model,reasoning:this.thinking(model,'summary'),messageId,threshold:this.state.threshold,usage,signal,report,force,keepMedia})) {
         const removed=!worker&&this.mediaStore?this.pruneMedia():0;
         if(archived.length>keepMedia.length&&!upcoming.length)frame=null;
         this.record(history,event('system','Earlier context summarized. Archive: '+history.current.previous+'.json'+
@@ -719,7 +752,9 @@ export class Assistant {
         // with an unknown message ID and be invisible until completion.
         this.draft=draft;this.push();
       }
-      const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,
+      // Hands-free and workers use low when the model offers it; the main chat uses the user's choice (Auto = nothing sent).
+      const reasoning=this.thinking(model,worker||spoken?.spokenAt!=null?'low':'chat');
+      const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,...(reasoning?{reasoning}:{}),
         requestKind:worker?'worker':turn===0?'chat':'follow-up',
         onDelta:piece=>{
           if(signal.aborted||worker)return;
