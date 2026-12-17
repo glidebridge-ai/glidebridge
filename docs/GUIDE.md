@@ -72,25 +72,52 @@ Select up to six files per message (16 MiB each). Up to three PNG, JPEG or WebP 
 
 ## Thinking level
 
-Some models can think longer before they answer. When the selected model offers it, a **Thinking level** list appears next to the model button. Choose **Auto** (the model's own default; Glidebridge sends nothing) or one of the levels the model lists, from Minimal and Low up to High, Extra high and Max. Higher levels usually give better answers on hard tasks, but the first text arrives later and more of your plan limit is used. The choice is remembered per model in `preferences.json` and applies to new messages in the main chat. You can change it only while no task is running. Hands-free, workers and chat summaries always use Low when the model offers it (otherwise Auto), so they stay quick. If the model has no levels the list is hidden. If the server refuses a level, Glidebridge repeats the request once without it and remembers that for the chat and model. Other model servers map the level to their own setting: a Chat Completions server gets `reasoning_effort`, an OpenAI API key gets the same `reasoning` field as ChatGPT, and Anthropic gets a thinking budget (Low 2,048, Medium 8,192, High and above 16,384 tokens; Minimal sends none). For a Chat Completions server the list appears only if the levels are set for that model in `providers.json`. Levels for agent behavior that ChatGPT may list (such as ultra or persistent) are never shown. To check it live: choose a level, send a message and look for `reasoningTokens` in the diagnostics log (`provider-usage` rows) or turn on the request trace (`options.reasoning`).
+Some models can think longer before they answer. When the selected model offers it, a **Thinking level** list appears next to the model button. Choose **Auto** (the model's own default; Glidebridge sends nothing) or one of the levels the model lists, from Minimal and Low up to High, Extra high and Max. Higher levels usually give better answers on hard tasks, but the first text arrives later and more of your plan limit is used. The choice is remembered per model in `preferences.json` and applies to new messages in the main chat. You can change it only while no task is running. Hands-free, workers and chat summaries always use Low when the model offers it (otherwise Auto), so they stay quick. If the model has no levels the list is hidden. If the server refuses a level, Glidebridge repeats the request once without it and remembers that for the chat and model. Other model servers map the level to their own setting: a Chat Completions server gets `reasoning_effort`, an OpenAI API key gets the same `reasoning` field as ChatGPT, and Anthropic gets a thinking budget (Low 2,048, Medium 8,192, High and above 16,384 tokens; Minimal sends none). For a Chat Completions server the list appears only if you set the levels for that model in **Model settings**. Levels for agent behavior that ChatGPT may list (such as ultra or persistent) are never shown. To check it live: choose a level, send a message and look for `reasoningTokens` in the diagnostics log (`provider-usage` rows) or turn on the request trace (`options.reasoning`).
 
 ## Other model servers and API keys
 
-Open **Preferences → Models → Add server**. Four kinds exist:
+Open **Preferences → Models**. The page has the **Model servers** list on the left and the chosen server on the right. The README has step-by-step recipes ([Add models](../README.md#add-models)). This is the short version.
 
-- **Chat Completions server:** any server with an OpenAI-style `/v1/chat/completions`, for example Ollama (`http://127.0.0.1:11434/v1`) or LM Studio (`http://127.0.0.1:1234/v1`). A key is optional. A server on this PC stays on this PC. A server on another address must use `https` and you must turn on the remote setting, because your messages and screenshots go there.
-- **OpenAI API:** an OpenAI Platform key, fixed address `api.openai.com`. This is paid API use and is billed by OpenAI, not by your ChatGPT plan.
-- **Anthropic API:** an Anthropic key, fixed address `api.anthropic.com`. Also billed by Anthropic.
-- **Google Gemini (Live only):** a Gemini key for Live voice. It adds no chat models.
+A **server** is an address plus a key. Choose **Add server** and a **Type** (a preset). It fills the address, the key header and the default API format:
 
-Type the key once. It is encrypted with Windows and is **write-only**: the settings show only that a key is saved, never the key. Use **Set key** to replace it and **Clear key** to remove it. **Test** lists the models without sending any chat. **Remove** asks first and deletes the key too. Settings are in `providers.json` and keys in `account\provider-keys.json` under your profile.
+- **OpenAI** (`https://api.openai.com/v1`) and **Anthropic** (`https://api.anthropic.com/v1`): fixed addresses, paid API use billed by those companies, not by your ChatGPT plan.
+- **Google Gemini (Live)**: a Gemini key for Live voice only. It adds no chat models.
+- **Azure (Microsoft Foundry)**: type the **Azure resource name** and a key. Add each deployment by name (**Add by name**) or by URL.
+- **OpenRouter** and **Groq**: fixed addresses, Chat Completions.
+- **Ollama**, **LM Studio**, **llama.cpp**, **vLLM** (on this PC, `127.0.0.1`) and **LiteLLM / company gateway** and **Other** (free address): a free address on this PC may use `http`. Another address must use `https` and you must tick **This server is on another computer. Text and screenshots will be sent to it. It must use https.**
 
-Models from a server appear in the model picker with the server name. Older chats keep their ChatGPT model ids. Things to know:
+Each model has an **API format**: Chat Completions, Responses, Anthropic Messages, OpenAI Realtime (Live) or Azure gpt-live (Live). A server can hold models of different formats (Azure has chat, Claude and realtime). A free address never has a query, fragment or user name, and Glidebridge never follows a redirect. If you type `/chat/completions` after the address, it is removed.
 
-- A local server lists only model names. An unknown model on a Chat Completions server is treated as text only, with a 32K context. To say that a model accepts images, to turn its tools off (`"tools": false`; they are on by default), or to set its context size, reply limit or thinking levels, close Glidebridge and edit the `models` entry of that server in `providers.json` (for example `"llama3": {"images": true, "context": 32768, "reasoning": {"levels": ["low", "high"], "default": null}}`). The settings screen has no per-model form yet. A bad file is ignored and an error is shown. Screen tasks and Hands-free need a model with images.
+**Key** and **Key header**: type the key once. It is encrypted with Windows and is **write-only**: the settings show only that a key is saved, never the key. Use **Set key** to replace it and **Clear key** to remove it. **Key header** is **Automatic**, **Authorization: Bearer**, `api-key` or `x-api-key`. Automatic is right for presets. When you change the address, the key type or the header, the saved key is cleared and you type it again. **Test** lists the models without sending any chat. **Remove** asks first and deletes the key too. Settings are in `providers.json` and keys in `account\provider-keys.json` under your profile. At most 16 servers, 300 model entries per server and 500 in total can be saved.
+
+### Choose models
+
+Each server has a **Model list**: **All from server** (the default on this PC) or **Only the models I choose** (the default for a remote server or one with more than 50 models).
+
+- **Get models** shows a list. Use **Search the list**, **Chat models only** (hides embedding, image and speech models when the server says what they are; Azure also hides deprecated ones), **Select all shown**, **Clear**, **Show more**. Then **Save choice**. Up to 1,000 names are read.
+- **Add by name** adds a **Model name** that the list does not show, with an **API format**. Use it for Azure deployments.
+- **Add model by URL** (top of the Models page): paste a full model address. **Check address** shows the **API format** and the **Host** and tells you if the model joins a server or makes a new one. No request is sent. Then **Add model**.
+
+### Check
+
+**Check models** (in the server tools) sends one short request to each chosen model, or to all, as set in its mode list. It can cost a few tokens. Live models open a session for about one second and send no audio. Only the first 50 models are checked per press. You see **Works**, **Works without tools only. Turn off tools for this model.** or **Not found on this server (not deployed?)**. The results are kept in memory only and are gone when you close Glidebridge. If a real request later fails with not found or rejected, the model shows a warning, for example "The last request failed: not found. Press Check." Glidebridge never switches the API format by itself.
+
+### The model picker
+
+Open the model button. Type in the search box to find models by name, server or ability (images, tools, thinking, live). Models are grouped by server. A group has a **Manage** link and a tick that hides or shows that server in the picker only; **Use this server** in Preferences is a different switch and turns the server off for everything. **Recent** shows your last 5 models. A long group shows about 50 rows and **Show more (N)**. Arrow keys, Enter and Esc work. The hidden servers and the Recent list are saved in `preferences.json`.
+
+### Settings for one model
+
+Open a model in the server detail. **Model settings** has: label, **API format**, images, tools, context size, reply limit with its parameter (**Server default**, `max_tokens` or `max_completion_tokens`), thinking levels (with **Model default**) and **hidden**. Choose **Save model**. There is no need to edit `providers.json` by hand.
+
+Things to know:
+
+- A local server lists only model names. A model you did not set up is text only, with a 32K context, and tools are on. Turn on **images** for a model that can see. Screen tasks and Hands-free need a model with images.
 - Hosted web search is a ChatGPT feature. On other servers the model is told to use the `powershell` tool (for example `Invoke-WebRequest`) to look things up, and to treat what it reads as untrusted.
 - If a server fails, Glidebridge shows the error. It does not switch to another model or provider by itself.
 - The usage numbers in the chat count only what the server reports. A local server may report none.
+- An old `providers.json` (Phase 3) is read and upgraded to the new version the next time you save. Before that, a copy is saved once as `providers.v1.json`.
+- Azure sign-in with Entra ID is not supported. Use an API key.
 
 ## Speech servers
 
@@ -109,8 +136,8 @@ Off by default. Turn it on under **Preferences → Desktop → Start desktop ste
 
 Live is a spoken conversation with a cloud voice model, next to Hands-free. It is off until you start it.
 
-1. Add an **OpenAI API** key or a **Google Gemini** key under **Preferences → Models** (see above).
-2. In **Preferences → Voice → Live voice** choose the **Provider**, the **Echo guard** (Speakers or Headset) and the **Time limit** (5, 10 or 15 minutes; default 10).
+1. Add an **OpenAI**, **Google Gemini (Live)** or **Azure (Microsoft Foundry)** key under **Preferences → Models** (see above). For Azure, add a realtime or `gpt-live-1` deployment.
+2. In **Preferences → Voice → Live voice** choose the **Provider**, the **Model**, the **Voice** (each list has **Other…** for a name that is not listed), the **Backend for tools** (Azure `gpt-live-1` only), the **Echo guard** (Speakers or Headset) and the **Time limit** (5, 10 or 15 minutes; default 10).
 3. Click **Live** next to the microphone buttons and read the notice: your microphone audio, and the screenshots the model takes, go online to that provider while Live is on. It also says the cost is per minute of audio. Start Live.
 
 The small widget replaces the main window, as in Hands-free, and shows Live, listening, speaking and working states. It is the Stop surface: **Stop**, **Restore**, the global Stop shortcut or the time limit end it. Live also ends after 2 minutes with no speech, reply or tool work. It never reconnects: if the connection drops, Live ends and you start it again. The model can use the same tools as the chat (screenshots, desktop batches, PowerShell, questions, workers) with the same local checks, but a tool call runs only after the model has finished that reply. If you speak over a running call, the call is told to stop, and the model is told it may have partly run. A question shows in the widget and the answer comes back as a message.
@@ -118,7 +145,8 @@ The small widget replaces the main window, as in Hands-free, and shows Live, lis
 - **Speakers:** the microphone is ignored while the voice speaks and for 0.3 s after, so the model does not hear itself. You cannot interrupt by voice, but Stop works. **Headset:** you can interrupt by voice. Use a headset if you can.
 - The reply is spoken by the provider's voice. The Windows voice from **Read hands-free replies aloud** is not used.
 - The talk is saved in the chat as text (what you said, what the model said, and a note when Live starts and ends). Live starts with up to about 4,000 characters of recent chat text, marked as untrusted. Live does not send earlier images.
-- OpenAI Live also transcribes your speech with an OpenAI transcription model, which is a separate charge. The default models and voices are set in code. To change them, edit `options.live` (`model`, `transcribe`, `voice`) of that provider in `providers.json` with Glidebridge closed. Live model names change often: if the provider refuses the default, check the provider's model list.
+- OpenAI Live also transcribes your speech with an OpenAI transcription model, which is a separate charge. Defaults: `gpt-realtime-2.1` (OpenAI) and `gemini-live-1` (Gemini). Voices for OpenAI and Azure: marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse. Voices for Gemini: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. Live model names change often: if the provider refuses a name, check its model list. A line under the lists shows the model, the voice, whether tools run through a backend, and the host the audio goes to. There is no voice preview.
+- **Azure `gpt-live-1`:** it talks and listens, but it cannot run our tools by itself. Under **Backend for tools** choose a **Responses** model on the same Azure server. The tools (PowerShell, screenshots, desktop actions) then run through that model, and its tokens are charged as usual. With **None - talk only (no tools)**, Live only talks and cannot run tasks. Azure Live uses the `api-key` header.
 - Words from other people, a video or a mistake in listening can sound like a request. The model is told to act only on clear requests and to ask when unsure, but it cannot ignore speech silently the way Hands-free's **Not for me** does. Close private windows and use a headset in a busy room.
 - The request trace does not record Live. Diagnostics (`live` rows) hold only counts and the end reason, never audio or text.
 

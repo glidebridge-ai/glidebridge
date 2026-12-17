@@ -30,6 +30,14 @@ Providers, speech servers, streamed steps and Live are tested **offline**. A fak
 - C# 5 compile check of the Live player: `& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /langversion:5 /target:library /out:$env:TEMP\play.dll native\Play.cs` (see the header of `tests/windows-play.cs`; Mono: `mcs -langversion:5 -target:library`). It compiles only. Nothing runs and no audio device opens.
 - Packaging: `tools/source-release.py` includes `app/providers/*.mjs`, the new `app/*.mjs` files and `native/*.cs` (so `Play.cs`) by pattern.
 
+## Phase 4 checks (Windows PC, Node 24)
+
+Phase 4 (servers by API format, choosing models, Check, the picker, the Live model and voice, Azure gpt-live) is also tested **offline** with a fake `fetch`, fake WebSocket and the demo adapters.
+
+- `npm test`: 454 tests, 447 passed, 7 skipped (4 optional real-speech tests and 3 real-helper tests that need `GLIDE_TEST_DESKTOP_HOST=1`), 0 failed. `npm run test:ui` and `npm run test:ui -- --migrated` cover the bigger Preferences panel, the two-pane Models page, the per-model form, the checklist, Add model by URL, Check, the picker (search, groups, hide, Recent, keys) and the Live model and voice lists. The demo catalog has 1,000 models for the list and picker checks.
+- New test files (counted by `test(` calls): `tests/providers-v2.test.mjs` (13: servers by format, presets, v1 migration without loss, the `providers.v1.json` backup, header styles, Azure addresses, Anthropic-compatible free address, limits), `tests/providers-v3.test.mjs` (9: Get models, chat-only filter, All/Chosen mode, Add by name, `parseModelURL`), `tests/providers-check.test.mjs` (8: Check per format, Live check without audio, result labels, runtime warnings in memory only), `tests/picker-prefs.test.mjs` (4: hidden servers and Recent saved and limited), `tests/live-choice.test.mjs` (8: Live model and voice choice, validation, backend choice) and `tests/live-gpt-live.test.mjs` (20: Azure gpt-live wire mapping, `api-key` header, Responses delegation, talk-only without a backend, no reconnect). Extended: `tests/providers.test.mjs` (now 20), `providers-cloud`, `live-openai`, `live-gemini` and `live-session`.
+- Checked offline: the key is never in an address or an IPC reply; a changed address or header style clears the key; Check sends nothing until pressed; Add model by URL sends nothing; Azure realtime and gpt-live use `api-key`; OpenAI Live uses Bearer.
+
 ### Not yet run: needs a real key or a real PC
 
 | Area | What to check |
