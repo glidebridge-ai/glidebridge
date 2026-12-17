@@ -66,7 +66,7 @@ export function toMessages(input,instructions,{id,model}={}){
 function applyThinking(messages,turnCarry,budget){
   if(!budget)return false;
   let start=-1;
-  messages.forEach((m,i)=>{if(m.role==='user'&&m.content.some(b=>b.type!=='tool_result'))start=i;});
+  messages.forEach((m,i)=>{if(m.role==='user'&&!m.content.some(isResult))start=i;});
   const turn=messages.slice(start+1).filter(m=>m.role==='assistant');
   if(!turn.every(m=>turnCarry.has(m)))return false;
   for(const m of turn)m.content.unshift(...structuredClone(turnCarry.get(m)));

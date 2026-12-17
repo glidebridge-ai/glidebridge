@@ -46,7 +46,7 @@ export function createChatCompletions({config,getKey=()=>undefined,fetch=globalT
   const label=config.label||config.id,options=config.options??{};
   let warmedAt=-Infinity;
   const auth=()=>{
-    const key=getKey();
+    const key=config.auth==='key'?getKey():undefined;
     if(config.auth==='key'&&!key)throw new ProviderError('auth','No key is saved for '+label+'.');
     return key?{authorization:'Bearer '+key}:{};
   };

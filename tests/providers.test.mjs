@@ -9,6 +9,7 @@ import {createChatCompletions,toMessages,toTools} from '../app/providers/chat-co
 import {createRouter} from '../app/providers/router.mjs';
 import {ProviderSettings,validateProvider} from '../app/providers/settings.mjs';
 import {sseEvents} from '../app/providers/sse.mjs';
+import {statusError} from '../app/providers/common.mjs';
 import {instructions} from '../app/tools.mjs';
 
 const temp=t=>{const dir=mkdtempSync(join(tmpdir(),'gb-providers-test-'));t.after(()=>rmSync(dir,{force:true,recursive:true}));return dir;};
@@ -147,6 +148,28 @@ test('settings: validation, public view without keys, key round trip and separat
   s.setKey('ollama','sk-abcdefgh12345');
   assert.equal(s.remove('ollama').providers.length,0);assert.equal(s.getKey('ollama'),undefined,'removing a provider removes its key');
   assert.equal(existsSync(join(dir,'preferences.json')),false);
+});
+
+test('settings: a new address or auth drops the saved key, and auth none never sends a key',async t=>{
+  const dir=temp(t),s=new ProviderSettings({file:join(dir,'providers.json'),keyFile:join(dir,'account','provider-keys.json'),safeStorage:fakeStore()});
+  const base={id:'box',kind:'openai-chat',label:'Box',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{}};
+  s.save(base);s.setKey('box','sk-abcdefgh12345');
+  assert.equal(s.save({...base,label:'Renamed'}).providers[0].hasKey,true,'a new label keeps the key');
+  const moved=s.save({...base,baseURL:'http://127.0.0.1:9999/v1'});
+  assert.equal(moved.providers[0].hasKey,false,'the renderer sees no key');assert.equal(s.getKey('box'),undefined);
+  const seen=[],fetch=async(url,init)=>{seen.push(init.headers);return sse([delta({content:'ok'},'stop'),'[DONE]']);};
+  const err=await createChatCompletions({config:s.get('box'),getKey:()=>s.getKey('box'),fetch}).run({model:'m',input:[{role:'user',content:'x'}]}).catch(e=>e);
+  assert.equal(err.code,'auth');assert.equal(seen.length,0,'nothing is sent to the new address');
+  s.setKey('box','sk-abcdefgh12345');
+  assert.equal(s.save({...base,baseURL:'http://127.0.0.1:9999/v1',auth:'none'}).providers[0].hasKey,false,'a new auth drops the key');
+  s.setKey('box','sk-abcdefgh12345');
+  await createChatCompletions({config:s.get('box'),getKey:()=>s.getKey('box'),fetch}).run({model:'m',input:[{role:'user',content:'x'}]});
+  assert.equal('authorization' in seen[0],false,'auth none never sends a saved key');
+});
+
+test('statusError: only a thinking or effort message means the level is not supported',()=>{
+  assert.equal(statusError(400,'Box',{sentReasoning:true,body:'reasoning_effort is not allowed'}).code,'reasoning_unsupported');
+  assert.notEqual(statusError(400,'Box',{sentReasoning:true,body:'Bad request: reason unknown'}).code,'reasoning_unsupported');
 });
 
 test('settings: validation rules',()=>{

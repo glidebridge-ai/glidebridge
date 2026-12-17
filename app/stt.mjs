@@ -56,6 +56,7 @@ const address=(config,path,label)=>{
   catch{throw new SttError('bad-response','The address of '+label+' is not valid.');}
 };
 const keyOf=(config,getKey,label)=>{
+  if(config.auth!=='key')return undefined;
   let key;
   try{key=getKey();}catch{throw new SttError('auth','Windows credential encryption is unavailable.');}
   if(config.auth==='key'&&!key)throw new SttError('auth','No key is saved for '+label+'.');

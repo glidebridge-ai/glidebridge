@@ -340,7 +340,8 @@ export class Voice {
     try {
       onStatus({ status: 'starting' })
       const reason = await this.openMic({ host, env, signal, local, duration: limit, setup: () => ({
-        onFrame: frame => { try { onFrame(frame) } finally { frame.fill(0) } },
+        onFrame: frame => { try { const rms = level(frame); onStatus({ status: 'audio', level: rms < 35 ? 0 : Math.min(100, Math.round(20 * Math.log10(rms / 35))) }); onFrame(frame) } finally { frame.fill(0) } },
+        onGate: () => onStatus({ status: 'audio', level: 0 }),
         onReady: at => { onStatus({ status: 'waiting', expiresAt: at }); onReady(at) }
       }) })
       if (!signal.aborted) onStatus({ status: 'stopped', code: reason })
