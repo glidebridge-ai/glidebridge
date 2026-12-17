@@ -586,7 +586,7 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #voiceLanguageHelp,#voiceLanguageHint,#voiceCulture {font-size:12px}
 #voiceLanguageHint {color:var(--alert)}
 #spokenReplySettings,#liveSettings {margin-top:12px}
-#liveSettings select {margin-bottom:4px}
+#liveSettings select,#liveSettings input[type=text] {margin-bottom:4px}
 #liveHelp,#liveEchoHelp,#liveModel,#liveStatus {font-size:12px}
 #spokenReplies {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
 #spokenRepliesHelp {font-size:12px}

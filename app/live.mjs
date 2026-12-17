@@ -7,13 +7,13 @@ import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
 import {PRESETS,viewFor} from './providers/formats.mjs';
 
-// Live formats (P2: realtime and Gemini Live; Azure gpt-live comes later). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
+// Live formats (realtime and Gemini Live; Azure gpt-live comes later). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
+export const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
+export const GEMINI_VOICES=['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'];
 export const LIVE_FORMATS={
-  realtime:{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',
-    voices:['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'],create:createOpenAiRealtime},
+  realtime:{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',voices:OPENAI_VOICES,create:createOpenAiRealtime},
   // L6: the model id and the voice names need a real key to confirm.
-  'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,
-    voices:['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'],create:createGeminiLive}
+  'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,voices:GEMINI_VOICES,create:createGeminiLive}
 };
 export const LIVE_LIMITS=[5,10,15];
 const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000;
@@ -231,27 +231,59 @@ export class LiveSession{
 }
 
 // What the engine and the settings use: list the providers that can do Live, build an adapter for one, test one without audio.
-export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=globalThis.fetch}){
-  const formatOf=c=>{
-    const entry=c.options?.live?.model&&c.models?.[c.options.live.model],formats=PRESETS[c.preset]?.formats??[];
-    return entry?.format&&LIVE_FORMATS[entry.format]&&formats.includes(entry.format)?entry.format:formats.includes(PRESETS[c.preset]?.live)?PRESETS[c.preset].live:undefined;
+// `offline` (the demo) hides the host, because nothing is sent anywhere.
+export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=globalThis.fetch,offline=false}){
+  const offered=(c,format)=>Boolean(LIVE_FORMATS[format]&&PRESETS[c.preset]?.formats.includes(format));
+  // The Live models the user added to this server: entries whose API format is a Live format of its preset.
+  const entriesOf=c=>Object.entries(c.models??{}).filter(([,m])=>offered(c,m.format)&&!m.hidden).map(([name,m])=>({name,format:m.format}));
+  // Model and Live format of a server: the chosen entry, else the preset's default, else (Azure, a gateway) its first Live entry.
+  const resolve=c=>{
+    const chosen=c.options?.live?.model,entry=chosen&&c.models?.[chosen],preset=PRESETS[c.preset],def=preset?.live&&offered(c,preset.live)?preset.live:undefined;
+    if(entry&&offered(c,entry.format))return {model:chosen,format:entry.format};
+    if(chosen)return {model:chosen,format:def};
+    if(def)return {model:LIVE_FORMATS[def].model,format:def};
+    const first=entriesOf(c)[0];
+    return {model:first?.name,format:first?.format};
   };
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
-  const usable=c=>c.enabled&&formatOf(c)&&settings.hasKey(c.id);
-  const view=c=>{const format=formatOf(c),d=LIVE_FORMATS[format],o=c.options?.live??{};return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model:o.model??d.model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short};};
+  const usable=c=>c.enabled&&resolve(c).format&&settings.hasKey(c.id);
+  const view=c=>{
+    const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live;
+    let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
+    const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i);
+    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??d.transcribe,route:d.route,short:d.short,host,models,voices:d.voices};
+  };
   return {
     list:()=>settings.list().filter(usable).map(view),
-    adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,formatOf(c)).connect(o)}:null;},
+    adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,resolve(c).format).connect(o)}:null;},
+    // Voice settings: the Live model and voice of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model.
+    setOptions(id,patch){
+      const c=settings.get(id);
+      if(!c||!usable(c))throw Error('Choose a provider that offers Live voice and has a saved key.');
+      const live={...(c.options?.live??{})},before=resolve(c).format;
+      for(const k of ['model','voice']){
+        if(patch[k]===undefined)continue;
+        if(patch[k]===null||patch[k]==='')delete live[k];
+        else if(typeof patch[k]==='string')live[k]=patch[k];
+        else throw Error('The Live '+k+' is not valid.');
+      }
+      const next={...c,options:{...c.options,live}};
+      const after=resolve(next).format;
+      if(!after)throw Error('This model has no Live format on this server. Add it under Models and choose a Live API format first.');
+      if(after!==before){if(patch.voice===undefined)delete live.voice;delete live.transcribe;}
+      settings.save(next);
+      return view(settings.get(id));
+    },
     // Check (E6): one session per model, opened without audio and closed at once. A format with no adapter here answers `error`.
     async check(id,model,format,{signal}={}){
       const c=settings.get(id);
-      if(!c||!LIVE_FORMATS[format]||!PRESETS[c.preset]?.formats.includes(format))return {code:'error'};
+      if(!c||!offered(c,format))return {code:'error'};
       return make(c,format).check({model,signal});
     },
     async test(id,{signal}={}){
-      const c=settings.get(id);
-      if(!c||!formatOf(c))throw Error('That provider does not offer Live voice.');
-      return make(c,formatOf(c)).test({signal});
+      const c=settings.get(id),format=c&&resolve(c).format;
+      if(!format)throw Error('That provider does not offer Live voice.');
+      return make(c,format).test({signal});
     }
   };
 }

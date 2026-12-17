@@ -1,0 +1,109 @@
+// Phase 4 P6: choose the Live model and voice per server, and Azure realtime deployments for Live. Fake settings, socket and fetch only. No network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createLive,LIVE_FORMATS,OPENAI_VOICES,GEMINI_VOICES} from '../app/live.mjs';
+import {ProviderSettings} from '../app/providers/settings.mjs';
+import {demoSafeStorage,demoLive} from '../app/demo.mjs';
+import {Assistant} from '../app/engine.mjs';
+import {demoAdapter,DemoRealtimeSocket,demoFetch} from '../app/demo.mjs';
+
+class FakeSocket{
+  constructor(url,opts){FakeSocket.last=this;Object.assign(this,{url,opts,sent:[],readyState:0,l:{}});}
+  addEventListener(t,f){(this.l[t]??=[]).push(f);}
+  fire(t,e){for(const f of this.l[t]??[])f(e);}
+  send(x){this.sent.push(JSON.parse(x));}
+  close(code){this.readyState=3;this.fire('close',{code});}
+}
+const KEY='azure-key-12345678';
+function rig(t){
+  const dir=mkdtempSync(join(tmpdir(),'gb-livechoice-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'p.json'),settings=new ProviderSettings({file,keyFile:join(dir,'k.json'),safeStorage:demoSafeStorage});
+  return {settings,file,live:createLive({settings,WebSocket:FakeSocket,fetch:async()=>{throw Error('no network');}})};
+}
+const azure={id:'az',label:'My Azure',preset:'azure',resource:'contoso-ai',models:{'gpt-5-chat':{},'rt-prod':{format:'realtime'},'rt-old':{format:'realtime',hidden:true}}};
+
+test('the voice lists are the ones from the design',()=>{
+  assert.deepEqual(OPENAI_VOICES,['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse']);
+  assert.deepEqual(GEMINI_VOICES,['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr']);
+  assert.equal(LIVE_FORMATS.realtime.voices,OPENAI_VOICES);assert.equal(LIVE_FORMATS['gemini-live'].voices,GEMINI_VOICES);
+});
+test('OpenAI and Gemini servers list the default Live model, their voices and the real host',t=>{
+  const {settings,live}=rig(t);
+  settings.save({id:'oa',preset:'openai'});settings.setKey('oa','sk-test-key-123456');
+  settings.save({id:'gm',preset:'gemini'});settings.setKey('gm','AIza-test-key-123456');
+  const [oa,gm]=live.list();
+  assert.deepEqual(oa.models,[{name:'gpt-realtime-2.1',format:'realtime'}]);assert.equal(oa.voices,OPENAI_VOICES);assert.equal(oa.host,'api.openai.com');assert.equal(oa.voice,'marin');
+  assert.deepEqual(gm.models,[{name:'gemini-live-1',format:'gemini-live'}]);assert.equal(gm.voices,GEMINI_VOICES);assert.equal(gm.host,'generativelanguage.googleapis.com');assert.equal(gm.voice,'Puck');
+});
+test('an Azure server is usable only with a Live entry; the list holds only its Live entries; the host is the resource host',t=>{
+  const {settings,live}=rig(t);
+  settings.save({id:'az',label:'My Azure',preset:'azure',resource:'contoso-ai',models:{'gpt-5-chat':{}}});settings.setKey('az',KEY);
+  assert.deepEqual(live.list(),[]);assert.equal(live.adapter('az'),null);
+  settings.save({...azure});
+  const [v]=live.list();
+  assert.equal(v.model,'rt-prod');assert.equal(v.format,'realtime');assert.deepEqual(v.models,[{name:'rt-prod',format:'realtime'}]);
+  assert.equal(v.host,'contoso-ai.openai.azure.com');assert.equal(v.voices,OPENAI_VOICES);
+});
+test('setOptions saves a listed model and a voice, refuses a bad voice or a model with no Live format, and never touches the key',t=>{
+  const {settings,file,live}=rig(t);
+  settings.save({...azure,models:{...azure.models,'rt-two':{format:'realtime'}}});settings.setKey('az',KEY);
+  assert.equal(live.setOptions('az',{model:'rt-two'}).model,'rt-two');
+  assert.equal(live.setOptions('az',{voice:'cedar'}).voice,'cedar');
+  assert.throws(()=>live.setOptions('az',{voice:'bad voice!'}),/voice/i);
+  assert.throws(()=>live.setOptions('az',{voice:5}),/not valid/);
+  assert.throws(()=>live.setOptions('az',{model:'unknown-deployment'}),/no Live format/);
+  assert.throws(()=>live.setOptions('az',{model:'two words'}),/model/i);
+  assert.throws(()=>live.setOptions('nope',{voice:'cedar'}),/Choose a provider/);
+  const saved=JSON.parse(readFileSync(file,'utf8')).providers[0];
+  assert.deepEqual(saved.options.live,{model:'rt-two',voice:'cedar'});
+  assert.ok(settings.hasKey('az'));assert.doesNotMatch(readFileSync(file,'utf8'),/azure-key/);
+  assert.equal(live.setOptions('az',{voice:null}).voice,'marin');
+});
+test('an OpenAI server accepts a typed model ("Other…") because its preset has a Live format',t=>{
+  const {settings,live}=rig(t);
+  settings.save({id:'oa',preset:'openai'});settings.setKey('oa','sk-test-key-123456');
+  const v=live.setOptions('oa',{model:'gpt-realtime-mini'});
+  assert.equal(v.model,'gpt-realtime-mini');assert.equal(v.format,'realtime');assert.deepEqual(v.models,[{name:'gpt-realtime-2.1',format:'realtime'}]);
+});
+test('Azure realtime: the socket address and the api-key header come from the resource; the key is not in the address',async t=>{
+  const {settings,live}=rig(t);
+  settings.save({...azure});settings.setKey('az',KEY);
+  const a=live.adapter('az'),p=a.connect({model:a.info.model,voice:a.info.voice,instructions:'I',tools:[],onEvent:()=>{}});
+  const ws=FakeSocket.last;ws.readyState=1;ws.fire('open',{});ws.fire('message',{data:JSON.stringify({type:'session.updated'})});
+  await p;
+  assert.equal(ws.url,'wss://contoso-ai.openai.azure.com/openai/v1/realtime?model=rt-prod');
+  assert.equal(ws.opts.headers['api-key'],KEY);assert.equal(ws.opts.headers.authorization,undefined);
+  assert.doesNotMatch(ws.url,/azure-key/);
+});
+test('Azure realtime Check opens a session without audio and closes it; the key header is api-key',async t=>{
+  const {settings,live}=rig(t);
+  settings.save({...azure});settings.setKey('az',KEY);
+  const p=live.check('az','rt-prod','realtime');
+  const ws=FakeSocket.last;ws.readyState=1;ws.fire('open',{});ws.fire('message',{data:JSON.stringify({type:'session.updated'})});
+  assert.deepEqual(await p,{code:'works'});
+  assert.deepEqual(ws.sent.map(m=>m.type),['session.update']);assert.equal(ws.opts.headers['api-key'],KEY);
+});
+test('engine: setLive changes the model and voice of the chosen provider only while the microphone is off; a bad name is refused',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-live-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {settings,live}=rig(t);
+  settings.save(demoLive);settings.setKey('demo-live','demo-live-key-0000');
+  const adapter=demoAdapter();
+  const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,
+    live:createLive({settings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true})});
+  await a.connect();t.after(()=>a.stop({quiet:true}));
+  assert.throws(()=>a.setLive({voice:'cedar'}),/Choose a Live provider first/);
+  a.setLive({provider:'demo-live'});
+  const o=a.state.liveOptions[0];
+  assert.deepEqual([o.model,o.voice,o.host,o.models.map(m=>m.name),o.voices.length],['gpt-realtime-2.1','marin',null,['gpt-realtime-2.1'],10]);
+  a.setLive({voice:'cedar'});
+  assert.equal(a.state.liveOptions[0].voice,'cedar');
+  assert.throws(()=>a.setLive({voice:'bad voice!'}),/short name/);
+  assert.equal(a.state.liveOptions[0].voice,'cedar');
+  a.setLive({provider:'demo-live',model:'gpt-realtime-mini'});
+  assert.equal(a.state.liveOptions[0].model,'gpt-realtime-mini');
+  a.microphone('live');
+  assert.throws(()=>a.setLive({voice:'ash'}),/Turn the microphone off/);
+});

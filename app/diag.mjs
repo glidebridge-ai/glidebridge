@@ -4,7 +4,7 @@ import catalog from './capabilities.json' with {type:'json'};
 import {usageFieldStatus} from './usage.mjs';
 import {effort} from './reasoning.mjs';
 
-const routes=new Set(['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','openai-realtime-v1','gemini-live-v1','offline']);
+const routes=new Set(['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','openai-realtime-v1','azure-gpt-live-v1','gemini-live-v1','offline']);
 const requestKinds=new Set(['chat','worker','summary','follow-up','live']);
 const models=new Set(Object.keys(catalog['chatgpt-plan'].models));
 function providerUsage({usage,model,route,requestKind,reasoning}){
@@ -68,7 +68,7 @@ function streamStat(input){
 // #19 one Live session start or end: provider kind, phase, counts and the duration only. Never audio, transcript, key or address.
 function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns}){
   const safe={};
-  if(['openai','gemini'].includes(provider))safe.provider=provider;
+  if(['openai','gemini','gpt-live'].includes(provider))safe.provider=provider;
   if(['start','end'].includes(phase))safe.phase=phase;
   if(Number.isSafeInteger(durationSec)&&durationSec>=0&&durationSec<=3600)safe.durationSec=durationSec;
   for(const [key,value] of Object.entries({turns,toolCalls,bargeIns}))if(Number.isSafeInteger(value)&&value>=0&&value<=100000)safe[key]=value;

@@ -227,6 +227,14 @@
               <p id="liveHelp">Live sends your microphone audio and the screenshots it asks for to the provider you choose, while Live is on. Nothing is sent when Live is off.</p>
               <label for="liveProvider">Provider</label>
               <select id="liveProvider"></select>
+              <div id="liveChoices" hidden>
+                <label for="liveModelSelect">Model</label>
+                <select id="liveModelSelect"></select>
+                <input id="liveModelOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other Live model name" autocomplete="off" spellcheck="false" hidden>
+                <label for="liveVoice">Voice</label>
+                <select id="liveVoice"></select>
+                <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
+              </div>
               <p id="liveModel" hidden></p>
               <label for="liveEcho">Echo guard</label>
               <select id="liveEcho" aria-describedby="liveEchoHelp"><option value="speakers">Speakers</option><option value="headset">Headset</option></select>
