@@ -71,9 +71,9 @@ try {
         Add-Type -LiteralPath $q.elementsSource -ReferencedAssemblies $refs
         $elements = [GlideElements]::Open()
       } catch { $elements = $null } # The image then comes with elementsError.
-      $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format, $true, $elements)
+      $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, [long[]]$q.overlays, $q.format, $true, $elements)
     } else {
-      $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format)
+      $v = [GlideDesktop]::Capture($id, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, [long[]]$q.overlays, $q.format)
     }
     if ($q.probe -eq $true) {
       if (-not $v.display.primary -or $v.display.id -ne $q.displayId) { throw 'The primary display changed; try again.' }
@@ -83,7 +83,7 @@ try {
     }
   } elseif ($q.op -eq 'series') {
     $r = $q.region
-    $v = [GlideDesktop]::CaptureSeries($q.displayId, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, $q.format, $q.frames, $q.intervalMs)
+    $v = [GlideDesktop]::CaptureSeries($q.displayId, ($null -ne $r), $r.x, $r.y, $r.width, $r.height, $q.ownPid, [long[]]$q.overlays, $q.format, $q.frames, $q.intervalMs)
   } elseif ($q.op -eq 'inspect' -or $q.op -eq 'act' -or $q.op -eq 'observe') {
     $f = $q.frame
     $r = $f.region
@@ -98,6 +98,7 @@ try {
     $context.At = $f.at
     $context.MaxAge = $q.maxAge
     $context.OwnPid = $q.ownPid
+    $context.Overlays = [long[]]$q.overlays
     $context.RegionX = $r.x
     $context.RegionY = $r.y
     $context.RegionW = $r.width
@@ -345,6 +346,13 @@ export function abortError() {
   return Object.assign(Error('Stopped. Previously dispatched input or commands may already have taken effect.'), { name:'AbortError' })
 }
 
+// At most 16 positive integer window handles; anything else is dropped, so a glow window then counts as Glidebridge (fail closed).
+export function overlayHandles(source) {
+  let list
+  try { list = source?.() } catch { return [] }
+  return Array.isArray(list) ? list.filter(h => Number.isSafeInteger(h) && h > 0).slice(0, 16) : []
+}
+
 export class Windows {
   #spawn
   #platform
@@ -362,8 +370,10 @@ export class Windows {
   #host // Shared DesktopHost or null (one process per request: tests, fallback).
   #watch = null // Takeover watch of the running batch: {token, epoch, active, strictSince, pid, off}.
   #unsettled = false // The last pause ended with the user still busy: the next watch starts paused.
+  #overlays // () => window handles of the screen-glow overlays (app/overlay.mjs); the native guards look through them.
   constructor({ nativeDir, platform = process.platform, spawnImpl = spawn, now = Date.now, shellTimeoutMs = 120_000,
-    cursorMarker = null, execFileSyncImpl = execFileSync, host = null }) {
+    cursorMarker = null, execFileSyncImpl = execFileSync, host = null, overlays = () => [] }) {
+    this.#overlays = overlays
     this.#source = win32.join(nativeDir, 'Desktop.cs')
     this.#host = host
     this.#spawn = spawnImpl
@@ -459,9 +469,10 @@ export class Windows {
     this.#busy = true
     try {
       const isAct = request.op === 'act'
+      const overlays = overlayHandles(this.#overlays)
       if (this.#platform === 'win32' && this.#host?.usable) {
         try {
-          const reply = await this.#host.request({ ownPid:process.pid, ...request }, { signal, isAct })
+          const reply = await this.#host.request({ ownPid:process.pid, ...request, overlays }, { signal, isAct })
           if (reply?.ok !== true) throw nativeError(reply, 1, isAct)
           if (!reply.value || typeof reply.value !== 'object') throw Error('Windows desktop helper failed. Check PowerShell and .NET access.')
           return reply.value
@@ -472,7 +483,7 @@ export class Windows {
       }
       const probe = request.editable ? {editableSource:win32.join(win32.dirname(this.#source),'Editable.cs')} :
         request.elements ? {elementsSource:win32.join(win32.dirname(this.#source),'Elements.cs')} : {}
-      return await this.#run({ input:JSON.stringify({ source:this.#source, ownPid:process.pid, ...request, ...probe }),
+      return await this.#run({ input:JSON.stringify({ source:this.#source, ownPid:process.pid, ...request, ...probe, overlays }),
         desktop:true, isAct, cwd:win32.dirname(this.#source), signal })
     } finally { this.#busy = false }
   }

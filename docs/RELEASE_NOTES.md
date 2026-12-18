@@ -13,6 +13,10 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
 - Model settings has **Save** and **Save and close**.
 
+**Desktop**
+- A blue border glows around every screen while Live or hands-free listens, pulses faster while Glidebridge works, and gets strong while it uses the mouse or keyboard. Screenshots, screen recordings and screen sharing do not show it. Turn it off in **Preferences → Desktop**. Needs Windows 10 version 2004 or newer.
+- New agent pointer: a blue gradient arrow with a white edge, a soft glow and a small dot (larger on high-DPI screens).
+
 **Voice**
 - Speech-to-text models on a server: OpenAI-compatible audio transcriptions (OpenAI, Azure, Groq, local servers) and a Deepgram server type. They are in **Models & servers** like every other model. Old speech servers move there once by themselves.
 - New **On this PC** card in Models & servers. You can download Whisper large-v3-turbo (574 MB) from Hugging Face. It makes fewer mistakes but is much slower than the built-in Whisper base. Glidebridge checks its SHA-256 before it uses it.

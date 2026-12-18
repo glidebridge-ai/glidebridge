@@ -131,6 +131,7 @@ public static class GlideHost
 
     static object Dispatch(string op, Dictionary<string,object> q, Func<int,int,uint,string> editable) {
         uint ownPid = UInt(q,"ownPid");
+        long[] overlays = Longs(q,"overlays"); // Screen-glow overlay handles; GlideDesktop.IsOverlay checks each one.
         string format = Str(q,"format");
         Dictionary<string,object> r = Obj(q,"region");
         if (op == "list") return new { displays = GlideDesktop.Displays() };
@@ -148,8 +149,8 @@ public static class GlideHost
                 throw new InvalidOperationException("Desktop check must use the small display test area.");
             // Probe the current primary, not a display that recently lost that role.
             object v = elements ?
-                GlideDesktop.Capture(id, r != null, Int(r,"x"), Int(r,"y"), Int(r,"width"), Int(r,"height"), ownPid, format, true, elementsReader) :
-                GlideDesktop.Capture(probe ? null : id, r != null, Int(r,"x"), Int(r,"y"), Int(r,"width"), Int(r,"height"), ownPid, format);
+                GlideDesktop.Capture(id, r != null, Int(r,"x"), Int(r,"y"), Int(r,"width"), Int(r,"height"), ownPid, overlays, format, true, elementsReader) :
+                GlideDesktop.Capture(probe ? null : id, r != null, Int(r,"x"), Int(r,"y"), Int(r,"width"), Int(r,"height"), ownPid, overlays, format);
             if (!probe) return v;
             object d = Prop(v,"display");
             if (!(bool)Prop(d,"primary") || (string)Prop(d,"id") != id)
@@ -161,7 +162,7 @@ public static class GlideHost
         }
         if (op == "series")
             return GlideDesktop.CaptureSeries(Str(q,"displayId"), r != null, Int(r,"x"), Int(r,"y"), Int(r,"width"), Int(r,"height"),
-                ownPid, format, Int(q,"frames"), Int(q,"intervalMs"));
+                ownPid, overlays, format, Int(q,"frames"), Int(q,"intervalMs"));
         if (op != "inspect" && op != "act" && op != "observe") throw new InvalidOperationException("Unknown desktop request.");
         Dictionary<string,object> f = Obj(q,"frame"), fr = Obj(f,"region"), fd = Obj(f,"display"), fc = Obj(f,"cursor");
         GlideDesktop.Context context = new GlideDesktop.Context();
@@ -173,6 +174,7 @@ public static class GlideHost
         context.At = Long(f,"at");
         context.MaxAge = Int(q,"maxAge");
         context.OwnPid = ownPid;
+        context.Overlays = overlays;
         context.RegionX = Int(fr,"x"); context.RegionY = Int(fr,"y");
         context.RegionW = Int(fr,"width"); context.RegionH = Int(fr,"height");
         context.CursorX = Int(fc,"x"); context.CursorY = Int(fc,"y");
@@ -238,6 +240,13 @@ public static class GlideHost
         if (list == null) return null;
         int[] values = new int[list.Count];
         for (int i = 0; i < values.Length; i++) values[i] = Convert.ToInt32(list[i],CultureInfo.InvariantCulture);
+        return values;
+    }
+    static long[] Longs(Dictionary<string,object> d, string key) {
+        IList list = Get(d,key) as IList;
+        if (list == null) return null;
+        long[] values = new long[list.Count];
+        for (int i = 0; i < values.Length; i++) values[i] = Convert.ToInt64(list[i],CultureInfo.InvariantCulture);
         return values;
     }
     static object Prop(object o, string name) { return o.GetType().GetProperty(name).GetValue(o,null); }

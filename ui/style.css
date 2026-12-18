@@ -613,8 +613,8 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #liveHelp,#liveEchoHelp,#liveModel,#liveStatus,#liveBackendHelp,#liveTranscribeHelp {font-size:12px}
 #spokenReplies {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
 #spokenRepliesHelp {font-size:12px}
-#streamSteps,#allowCapture,#traceOn {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
-#streamStepsHelp,#allowCaptureHelp,#traceHelp {font-size:12px}
+#streamSteps,#screenGlow,#allowCapture,#traceOn {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
+#streamStepsHelp,#screenGlowHelp,#allowCaptureHelp,#traceHelp {font-size:12px}
 
 #requestTrace label {font-size:13px; font-weight:600; color:var(--text)}
 #traceStatus {border-radius:100px; background:var(--subtle); color:var(--text); padding:5px 9px; text-align:center; font-size:12px}

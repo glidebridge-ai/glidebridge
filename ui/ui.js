@@ -329,6 +329,8 @@ function renderVoiceLanguages() {
   $('spokenReplies').disabled = pending.has('setSpokenReplies');
   $('streamSteps').checked = state?.streamSteps === true;
   $('streamSteps').disabled = pending.has('setStreamSteps');
+  $('screenGlow').checked = state?.screenGlow !== false;
+  $('screenGlow').disabled = pending.has('setScreenGlow');
   $('allowCapture').checked = state?.allowCapture === true;
   $('allowCapture').disabled = pending.has('setAllowCapture');
 }
@@ -3173,6 +3175,10 @@ $('spokenReplies').onchange = async () => {
 $('streamSteps').onchange = async () => {
   const on = $('streamSteps').checked;
   if (!(await call('setStreamSteps',{on}))) $('streamSteps').checked = state?.streamSteps === true;
+};
+$('screenGlow').onchange = async () => {
+  const on = $('screenGlow').checked;
+  if (!(await call('setScreenGlow',{on}))) $('screenGlow').checked = state?.screenGlow !== false;
 };
 $('allowCapture').onchange = async () => {
   const on = $('allowCapture').checked;

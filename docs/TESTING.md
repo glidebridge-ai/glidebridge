@@ -99,4 +99,4 @@ Get-FileHash .\Glidebridge-0.2.6-Setup-x64.exe -Algorithm SHA256
 
 ## Still pending
 
-[Windows acceptance and comparison](BENCHMARK.md): actual install/uninstall, account sign-in and entitlement, hosted search and usage receipts, audio quality on your PC, stop shortcut, Windows UI Automation, multi-monitor input and real task outcomes, and every Phase 3 item that needs a real key (model servers, API keys, speech-to-text models, Live, streamed steps). No Windows or competitor performance result is implied.
+[Windows acceptance and comparison](BENCHMARK.md): actual install/uninstall, account sign-in and entitlement, hosted search and usage receipts, audio quality on your PC, stop shortcut, Windows UI Automation, multi-monitor input and real task outcomes, the blue screen border on two real monitors (only a one-display check of the overlay exclusion was run: with the handles the capture excluded nothing, without them the whole display), and every Phase 3 item that needs a real key (model servers, API keys, speech-to-text models, Live, streamed steps). No Windows or competitor performance result is implied.

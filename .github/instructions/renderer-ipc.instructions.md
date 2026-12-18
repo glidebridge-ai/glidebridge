@@ -14,7 +14,7 @@ The one IPC route between Electron main and the renderer pages (chat, hands-free
 ## Overview
 - `app/main.mjs` creates the main window and, on demand, the widget and diagram windows. It owns the `ipcMain.handle('gb:request')` handler.
 - `app/preload.cjs` exposes `bridge` to the pages (`contextBridge`).
-- `ui/` holds the pages: chat (`ui/index.html`, `ui/ui.js`, `ui/style.css`), Device check (`ui/device.js`, `ui/device.css`), widget (`ui/widget.html`, `ui/widget.js`, `ui/widget.css`) and diagram (`ui/diagram.html`, `ui/diagram.js`).
+- `ui/` holds the pages: chat (`ui/index.html`, `ui/ui.js`, `ui/style.css`), Device check (`ui/device.js`, `ui/device.css`), widget (`ui/widget.html`, `ui/widget.js`, `ui/widget.css`), diagram (`ui/diagram.html`, `ui/diagram.js`) and the screen-glow overlay (`ui/overlay.html`, `ui/overlay.js`, `ui/overlay.css`, preload `app/overlay-preload.cjs`).
 - Out of scope, see the siblings: agent loop, providers, voice and Live.
 
 ## Where to Look
@@ -53,7 +53,7 @@ The one IPC route between Electron main and the renderer pages (chat, hands-free
 
 **Window hardening.**
 - All three windows use `sandbox:true`, `contextIsolation:true`, `nodeIntegration:false`, `webviewTag:false`, `webSecurity:true`.
-- `secureWindow` also sets content protection (Windows), removes the menu, and denies window open, navigation, `<webview>` and all permission requests and checks. Content protection follows the `allowCapture` preference (General, `setAllowCapture`, off by default): `protectWindows` applies it to the main window and the widget at start and on each change (`onAllowCapture`). The hidden diagram window is always protected (`secureWindow(w,true)`).
+- `secureWindow` also sets content protection (Windows), removes the menu, and denies window open, navigation, `<webview>` and all permission requests and checks. Content protection follows the `allowCapture` preference (General, `setAllowCapture`, off by default): `protectWindows` applies it to the main window and the widget at start and on each change (`onAllowCapture`). The hidden diagram window is always protected (`secureWindow(w,true)`). The screen-glow overlays (`app/overlay.mjs`) are always protected too, click-through and never focused; their preload `app/overlay-preload.cjs` exposes only `glow.onMode` (main sends `gb:glow` with `off`/`listen`/`work`/`act`), they make no requests, and they are not in the widget or Device check allowlists. The **Show a blue border while Glidebridge works** box (Desktop, `#screenGlow`) calls `setScreenGlow`.
 - Because permissions are denied, do not rely on `navigator.clipboard` for app data. The `copyChatId` request (Chats → **Copy chat ID**) writes with Electron `clipboard` in main, and only `store.activeId`; a different `p.id` is refused. It is not on the widget or device-check allowlists.
 - Each page has a CSP `<meta>` with `default-src 'none'`, `connect-src 'none'` and `script-src 'self'`. `ui/diagram.html` allows inline styles and `data:` images (Mermaid); the chat page does not allow inline styles.
 - Keep every new page and script local. Do not loosen the CSP to fix a style or script problem.
