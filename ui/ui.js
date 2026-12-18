@@ -408,7 +408,8 @@ function controls() {
   setText('steering', steering ? 'Steering queued' : waitingAsk ? 'Enter to answer the question' : 'Enter to steer this task');
   $('askSend').disabled = pending.has('answerAsk') || !askChoices().length;
   $('model').disabled = locked || !connected || pending.has('model');
-  $('thinking').disabled = locked || !connected || pending.has('reasoning');
+  $('thinking').disabled = locked || !connected;
+  if ($('thinking').disabled) closeThinking();
   $('attachFiles').disabled = !ready || editingChat || pending.has('send') || pending.has('attachFiles') || attachments.length >= 6;
   $('attachFiles').title = attachments.length >= 6 ? 'Attachment limit: 6 files' :
     'Attach up to 6 files, 16 MiB each (up to 3 images)';
@@ -1329,18 +1330,72 @@ function renderSkills() {
   }
 }
 const levelLabels = {minimal:'Minimal', low:'Low', medium:'Medium', high:'High', xhigh:'Extra high', max:'Max'};
-// Thinking level picker: hidden when the model has no levels; Auto sends nothing (the model's default).
+// Thinking level dial: icon only, hidden when the model has no levels; Auto sends nothing (the model's default).
+// The needle angle is the level's place in all levels, so "High" looks the same on every model. A click opens the slider;
+// drag, wheel or arrow keys on the dial change the level directly. thinkingDraft holds a level not saved yet (drag, wheel).
+const thinkingOrder = Object.keys(levelLabels);
+let thinkingDraft = null, thinkingTimer = 0, thinkingDrag = null, thinkingDragged = false;
+function thinkingNow() {
+  const model = currentModel(), info = model?.reasoning;
+  if (!state.connected || !info?.levels?.length) return null;
+  const chosen = thinkingDraft?.id === model.id ? thinkingDraft.value : state.reasoning?.[model.id];
+  const value = info.levels.includes(chosen) ? chosen : 'auto';
+  return {model, info, value, level:value === 'auto' ? (info.levels.includes(info.default) ? info.default : null) : value};
+}
 function renderThinking() {
-  const model = currentModel(), info = model?.reasoning, select = $('thinking');
-  show('thinking', Boolean(state.connected && info?.levels?.length));
-  if (!info?.levels?.length) return;
-  const chosen = state.reasoning?.[model.id], value = info.levels.includes(chosen) ? chosen : 'auto';
+  const now = thinkingNow(), dial = $('thinking');
+  show('thinkingWrap', Boolean(now));
+  if (!now) { closeThinking(); return; }
+  const {model, info, value, level} = now, levels = info.levels, one = levels.length === 1;
   const signature = JSON.stringify([model.id, info, value]);
-  if (select.dataset.signature === signature) return;
-  select.dataset.signature = signature;
-  select.replaceChildren(new Option('Auto (model default' + (info.default ? ': ' + info.default : '') + ')', 'auto'),
-    ...info.levels.map(level => new Option(levelLabels[level] || level, level)));
-  select.value = value;
+  if (dial.dataset.signature === signature) return;
+  dial.dataset.signature = signature;
+  dial.dataset.value = value;
+  const label = l => levelLabels[l] || l;
+  const name = value === 'auto' ? 'Auto (model default' + (level ? ': ' + label(level) : '') + ')' : label(value);
+  dial.title = 'Thinking: ' + name + '. Click for the slider, or drag or scroll on it.';
+  dial.setAttribute('aria-label', 'Thinking level: ' + name);
+  dial.classList.toggle('auto', value === 'auto');
+  $('thinkingNeedle').setAttribute('transform', 'rotate(' + (level ? Math.round(-60 + 120 * thinkingOrder.indexOf(level) / (thinkingOrder.length - 1)) : 0) + ' 12 12)');
+  const index = level ? levels.indexOf(level) : Math.floor((levels.length - 1) / 2), range = $('thinkingRange');
+  show('thinkingSlide', !one);
+  range.max = String(levels.length - 1);
+  range.value = String(index);
+  range.setAttribute('aria-valuetext', level ? label(level) : 'Model default');
+  $('thinkingTicks').style.setProperty('--fill', (level && !one ? index / (levels.length - 1) * 100 : 0) + '%');
+  $('thinkingTicks').replaceChildren(...levels.map((l, i) => { const tick = node('span', null, level && i <= index ? 'on' : ''); tick.title = label(l); return tick; }));
+  show('thinkingOne', one);
+  $('thinkingOne').textContent = label(levels[0]);
+  $('thinkingOne').setAttribute('aria-pressed', String(one && value === levels[0]));
+  $('thinkingAuto').setAttribute('aria-pressed', String(value === 'auto'));
+  $('thinkingPop').classList.toggle('auto', value === 'auto');
+}
+function openThinking() { $('thinkingPop').hidden = false; $('thinking').setAttribute('aria-expanded', 'true'); ($('thinkingRange').closest('[hidden]') ? $('thinkingAuto') : $('thinkingRange')).focus(); }
+function closeThinking() { $('thinkingPop').hidden = true; $('thinking').setAttribute('aria-expanded', 'false'); }
+// Show a level at once; save it now (commit) or after a short pause (wheel, keys), so fast steps send one request.
+function draftThinking(value, wait) {
+  const now = thinkingNow();
+  if (!now || $('thinking').disabled) return;
+  thinkingDraft = {id:now.model.id, value};
+  renderThinking();
+  clearTimeout(thinkingTimer);
+  thinkingTimer = setTimeout(commitThinking, wait ?? 0);
+}
+function stepThinking(step) {
+  const now = thinkingNow();
+  if (!now) return null;
+  const levels = now.info.levels, index = now.level ? levels.indexOf(now.level) + step : Math.floor((levels.length - 1) / 2);
+  return levels[Math.max(0, Math.min(levels.length - 1, index))];
+}
+async function commitThinking() {
+  clearTimeout(thinkingTimer);
+  const draft = thinkingDraft;
+  if (!draft) return;
+  if (pending.has('reasoning')) { thinkingTimer = setTimeout(commitThinking, 150); return; }
+  const ok = (state.reasoning?.[draft.id] ?? 'auto') === draft.value || await call('reasoning', {model:draft.id, level:draft.value});
+  if (thinkingDraft === draft) thinkingDraft = null;
+  if (!ok) $('thinking').dataset.signature = '';
+  renderThinking();
 }
 // Model picker (E8): search, one group per server, Recent, a show/hide tick per server (picker only), about 50 rows per group, keyboard. Text only; nothing here uses HTML strings.
 const PICK_PAGE = 50, PICK_SEARCH_MAX = 200;
@@ -2850,9 +2905,58 @@ previewDialog.onclose = () => {
 $('preferences').onclick = $('account').onclick = () => openPanel('settings');
 $('activity').onclick = () => openPanel('activity');
 $('model').onclick = () => openPanel('models');
-$('thinking').onchange = async () => {
-  if (!await call('reasoning', {model:state.model, level:$('thinking').value})) { $('thinking').dataset.signature = ''; renderThinking(); }
+$('thinking').onclick = () => {
+  if (thinkingDragged) { thinkingDragged = false; return; }
+  if ($('thinkingPop').hidden) openThinking(); else closeThinking();
 };
+// Drag on the dial: up or right = more thinking, down or left = less; one step per 18 px. Saved when the button is released.
+$('thinking').onpointerdown = event => {
+  if ($('thinking').disabled || event.button !== 0) return;
+  thinkingDrag = {x:event.clientX, y:event.clientY, done:0};
+  thinkingDragged = false;
+  $('thinking').setPointerCapture(event.pointerId);
+};
+$('thinking').onpointermove = event => {
+  if (!thinkingDrag) return;
+  const move = (event.clientX - thinkingDrag.x) - (event.clientY - thinkingDrag.y), steps = Math.trunc(move / 18);
+  if (Math.abs(move) > 4) thinkingDragged = true;
+  while (steps !== thinkingDrag.done) {
+    const step = steps > thinkingDrag.done ? 1 : -1, next = stepThinking(step);
+    thinkingDrag.done += step;
+    if (next) draftThinking(next, 60000);
+  }
+};
+$('thinking').onpointerup = $('thinking').onpointercancel = () => {
+  if (!thinkingDrag) return;
+  thinkingDrag = null;
+  if (thinkingDragged) void commitThinking();
+};
+$('thinking').onwheel = event => {
+  if ($('thinking').disabled) return;
+  event.preventDefault();
+  const next = stepThinking(event.deltaY < 0 ? 1 : -1);
+  if (next) draftThinking(next, 350);
+};
+$('thinking').onkeydown = event => {
+  const step = {ArrowUp:1, ArrowRight:1, ArrowDown:-1, ArrowLeft:-1}[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const next = stepThinking(step);
+  if (next) draftThinking(next, 350);
+};
+$('thinkingRange').oninput = () => { const now = thinkingNow(); if (now) draftThinking(now.info.levels[Number($('thinkingRange').value)], 60000); };
+$('thinkingRange').onchange = () => void commitThinking();
+$('thinkingAuto').onclick = () => draftThinking('auto');
+$('thinkingOne').onclick = () => { const now = thinkingNow(); if (now) draftThinking(now.info.levels[0]); };
+// Escape or Enter closes only the slider (Escape does not stop work here); a click outside closes it too.
+$('thinkingPop').onkeydown = event => {
+  if (event.key !== 'Escape' && !(event.key === 'Enter' && event.target === $('thinkingRange'))) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeThinking();
+  $('thinking').focus();
+};
+document.addEventListener('pointerdown', event => { if (!$('thinkingPop').hidden && !event.target.closest?.('#thinkingWrap')) closeThinking(); });
 $('sessions').onclick = () => openPanel('sessions');
 $('newSession').onclick = $('quickNewSession').onclick = async () => {
   if (sessionLock() || !(await call('newSession'))) return;

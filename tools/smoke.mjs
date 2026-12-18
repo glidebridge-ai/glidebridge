@@ -120,16 +120,21 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('(()=>{const b=document.querySelector("#models button[data-model]");b.focus();b.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}));return document.activeElement.dataset.model+","+(document.activeElement!==b)})()'),'demo-text,true');
   assert.equal(await run('(()=>{for(let i=0;i<2;i++)document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowUp",bubbles:true}));return document.activeElement.id})()'),'modelSearch');
   await click('close');
-  // Thinking level (#22): the picker shows for the demo model, is hidden for a model without levels, and the choice survives switching away and back.
-  assert.equal(await run('(()=>{const s=document.getElementById("thinking");return !s.hidden&&s.value==="auto"&&[...s.options].map(o=>o.value).join()==="auto,low,medium,high"&&s.options[0].text==="Auto (model default: medium)"})()'),true);
-  await run('(()=>{const s=document.getElementById("thinking");s.value="high";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  // Thinking level (#22): the dial shows for the demo model, a click opens the slider, the slider saves a level, the dial is hidden for a model without levels, and the choice survives switching away and back.
+  assert.equal(await run('(()=>{const d=document.getElementById("thinking"),r=document.getElementById("thinkingRange");return !document.getElementById("thinkingWrap").hidden&&d.dataset.value==="auto"&&d.classList.contains("auto")&&r.max==="2"&&r.value==="1"&&document.querySelectorAll("#thinkingTicks span").length===3&&d.getAttribute("aria-label")==="Thinking level: Auto (model default: Medium)"&&!d.textContent.trim()})()'),true);
+  await run('document.getElementById("thinking").click()');
+  await until(()=>run('!document.getElementById("thinkingPop").hidden&&document.activeElement.id==="thinkingRange"'),'a click on the dial opens the slider');
+  await run('(()=>{const r=document.getElementById("thinkingRange");r.value="2";r.dispatchEvent(new Event("input",{bubbles:true}));r.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.reasoning['demo-vision']==='high','thinking level chosen');
   assert.equal(JSON.parse(readFileSync(agent.settingsPath,'utf8')).reasoning['demo-vision'],'high');
+  await until(()=>run('document.getElementById("thinking").dataset.value==="high"&&document.getElementById("thinkingNeedle").getAttribute("transform")==="rotate(12 12 12)"'),'the needle shows High');
+  await run('document.getElementById("thinkingPop").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
+  assert.equal(await run('document.getElementById("thinkingPop").hidden&&document.activeElement.id==="thinking"'),true,'Escape closes the slider');
   await run('window.bridge.call("model",{id:"demo-text"})');
-  await until(()=>run('document.getElementById("thinking").hidden'),'picker hidden without levels');
+  await until(()=>run('document.getElementById("thinkingWrap").hidden'),'dial hidden without levels');
   await run('window.bridge.call("model",{id:"demo-vision"})');
-  await until(()=>run('!document.getElementById("thinking").hidden&&document.getElementById("thinking").value==="high"'),'thinking level survives switching models');
-  await run('(()=>{const s=document.getElementById("thinking");s.value="auto";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>run('!document.getElementById("thinkingWrap").hidden&&document.getElementById("thinking").dataset.value==="high"'),'thinking level survives switching models');
+  await run('document.getElementById("thinkingAuto").click()');
   await until(()=>agent.state.reasoning['demo-vision']===undefined,'thinking level back to Auto');
 
   await click('skills');
