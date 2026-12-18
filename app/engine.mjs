@@ -16,6 +16,7 @@ import {WHISPER_ID} from './stt.mjs';
 import {TURBO_ID} from './whisper-models.mjs';
 const TURBO_FALLBACK='Whisper large-v3-turbo is missing or damaged, so Whisper base on this PC is used now. Download it again under Preferences → Models & servers → On this PC.';
 import {spokenText,speechLanguage} from './speech-out.mjs';
+import {spokenPick} from './spoken-pick.mjs';
 
 const maxTurns=24, maxParallel=4, maxRequestImages=30*1024*1024;
 const hiddenMedia=(id,description,bytes,attachmentId)=>event('media',description,{hidden:true,mediaId:id,
@@ -607,6 +608,13 @@ export class Assistant {
           if(this.onVoiceStop)this.onVoiceStop();else this.stop();
           return;
         }
+        // An open hands-free question: a whole phrase such as "two", "option 3" or «دومی» answers it on this PC (app/spoken-pick.mjs).
+        // Anything else, or a refused answer, goes to the model as words, as before.
+        const open=this.asking;
+        if(mode==='handsfree'&&open?.expiresAt&&!open.resolve){
+          const choices=spokenPick(text,open.options,open.multi===true);
+          if(choices)try{this.answerAsk({id:open.id,choices},{widget:true,via:'voice'});return;}catch{/* Sent as words below. */}
+        }
         const detail=this.state.voiceDetail,recognized=detail.status==='recognized';
         try{this.send(text,{voice:true,voiceDecodeMs:recognized?detail.decodeMs:undefined,voiceAfterSpeechMs:recognized?detail.afterSpeechMs:undefined});}
         catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
@@ -806,7 +814,7 @@ export class Assistant {
     if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
-  send(value,{voice=false,dictated=false,clicked=false,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
+  send(value,{voice=false,dictated=false,clicked=false,via,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
     requireThat(!this.live,'Live voice is on. Turn it off to type a message.');
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
@@ -826,7 +834,7 @@ export class Assistant {
     const skillCount=new Set([...this.queue.flatMap(i=>i.skills??[]),...skills].map(i=>i.id)).size;
     requireThat(skillCount<=5,'Five skills are already queued. Wait for the next turn or remove skills.');
     const origin=voice?'hands-free':dictated?'reviewed-dictation':null;
-    const e=event('user',value.trim(),{...(origin?{origin}:{}),...(voice&&clicked?{via:'click'}:{}),...(selected?.files.length?{attachments:selected.asContext}:{})});
+    const e=event('user',value.trim(),{...(origin?{origin}:{}),...(voice&&clicked?{via:via==='voice'?'voice':'click'}:{}),...(selected?.files.length?{attachments:selected.asContext}:{})});
     // Skills were loaded and frozen at selection. Store them once in history; they are never re-read.
     const skillEvents=Array.from(new Map(skills.map(i=>[i.id,i])).values()).slice(0,5).map(({name,description,body})=>
       event('skill','Selected local skill: '+name+(description?' — '+description:''),{hidden:true,skill:{name,description,instructions:body}}));
@@ -965,8 +973,8 @@ export class Assistant {
   askAnswered(open){
     if(open.spoken?.spokenAt!=null)this.recordVoiceTurn(open.spoken,'ask-answered',Math.max(0,Math.round(this.clock()-open.spoken.spokenAt)));
   }
-  // choices are option indexes. The widget may answer only a hands-free question.
-  answerAsk({id,choices}={},{widget=false}={}){
+  // choices are option indexes. The widget may answer only a hands-free question. via 'voice': a spoken number matched on this PC (onText).
+  answerAsk({id,choices}={},{widget=false,via='click'}={}){
     const open=this.asking;
     requireThat(open&&typeof id==='string'&&id===open.id&&!(widget&&open.resolve),'This question is no longer open.');
     requireThat(Array.isArray(choices)&&choices.length>=1&&choices.length<=(open.multi?open.options.length:1)&&new Set(choices).size===choices.length&&
@@ -981,7 +989,7 @@ export class Assistant {
       this.closeAsk(id);this.askAnswered(open);
       return {accepted:true};
     }
-    const result=this.send('Answer to '+id+' ('+JSON.stringify(open.question)+'): '+picked.join(', '),{voice:true,clicked:true});
+    const result=this.send('Answer to '+id+' ('+JSON.stringify(open.question)+'): '+picked.join(', '),{voice:true,clicked:true,via});
     this.closeAsk(id);this.askAnswered(open);
     return result;
   }

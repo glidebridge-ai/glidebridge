@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {Assistant} from '../app/engine.mjs';
 import {decode,toolset,modeNote} from '../app/tools.mjs';
 import {demoAdapter} from '../app/demo.mjs';
+import {History} from '../app/history.mjs';
 
 let calls=0;
 const call=(name,args)=>({type:'function_call',namespace:'glidebridge',call_id:'c'+(++calls),name,arguments:JSON.stringify(args)});
@@ -29,7 +30,7 @@ async function fixture(t,script){
   a.diagnostics={record:e=>logs.push(e)};
   await a.connect();
   t.after(()=>a.stop({quiet:true}));
-  return {a,requests,timers,logs,get voice(){return voice;}};
+  return {a,root,requests,timers,logs,get voice(){return voice;}};
 }
 const tools=a=>a.history.recent().filter(e=>e.role==='tool');
 const result=e=>JSON.parse(e.text.split('\n').slice(1).join('\n'));
@@ -139,6 +140,48 @@ test('hands-free: ask returns at once; a widget click becomes a new hands-free m
   assert.ok(input.some(i=>i.role==='developer'&&i.content===modeNote(true)));
   assert.ok(phrases(f.logs).includes('ask-answered'));
   assert.equal(f.a.messages.at(-1).text,'Sent.');
+});
+
+test('hands-free: a spoken option number answers on this PC, marked via voice, and survives a reload',async t=>{
+  const f=await fixture(t,(_,i)=>i===0?{calls:[call('ask',email)]}:{text:i===1?'Send the email?':'Sent.'});
+  await handsFree(f);
+  f.voice.onText('Glide, write to Sam.');await f.a.pending;
+  assert.equal(f.a.state.ask.id,'q1');
+  f.voice.onText('Two.');
+  assert.equal(f.a.state.ask,null);assert.equal(f.timers[0].cancelled,true);
+  await f.a.pending;
+  const answer=f.a.history.recent().filter(e=>e.role==='user').at(-1);
+  assert.equal(answer.text,'Answer to q1 ("Send the email?"): No');
+  assert.equal(answer.origin,'hands-free');assert.equal(answer.via,'voice');
+  assert.ok(f.requests[2].input.some(i=>i.role==='user'&&i.content===
+    '[Glidebridge: hands-free answer the user said as an option number or name; matched on this PC from unreviewed speech.]\n'+answer.text));
+  assert.ok(phrases(f.logs).includes('ask-answered'));
+  const reloaded=new History(join(f.root,'history')).recent().find(e=>e.id===answer.id);
+  assert.equal(reloaded.via,'voice','history keeps via after a reload');
+});
+
+test('hands-free: other speech, or a number after the question closed, goes to the model as words',async t=>{
+  const f=await fixture(t,(_,i)=>i===0?{calls:[call('ask',email)]}:{text:'Ok.'});
+  await handsFree(f);
+  f.voice.onText('Glide, write to Sam.');await f.a.pending;
+  f.voice.onText('Two more please');await f.a.pending;
+  const said=()=>f.a.history.recent().filter(e=>e.role==='user').at(-1);
+  assert.equal(said().text,'Two more please');assert.equal(said().via,undefined);
+  assert.equal(f.a.state.ask.id,'q1','the question stays open');assert.equal(f.timers[0].cancelled,false);
+  f.timers[0].fn();
+  assert.equal(f.a.state.ask,null);
+  f.voice.onText('two');await f.a.pending;
+  assert.equal(said().text,'two');assert.equal(said().via,undefined);
+});
+
+test('hands-free multi: "one and three" answers with both options',async t=>{
+  const f=await fixture(t,(_,i)=>i===0?{calls:[call('ask',colors)]}:{text:'Ok.'});
+  await handsFree(f);
+  f.voice.onText('Glide, pick colors.');await f.a.pending;
+  f.voice.onText('one and three');await f.a.pending;
+  const answer=f.a.history.recent().filter(e=>e.role==='user').at(-1);
+  assert.equal(answer.text,'Answer to q1 ("Which colors?"): A, C');assert.equal(answer.via,'voice');
+  assert.equal(f.a.state.ask,null);
 });
 
 test('hands-free: ask_close, replacement by a new ask, 60 s expiry and Stop all close the question',async t=>{

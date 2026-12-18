@@ -82,13 +82,21 @@ function renderAsk(ask) {
   if (!key) return;
   text(byId('widgetQuestion'),ask.question);
   byId('widgetQuestion').title = ask.question;
-  text(byId('widgetAskHint'),ask.multi === true ? 'Choose one or more, or say your answer' : 'or say your answer');
+  const count = ask.options.length;
+  const range = count > 1 ? '1–' + count : '1';
+  text(byId('widgetAskHint'),ask.multi === true ? 'Choose ' + range + ', then Send' : 'Click, press ' + range + ' or say the number');
   ask.options.forEach((option,index) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = option;
+    const number = document.createElement('b');
+    number.textContent = String(index + 1);
+    const caption = document.createElement('span');
+    caption.textContent = option;
+    caption.dir = 'auto';
+    button.append(number,caption);
     button.title = option;
-    button.dir = 'auto';
+    button.setAttribute('aria-label',option);
+    if (index < 9) button.setAttribute('aria-keyshortcuts',String(index + 1));
     if (ask.multi === true) button.setAttribute('aria-pressed','false');
     button.onclick = () => {
       if (ask.multi !== true) { answer(ask.id,[index]); return; }
@@ -175,7 +183,18 @@ async function request(action) {
 restore.onclick = () => request('restoreMain');
 stop.onclick = () => request('stopHandsfree');
 document.addEventListener('keydown',event => {
-  if (event.key === 'Escape' && !event.repeat) {event.preventDefault(); request('stopHandsfree');}
+  if (event.key === 'Escape' && !event.repeat) {event.preventDefault(); request('stopHandsfree'); return;}
+  // Number keys pick an option of the open question; only inside this window (no global shortcut).
+  if (askBox.hidden || event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code || '');
+  if (digit) {
+    const button = optionsBox.querySelectorAll('button')[Number(digit[1]) - 1];
+    if (button && !button.disabled) {event.preventDefault(); button.click();}
+    return;
+  }
+  if (event.key === 'Enter' && !askSend.hidden && !askSend.disabled && !(event.target instanceof HTMLButtonElement)) {
+    event.preventDefault(); askSend.click();
+  }
 });
 (async () => {
   try {

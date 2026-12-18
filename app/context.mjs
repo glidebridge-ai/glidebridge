@@ -21,6 +21,7 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
       else input.push(untrusted('retained image omitted for this request',e.text));
     }else if(e.role==='user'||e.role==='assistant') {
       const source=e.origin==='hands-free'?(e.via==='click'?'[Glidebridge: hands-free answer the user clicked in the widget.]\n':
+        e.via==='voice'?'[Glidebridge: hands-free answer the user said as an option number or name; matched on this PC from unreviewed speech.]\n':
         '[Glidebridge: unreviewed hands-free voice transcription; words may be mistaken.]\n'):
         e.origin==='reviewed-dictation'?'[Glidebridge: user-reviewed dictation.]\n':
         e.role==='user'&&e.origin==='live'?'[Glidebridge: Live voice transcript from a cloud voice model; words may be mistaken.]\n':'';

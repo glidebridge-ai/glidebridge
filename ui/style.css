@@ -471,6 +471,7 @@ button.danger:hover {color:var(--alert); background:var(--caution)}
 #askQuestion {margin:0 0 7px; font-weight:600; color:var(--ink); overflow-wrap:anywhere}
 #askOptions {display:flex; flex-wrap:wrap; gap:6px 14px}
 .askOption {display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer; overflow-wrap:anywhere}
+.askNum {color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums}
 #askCard .askFoot {display:flex; align-items:center; gap:10px; margin-top:8px}
 #askHint {color:var(--muted)}
 #askSend {margin-left:auto; color:var(--bright); background:var(--blue); font-size:12px}
