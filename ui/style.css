@@ -119,6 +119,12 @@ details.message .receiptHint {color:var(--text); padding:8px 3px 0; white-space:
 details.message.pausedBatch {border-color:var(--alert)}
 details.message.pausedBatch summary span {color:var(--alert)}
 .message.assistant:has(+details:not([open])) {margin-bottom:-10px}
+#toolStatus {margin:-22px auto 0; width:var(--width); padding:0 0 28px; display:flex; flex-direction:column; gap:6px}
+#toolStatus[hidden] {display:none}
+.toolStatusRow {display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); padding:1px 3px 1px 11px; border-left:2px solid color-mix(in srgb,var(--bright) 24%,var(--line))}
+.toolStatusRow b {font-weight:550}
+.toolStatusRow i {flex:none; width:10px; height:10px; border:2px solid var(--line); border-top-color:currentColor; border-right-color:currentColor; border-radius:50%; animation:working 1.05s linear infinite}
+@media (prefers-reduced-motion:reduce) {.toolStatusRow i {animation:none}}
 summary {cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 summary b {color:var(--text); margin-right:8px; font-weight:600}
 details .reply {padding:10px 0; max-height:46vh; overflow:auto}

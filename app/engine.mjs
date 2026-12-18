@@ -37,6 +37,10 @@ export function measured(usage) {
   const cached=usage.input_tokens_details?.cached_tokens;
   return {input:usage.input_tokens,output:usage.output_tokens,cached:Number.isSafeInteger(cached)?cached:null};
 }
+// Tool progress rows (main chat): the same words as the saved tool rows. No "running" row for desktop actions or while waiting for the user.
+const TOOL_LABELS={powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history',ask:'Question',ask_close:'Close question'};
+const toolLabel=name=>TOOL_LABELS[name]??name;
+const QUIET_RUN=new Set(['desktop_batch','capture','ask','ask_close']);
 // Opaque provider state (Anthropic thinking blocks) kept with the tool events of one model turn. Stored unchanged (a signature covers it), never shown, never part of a summary; too large = dropped.
 function cleanCarry(carry){
   if(!carry||typeof carry!=='object'||Array.isArray(carry)||typeof carry.provider!=='string')return undefined;
@@ -235,7 +239,7 @@ export class Assistant {
         }
       }
     }};
-    this.windows=windows;this.emit=emit;this.voice=voice;this.attachments=attachments;this.queue=[];this.voiceControl=null;this.screenEpoch=0;
+    this.windows=windows;this.emit=emit;this.voice=voice;this.attachments=attachments;this.queue=[];this.voiceControl=null;this.screenEpoch=0;this.toolStatus=null;
     this.history=new History(join(root,'history'));this.mediaStore=mediaStore;
     this.voiceViewEpoch=0;this.voiceArm=null;this.voiceOrdinal=0;
     try{this.pruneMedia();}catch(err){this.logError('app-error',err);}
@@ -318,11 +322,13 @@ export class Assistant {
   get model(){return this.state.models.find(m=>m.id===this.state.model);}
   thinking(model,kind){return this.reasoningRefused.has(model?.id)?undefined:levelFor(model,kind,this.state.reasoning[model?.id]);}
   snapshot(){
-    return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),modelWarnings:this.provider.warnings?.()??{},modelChecks:this.provider.checkResults?.()??{},usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
+    return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),modelWarnings:this.provider.warnings?.()??{},modelChecks:this.provider.checkResults?.()??{},usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,toolStatus:this.toolStatus,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
       timing:this.timing?.snapshot()??null,
       workers:Array.from(this.pool.values(),({id,model,status})=>({id,model,status}))};
   }
   push(){this.emit({type:'state',state:this.snapshot()});}
+  // Temporary tool rows: {calls:[{index,label,chars,phase:'writing'|'running'}]} or null. Label and length only; never saved, traced or sent to a model.
+  setToolStatus(status){this.toolStatus=status;this.emit({type:'tool-status',status});}
   note(text,kind='info',details=''){
     Object.assign(this.state,{notice:safeText(text).slice(0,500),noticeKind:kind,noticeDetails:safeText(details).slice(0,1200)});
     this.push();
@@ -349,6 +355,7 @@ export class Assistant {
   record(history,...events){
     history.append(...events);
     if(history===this.history) {
+      if(events.some(e=>e.role==='tool'))this.toolStatus=null; // The saved row replaces the "running" row.
       this.messages.push(...events.filter(e=>!e.hidden).map(publicMessage));
       this.messages=this.messages.slice(-180);
       this.push();
@@ -850,7 +857,7 @@ export class Assistant {
     const task=this.loop({model:this.model,history:this.history,signal:control.signal,hardSignal:hard.signal,
       cwd:this.state.workspace,newEntries:queued,messageId:last.entry.id,timing});
     this.pending=task.catch(err=>{
-      this.draft=null;
+      this.draft=null;this.toolStatus=null;
       if (!control.signal.aborted) {
         timing.finish('error');
         const msg=errorText(err);this.note(msg,'error',errorDetails(err));
@@ -861,7 +868,7 @@ export class Assistant {
     }).catch(e=>{timing.finish('error');this.note(errorText(e));}).finally(()=>{
       timing.finish(hard.signal.aborted?'stopped':job.steered?'steered':'completed');
       if(last.spokenAt!=null)this.recordVoiceTurn(last,'turn-end',timing.snapshot().elapsedMs,{outcome:timing.status});
-      this.main=null;this.draft=null;this.state.desktop=false;
+      this.main=null;this.draft=null;this.toolStatus=null;this.state.desktop=false;
       if(this.queue.length)this.start();
       else this.push();
     });
@@ -978,7 +985,12 @@ export class Assistant {
     let recoveries=0; // Fresh views after a stale refusal, at most 3 per turn.
     // Tools stay offered after a desktop failure; a fresh frame is still required for more input.
     const allowed=()=>toolset({worker,model});
-    const report=()=>{};
+    // Main chat: a "running" row while a tool runs; report('') ends it. Desktop step reports (no tool name) show nothing.
+    const report=(label,name)=>{
+      if(worker)return;
+      if(!label){if(this.toolStatus)this.setToolStatus(null);return;}
+      if(typeof name==='string'&&!QUIET_RUN.has(name))this.setToolStatus({calls:[{index:0,label,chars:0,phase:'running'}]});
+    };
     let frame=null, observedAt=0,usage=worker?null:this.state.usage;
     const media=[];
     // The production store already recorded selected images, atomically with
@@ -1126,6 +1138,28 @@ export class Assistant {
           (sent?'Steps marked sent did happen; never send them again: '+sent+'.':'No step sent input.')+' No further steps ran.',{hidden:true}));
         return true;
       };
+      // Main chat: a "preparing" row while the model writes a tool call. Label and argument length only, at most 4 updates a second.
+      const prep=worker?null:new Map();let prepAt=0,prepTimer=null;
+      const showPrep=force=>{
+        if(!prep||signal.aborted)return;
+        clearTimeout(prepTimer);prepTimer=null;
+        const wait=250-(Date.now()-prepAt);
+        if(!force&&wait>0){prepTimer=setTimeout(()=>showPrep(true),wait);return;}
+        prepAt=Date.now();this.setToolStatus(prep.size?{calls:[...prep.values()].map(c=>({...c}))}:null);
+      };
+      const endPrep=()=>{
+        if(!prep)return;
+        clearTimeout(prepTimer);prepTimer=null;
+        if(prep.size||this.toolStatus){prep.clear();this.setToolStatus(null);}
+      };
+      const onToolEvent=e=>{
+        if(prep&&e&&typeof e==='object'&&Number.isSafeInteger(e.index)&&e.index>=0&&e.index<8){
+          const c=prep.get(e.index);
+          if(e.kind==='start'&&!c){prep.set(e.index,{index:e.index,label:toolNames.has(e.name)?toolLabel(e.name):'Tool',chars:0,phase:'writing'});showPrep(true);}
+          else if(c&&e.kind==='args'&&typeof e.delta==='string'){c.chars+=e.delta.length;showPrep(false);}
+        }
+        if(canStream)onToolDelta(e);
+      };
       const request=()=>this.provider.run({model:model.id,tools:offered,input,signal,messageId,webSearch,...(reasoning?{reasoning}:{}),
         requestKind:worker?'worker':turn===0?'chat':'follow-up',
         onDelta:piece=>{
@@ -1133,7 +1167,7 @@ export class Assistant {
           if(typeof piece!=='string'||!piece)return;
           if(piece.trim()&&mark('first-text'))this.push();
           draft.text+=piece;this.emit({type:'delta',id:draft.id,text:piece});
-        },...(canStream?{onToolDelta}:{})});
+        },...(canStream||!worker?{onToolDelta:onToolEvent}:{})}).finally(endPrep);
       let result;
       // Web search is turned off at most once, so this runs at most twice.
       for(;;){
@@ -1221,7 +1255,7 @@ export class Assistant {
         if(!streamed)signal.throwIfAborted(); // A streamed batch is settled and recorded first.
         const {name}=call;
         const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history',ask:'Question',ask_close:'Close question'})[name]??name;
-        report(preview);
+        report(preview,name);
         let value='',failed=false,recoverable=false,kept=false,staleCode,recoveryAnchor;
         const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call),...carryOf(call)}));
         try {

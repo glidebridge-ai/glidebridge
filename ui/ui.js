@@ -603,6 +603,7 @@ function render(next) {
   renderAsk();
   controls();
   renderMessages(messages);
+  renderToolStatus(state.toolStatus);
   if (panel.open) renderPanel();
   scrollAfterLayout();
 }
@@ -1137,7 +1138,26 @@ function scrollAfterLayout() {
     show('latest', !follow && !!state?.messages.length && chat.scrollHeight - chat.clientHeight - chat.scrollTop > 40);
   });
 }
+// Temporary rows while the model writes a tool call or a tool runs (engine toolStatus).
+// Not messages: never saved. Hidden during desktop actions.
+let toolStatusKey = '';
+function renderToolStatus(status) {
+  const calls = state?.busy && !state.desktop && Array.isArray(status?.calls) ? status.calls.slice(0,6) : [];
+  const key = JSON.stringify(calls);
+  if (key === toolStatusKey) return;
+  toolStatusKey = key;
+  $('toolStatus').replaceChildren(...calls.map(c => {
+    const row = node('div', null, 'toolStatusRow');
+    const chars = Number.isSafeInteger(c?.chars) && c.chars > 0 ? ' ' + bytesLabel(c.chars) : '';
+    row.append(node('i'), node('b', 'Tool'), node('span', String(c?.label ?? '').slice(0,60) +
+      (c?.phase === 'running' ? ' — running…' : ' — preparing…' + chars)));
+    return row;
+  }));
+  show('toolStatus', calls.length > 0);
+  scrollAfterLayout();
+}
 function onEvent(event) {
+  if (event.type === 'tool-status') { if (state) { state.toolStatus = event.status; renderToolStatus(event.status); } return; }
   if (event.type === 'device-check') { devices.accept(event.detail); return; }
   if (event.type === 'local-models') { if (state) acceptLocalModels(event.detail); return; }
   if (event.type === 'voice' && state) {

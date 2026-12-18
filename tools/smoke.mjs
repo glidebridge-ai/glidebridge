@@ -472,8 +472,21 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(existsSync(join(dir,'temporary-trace','request-trace.jsonl')),false);
   await click('close');
 
+  // Tool rows (tool-status): label and length only, visible while the call is written or runs, gone after the turn.
+  const toolEvents=[],emitTool=agent.emit;
+  agent.emit=e=>{if(e.type==='tool-status')toolEvents.push(e.status);emitTool(e);};
+  await run('window.__toolRows=[];window.__toolObserver=new MutationObserver(()=>{const t=document.getElementById("toolStatus");if(!t.hidden)window.__toolRows.push(t.textContent);});'+
+    'window.__toolObserver.observe(document.getElementById("toolStatus"),{childList:true,subtree:true,attributes:true});true');
   await ask('Inspect the default local folder without changing files.');
   await until(()=>!agent.main,'default folder inspection');
+  agent.emit=emitTool;
+  assert.ok(toolEvents.some(s=>s?.calls?.[0]?.label==='PowerShell'&&s.calls[0].phase==='writing'),'a preparing row while the demo writes the call');
+  assert.ok(toolEvents.some(s=>s?.calls?.[0]?.phase==='running'),'a running row while the demo tool runs');
+  assert.equal(JSON.stringify(toolEvents).includes('Get-ChildItem'),false,'tool rows never carry the command');
+  assert.equal(agent.snapshot().toolStatus,null);
+  const toolRows=await run('window.__toolObserver.disconnect();window.__toolRows');
+  assert.ok(toolRows.some(t=>t.startsWith('ToolPowerShell — preparing…')),'the preparing row was shown: '+JSON.stringify(toolRows));
+  await until(()=>run('document.getElementById("toolStatus").hidden'),'tool rows hidden after the turn');
   assert.match(agent.messages.at(-1).text,/simulated workspace/);
   assert.equal(agent.state.sendScreen,false);
   await click('compact');await until(()=>agent.state.compact,'compact window');
