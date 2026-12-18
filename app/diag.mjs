@@ -23,7 +23,7 @@ const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','provider-check','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','stt-migration','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
@@ -50,6 +50,13 @@ function sttStat({sttKind,ms,statusClass}){
   if(['openai','deepgram'].includes(sttKind))safe.sttKind=sttKind;
   if(Number.isSafeInteger(ms)&&ms>=0&&ms<=300000)safe.ms=ms;
   if(['2xx','4xx','5xx','network','timeout','aborted'].includes(statusClass))safe.statusClass=statusClass;
+  return safe;
+}
+// Phase 2 one-time move of the old speech servers: the result and three counts only. Never an id, an address, a model name or a key.
+function migrationStat({result,servers,merged,noKey}){
+  const safe={};
+  if(['done','failed'].includes(result))safe.result=result;
+  for(const [key,value] of Object.entries({servers,merged,noKey}))if(Number.isSafeInteger(value)&&value>=0&&value<=16)safe[key]=value;
   return safe;
 }
 // Optional size and encode time of one screen capture, for information only.
@@ -143,6 +150,7 @@ export class Diagnostics{
         ...(stage==='voice'?voiceStat(input):{}),
         ...(stage==='voice-turn'?voiceTurn(input):{}),
         ...(stage==='stt'?sttStat(input):{}),
+        ...(stage==='stt-migration'?migrationStat(input):{}),
         ...(stage==='desktop-capture'?captureStat(input):{}),
         ...(stage==='desktop-stream'?streamStat(input):{}),
         ...(stage==='live'?liveStat(input):{}),

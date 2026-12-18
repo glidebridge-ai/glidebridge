@@ -143,18 +143,61 @@ test('settings store: own files, write-only encrypted key, no key in the public 
   assert.equal(again.getKey('srv'),undefined)
   assert.deepEqual(readdirSync(dir).sort(),['stt-keys.json','stt-providers.json'])
 })
-test('createStt: list, transcriber, disabled servers and a silent Test',async t=>{
+test('createStt: choices, transcribers (Other, Deepgram, OpenAI, Azure), Check and a silent Test from the model servers',async t=>{
   const dir=temp(t),calls=[]
-  const settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:store(),validate:validateStt})
-  settings.save(openai());settings.save(openai({id:'off',label:'Off',enabled:false}))
-  const router=createStt({settings,fetch:async(url,init)=>{calls.push(init.body);return reply({text:'Heard'})}})
-  assert.deepEqual(router.list(),[{id:'srv',label:'Speech box',kind:'stt-openai'}])
-  assert.equal(router.transcriber('off'),null);assert.equal(router.transcriber('nope'),null)
-  assert.equal(await router.transcriber('srv').transcribe(pcm),'Heard')
-  assert.deepEqual(await router.test('srv'),{ok:true})
-  const sent=Buffer.from(await calls[1].get('file').arrayBuffer())
+  const settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:store()})
+  settings.save({id:'box',preset:'other',label:'Speech box',baseURL:'http://127.0.0.1:8000/v1',auth:'none',defaultFormat:'chat',models:{'whisper-1':{added:true,format:'transcriptions',language:'fa'},chatty:{added:true},hid:{added:true,format:'transcriptions',hidden:true}}})
+  settings.save({id:'off',preset:'other',label:'Off',baseURL:'http://127.0.0.1:8001/v1',auth:'none',enabled:false,models:{'whisper-1':{added:true,format:'transcriptions'}}})
+  settings.save({id:'dg',preset:'deepgram',label:'DG',models:{'nova-3':{added:true}}})
+  settings.save({id:'oa',preset:'openai',label:'OA',models:{'gpt-4o-transcribe':{added:true},'gpt-4o':{added:true}}});settings.setKey('oa','sk-oa-1234')
+  settings.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat',models:{'my-whisper':{added:true,format:'transcriptions'}}});settings.setKey('az','az-key-1234')
+  const router=createStt({settings,fetch:async(url,init)=>{calls.push({url,init});return url.includes('/listen')?reply({results:{channels:[{alternatives:[{transcript:'Deep'}]}]}}):reply({text:'Heard'})}})
+  assert.deepEqual(router.options(),[{id:'box/whisper-1',label:'whisper-1 · Speech box'},{id:'oa/gpt-4o-transcribe',label:'gpt-4o-transcribe · OA'},{id:'az/my-whisper',label:'my-whisper · Az'}],'a server without its key is not offered')
+  settings.setKey('dg','dg-key-1234')
+  assert.ok(router.options().some(o=>o.id==='dg/nova-3'))
+  for(const ref of ['off/whisper-1','box/chatty','box/hid','oa/gpt-4o','nope/x','box','dg/other'])assert.equal(router.transcriber(ref),null,ref)
+  const box=router.transcriber('box/whisper-1')
+  assert.equal(box.kind,'stt-openai');assert.equal(await box.transcribe(pcm,{language:'en'}),'Heard')
+  assert.equal(calls[0].url,'http://127.0.0.1:8000/v1/audio/transcriptions');assert.equal(calls[0].init.body.get('model'),'whisper-1');assert.equal(calls[0].init.body.get('language'),'fa')
+  const dg=router.transcriber('dg/nova-3')
+  assert.equal(dg.kind,'stt-deepgram');assert.equal(await dg.transcribe(pcm),'Deep')
+  assert.equal(calls[1].url,'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true');assert.equal(calls[1].init.headers.authorization,'Token dg-key-1234')
+  // A transcribe model on a chat format uses the server's transcription API; Azure uses the api-key header and the v1 address.
+  await router.transcriber('oa/gpt-4o-transcribe').transcribe(pcm)
+  assert.equal(calls[2].url,'https://api.openai.com/v1/audio/transcriptions');assert.equal(calls[2].init.headers.authorization,'Bearer sk-oa-1234')
+  await router.transcriber('az/my-whisper').transcribe(pcm)
+  assert.equal(calls[3].url,'https://r1.openai.azure.com/openai/v1/audio/transcriptions');assert.equal(calls[3].init.headers['api-key'],'az-key-1234');assert.equal('authorization' in calls[3].init.headers,false)
+  assert.equal(calls[3].init.body.get('model'),'my-whisper','the Azure model is the deployment name')
+  assert.deepEqual(await router.test('dg'),{ok:true,model:'nova-3'})
+  const sent=Buffer.from(calls[4].init.body)
   assert.equal(sent.length,44+16000);assert.ok(sent.subarray(44).every(b=>b===0),'the test audio is silence')
+  assert.deepEqual(await router.check('box','whisper-1'),{code:'works'})
+  assert.deepEqual(await router.check('box','chatty'),{code:'no-format'})
   await assert.rejects(router.test('nope'),/does not exist/)
+})
+test('createStt: Check result codes; a cancel is passed on; an old id is read through the migration map',async t=>{
+  const dir=temp(t)
+  const settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:store()})
+  settings.save({id:'box',preset:'other',label:'Box',baseURL:'http://127.0.0.1:8000/v1',auth:'none',models:{w:{added:true,format:'transcriptions'}}})
+  for(const [status,code] of [[401,'auth'],[429,'rate-limit'],[404,'not-deployed'],[500,'error']]){
+    const r=await createStt({settings,fetch:async()=>reply({error:{message:'SECRET'}},status)}).check('box','w')
+    assert.deepEqual(r,{code,status})
+  }
+  const ctrl=new AbortController();ctrl.abort()
+  await assert.rejects(createStt({settings,fetch:(url,init)=>Promise.reject(init.signal.reason)}).check('box','w',{signal:ctrl.signal}),{code:'aborted'})
+  const router=createStt({settings,renamed:{old:'box/w'}})
+  assert.deepEqual([router.renamed('old'),router.renamed('box/w'),router.renamed('other'),router.renamed('whisper')],['box/w','box/w','other','whisper'])
+})
+// After a failed migration the old store keeps working: its servers are offered and used as before.
+test('createStt: the old store is used only when it is given (failed migration)',async t=>{
+  const dir=temp(t),urls=[]
+  const legacy=new ProviderSettings({file:join(dir,'stt-providers.json'),keyFile:join(dir,'stt-keys.json'),safeStorage:store(),validate:validateStt})
+  legacy.save(openai())
+  const settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:store()})
+  const router=createStt({settings,legacy,fetch:async url=>{urls.push(url);return reply({text:'Old'})}})
+  assert.deepEqual(router.options(),[{id:'srv',label:'Speech box (old speech server)'}])
+  assert.equal(await router.transcriber('srv').transcribe(pcm),'Old');assert.equal(urls[0],'http://127.0.0.1:8000/v1/audio/transcriptions')
+  assert.equal(createStt({settings}).transcriber('srv'),null)
 })
 
 // Voice: the chosen server gets the audio, and a failure is an error, never a quiet switch to Whisper.
@@ -200,13 +243,13 @@ test('stopping the microphone aborts a speech request that is still running',asy
 })
 
 // Engine: selection rules, persistence and the diagnostics record.
-test('setSttProvider: only Whisper or a known server, not while the mic is on, saved except for Whisper',()=>{
-  const saved=[],self={state:{voice:'off',sttProvider:'whisper'},stt:{transcriber:id=>id==='srv'?{}:null},persist(){saved.push(this.state.sttProvider)},push(){}}
+test('setSttProvider: only Whisper or a known model, not while the mic is on, saved except for Whisper',()=>{
+  const saved=[],self={state:{voice:'off',sttProvider:'whisper'},stt:{transcriber:id=>id==='srv/whisper-1'?{}:null},persist(){saved.push(this.state.sttProvider)},push(){}}
   const set=id=>Assistant.prototype.setSttProvider.call(self,id)
-  set('srv');assert.equal(self.state.sttProvider,'srv')
-  assert.throws(()=>set('nope'));assert.equal(self.state.sttProvider,'srv')
+  set('srv/whisper-1');assert.equal(self.state.sttProvider,'srv/whisper-1')
+  assert.throws(()=>set('nope'),/speech-to-text model/);assert.equal(self.state.sttProvider,'srv/whisper-1')
   self.state.voice='dictation';assert.throws(()=>set('whisper'),/Stop the microphone/)
-  self.state.voice='off';set('whisper');assert.deepEqual(saved,['srv','whisper'])
+  self.state.voice='off';set('whisper');assert.deepEqual(saved,['srv/whisper-1','whisper'])
 })
 test('stt diagnostics hold only kind, duration and status class',async()=>{
   const rows=[]

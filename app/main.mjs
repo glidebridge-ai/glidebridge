@@ -19,12 +19,12 @@ import {DesktopHost} from './desktop-host.mjs';
 import {MediaStore} from './media.mjs';
 import {createProvider} from './provider.mjs';
 import {ProviderSettings} from './providers/settings.mjs';
-import {createStt,validateStt} from './stt.mjs';
+import {createStt,migrateSttServers,validateStt,MIGRATION_MARKER,WHISPER_ID} from './stt.mjs';
 import {createLive} from './live.mjs';
 import {Speaker} from './speaker.mjs';
 import {createRouter} from './providers/router.mjs';
 import {kindsOf,parseModelURL} from './providers/formats.mjs';
-import {demoAdapter,demoFetch,demoCatalog,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
+import {demoAdapter,demoFetch,demoCatalog,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoSttDeepgram,demoLive,DemoRealtimeSocket} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -43,15 +43,18 @@ mkdirSync(base,{recursive:true});
 // Never resolve the application/profile leaf itself through a link.
 if(!lstatSync(base).isDirectory())throw Error('The Glidebridge profile is not a local directory.');
 if(migratedSmoke){
-  writeFileSync(join(base,'preferences.json'),JSON.stringify({enabled:false,desktopPermission:false,powershellEnabled:false}));
+  writeFileSync(join(base,'preferences.json'),JSON.stringify({enabled:false,desktopPermission:false,powershellEnabled:false,sttProvider:demoSttDeepgram.id}));
   // An old (version 1) model server file, so the migrated smoke runs the real migration.
   writeFileSync(join(base,'providers.json'),JSON.stringify(demoProviderV1));
+  // Old (#25) speech servers, so the migrated smoke also runs the one-time speech server move: the demo server and a Deepgram server with a key, which is selected.
+  writeFileSync(join(base,'stt-providers.json'),JSON.stringify({version:1,providers:[demoStt,demoSttDeepgram]}));
+  writeFileSync(join(base,'stt-keys.json'),JSON.stringify({version:1,keys:{[demoSttDeepgram.id]:Buffer.from(demoSafeStorage.encryptString('demo-deepgram-key-0000')).toString('base64')}}));
 }
 app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let providerBusy=false,checkControl=null,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttSettings=null,sttRouter=null,liveFactory=null;
+let providerBusy=false,checkControl=null,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttRouter=null,liveFactory=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
@@ -422,15 +425,23 @@ async function request(name,p={}) {
     case 'stopCheck':{const running=Boolean(checkControl);checkControl?.abort();return {stopped:running};}
     case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':case 'listServerModels':case 'addModelByURL':case 'checkModels':{
       // `kinds` (formats.mjs kindsOf) gives the page the type badge of every saved model; the kind rules stay in one place.
-      const withKinds=r=>({...r,kinds:kindsOf(r.providers)});
+      // `sttModels` are the Speech-to-text choices of Use models for (app/stt.mjs options): speech-to-text models on enabled servers with their key.
+      const withKinds=r=>({...r,kinds:kindsOf(r.providers),sttModels:sttRouter.options()});
       if(name==='providers')return withKinds(providerSettings.publicView());
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
+      // A server speech-to-text model is in use while the microphone is on: its server and key stay as they are until the microphone is off.
+      if(assistant.state.voice!=='off'&&assistant.state.sttProvider!==WHISPER_ID&&['saveProvider','removeProvider','setProviderKey','clearProviderKey','addModelByURL'].includes(name))throw Error('Stop the microphone before changing servers.');
       // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
       const changed=r=>{assistant.refreshLive();assistant.push();return withKinds(r);};
       // While a list, add or Check runs, the server and its key stay as they are (a Check must never send a new key to an old address).
       if(providerBusy&&['saveProvider','removeProvider','setProviderKey','clearProviderKey'].includes(name))throw Error('A server check or list is running. Wait for it, or press Stop check.');
       if(name==='saveProvider')return changed(providerSettings.save(p));
-      if(name==='removeProvider')return changed(providerSettings.remove(p.id));
+      if(name==='removeProvider'){
+        const view=providerSettings.remove(p.id);
+        // A speech-to-text model of the removed server is no longer offered: back to On-device Whisper (the microphone is off here).
+        if(String(assistant.state.sttProvider).startsWith(p.id+'/'))assistant.setSttProvider(WHISPER_ID);
+        return changed(view);
+      }
       if(name==='setProviderKey')return changed(providerSettings.setKey(p.id,p.key));
       if(name==='clearProviderKey')return changed(providerSettings.clearKey(p.id));
       if(name==='listServerModels'||name==='addModelByURL'||name==='checkModels'){
@@ -454,21 +465,8 @@ async function request(name,p={}) {
       }
       return router.test(p.id);
     }
-    // #25 speech servers. Replies never contain a key; only hasKey. Nothing changes while the microphone is on.
-    case 'sttProviders':case 'saveSttProvider':case 'removeSttProvider':case 'setSttKey':case 'clearSttKey':case 'testStt':case 'setSttProvider':{
-      if(name==='sttProviders')return sttSettings.publicView();
-      if(name==='setSttProvider')return assistant.setSttProvider(p.id);
-      if(assistant.state.voice!=='off'||deviceCheck?.active)throw Error('Stop the microphone before changing speech servers.');
-      if(name==='saveSttProvider')return sttSettings.save(p);
-      if(name==='removeSttProvider'){
-        const view=sttSettings.remove(p.id);
-        if(assistant.state.sttProvider===p.id)assistant.setSttProvider('whisper');
-        return view;
-      }
-      if(name==='setSttKey')return sttSettings.setKey(p.id,p.key);
-      if(name==='clearSttKey')return sttSettings.clearKey(p.id);
-      return sttRouter.test(p.id);
-    }
+    // #25 Speech-to-text (Use models for): On-device Whisper or a speech-to-text model of a server (`serverId/model`). Never while the microphone is on.
+    case 'setSttProvider':return assistant.setSttProvider(p.id);
     case 'send': {
       if(typeof p.text!=='string'||!p.text.trim()||p.text.length>32000)throw Error('Enter a message of up to 32,000 characters.');
       // Once a message is submitted, no old unstarted action should proceed while
@@ -598,6 +596,17 @@ async function boot(){
   if(cursorRepair)diagnostics.record({stage:'app-error'});
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
+  // Phase 2: the old speech servers (stt-providers.json) move once into providers.json as speech-to-text models (app/stt.mjs migrateSttServers); the old files are not changed.
+  // If the move fails, nothing of it is kept, the old store keeps working as before, and a row without content goes to the diagnostics.
+  const speechToText=({legacyKeys,safe,fetch})=>{
+    const legacy=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:legacyKeys,safeStorage:safe,validate:validateStt});
+    let moved=null;
+    try{
+      moved=migrateSttServers({legacy,settings:providerSettings,marker:join(base,MIGRATION_MARKER)});
+      if(moved.fresh)diagnostics.record({stage:'stt-migration',result:'done',servers:moved.servers,merged:moved.merged,noKey:moved.noKey});
+    }catch{diagnostics.record({stage:'stt-migration',result:'failed'});}
+    return createStt({settings:providerSettings,legacy:moved?null:legacy,renamed:moved?.map??{},...(fetch?{fetch}:{})});
+  };
   // Provider settings and keys stay outside preferences.json; keys are write-only (never sent to the renderer).
   // The demo uses the same settings and router with a fake server, a fake key store in a temporary folder and no network.
   if(demo){
@@ -607,21 +616,20 @@ async function boot(){
     if(!providerSettings.list().length)providerSettings.save(demoProvider);
     // A second demo server with a long model list for the checklist; its models are chosen, so it adds nothing to the picker.
     if(!providerSettings.get(demoCatalog.id))providerSettings.save(demoCatalog);
-    sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(keyDir,'stt-keys.json'),safeStorage:demoSafeStorage,validate:validateStt});
-    if(!sttSettings.list().length)sttSettings.save(demoStt);
-    sttRouter=createStt({settings:sttSettings,fetch:demoFetch()});
+    // The demo speech server is an old (#25) speech server file, so every demo start with a new profile runs the real one-time move into providers.json.
+    if(!existsSync(join(base,MIGRATION_MARKER))&&!existsSync(join(base,'stt-providers.json')))writeFileSync(join(base,'stt-providers.json'),JSON.stringify({version:1,providers:[demoStt]}));
+    sttRouter=speechToText({legacyKeys:join(base,'stt-keys.json'),safe:demoSafeStorage,fetch:demoFetch()});
     // The demo's Live provider lives in its own settings and is not given to the chat router.
     const demoLiveSettings=new ProviderSettings({file:join(keyDir,'live-providers.json'),keyFile:join(keyDir,'live-keys.json'),safeStorage:demoSafeStorage});
     demoLiveSettings.save(demoLive);demoLiveSettings.setKey(demoLive.id,'demo-live-key-0000');
     liveFactory=createLive({settings:demoLiveSettings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true});
-    router=createRouter({chatgpt:fake.provider,settings:providerSettings,fetch:demoFetch(),trace});
+    router=createRouter({chatgpt:fake.provider,settings:providerSettings,fetch:demoFetch(),trace,stt:sttRouter});
     adapters={...fake,provider:router};
   }else{
     providerSettings=new ProviderSettings({file:join(base,'providers.json'),keyFile:join(base,'account','provider-keys.json'),safeStorage});
-    sttSettings=new ProviderSettings({file:join(base,'stt-providers.json'),keyFile:join(base,'account','stt-keys.json'),safeStorage,validate:validateStt});
-    sttRouter=createStt({settings:sttSettings});
+    sttRouter=speechToText({legacyKeys:join(base,'account','stt-keys.json'),safe:safeStorage});
     liveFactory=createLive({settings:providerSettings});
-    router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace,live:liveFactory});
+    router=createRouter({chatgpt:createProvider({storageDir:join(base,'account'),safeStorage,shell,trace}),settings:providerSettings,trace,live:liveFactory,stt:sttRouter});
     adapters={provider:router};
   }
   if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});

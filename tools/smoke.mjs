@@ -1,5 +1,5 @@
 import {strict as assert} from 'node:assert';
-import {writeFileSync,readFileSync} from 'node:fs';
+import {writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {demoRequests} from '../app/demo.mjs';
@@ -28,6 +28,17 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   };
   await until(()=>run('document.body.classList.contains("demo") && !document.querySelector("#model").disabled'),'bridge ready');
   assert.equal(await run('typeof process'),'undefined');
+  // Phase 2 (--migrated): the old speech servers moved once into providers.json. The chosen Deepgram server is now a model reference and keeps its key; the old file stays.
+  if(process.argv.includes('--migrated')){
+    assert.equal(agent.state.sttProvider,'demo-deepgram/nova-3');
+    assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify([v.providers.filter(p=>["demo-speech","demo-deepgram"].includes(p.id)).map(p=>[p.id,p.preset,p.hasKey===true,Object.keys(p.models).join()]),v.sttModels.map(m=>m.id)]))'),
+      '[[["demo-speech","other",false,"demo-whisper"],["demo-deepgram","deepgram",true,"nova-3"]],["demo-speech/demo-whisper","demo-deepgram/nova-3"]]');
+    assert.ok(existsSync(join(dir,'stt-migration.json'))&&existsSync(join(dir,'stt-providers.json')),'the marker is written and the old file is kept');
+    const diag=readFileSync(join(dir,'diagnostics.jsonl'),'utf8');
+    assert.match(diag,/stt-migration[^\n]*"done"/);assert.doesNotMatch(diag,/demo-deepgram-key|nova-3|Demo Deepgram/);
+    await run('window.bridge.call("removeProvider",{id:"demo-deepgram"})');
+    await until(()=>agent.state.sttProvider==='whisper','removing the chosen server goes back to Whisper');
+  }
   await screen('home');
   assert.equal(await run('!!document.querySelector("#workspace,#display,#desktop,#sendScreen")'),false);
   assert.equal(await run('document.querySelector("#skills").nextElementSibling.id'),'attachFiles');
@@ -196,7 +207,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(async()=>!await dialogOpen()&&await run('document.getElementById("providerForm").hidden&&document.getElementById("panel").open'),'popup closed, Preferences still open');
   assert.equal(await run('document.activeElement.dataset.key'),'menu:demo-server','focus goes back to the server menu button');
   // One column (C+): ChatGPT first, then the servers; no second pane. ChatGPT has no menu and no Model settings.
-  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group),!!document.getElementById("serverPane"),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["chatgpt","demo-server","demo-catalog"],false,true]');
+  assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group),!!document.getElementById("serverPane"),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["chatgpt","demo-server","demo-catalog","demo-speech"],false,true]');
   assert.equal(await run('(()=>{const g=document.querySelector("#providerList [data-group=chatgpt]");return JSON.stringify([!!g.querySelector(".modelEditButton"),!!g.querySelector("[data-menu]"),g.querySelector(".groupHead").textContent.includes("from your ChatGPT plan"),document.querySelectorAll("#providerList [data-group=demo-server] .modelRow").length])})()'),'[false,false,true,2]');
   // Type badges: demo-transcribe is a saved speech-to-text name on a chat format. It is shown here with its badge, its picker switch is off, and it never reaches the chat model list.
   assert.equal(await run('(()=>{const r=m=>document.querySelector("#providerList [data-model=\'demo-server/"+m+"\']");return JSON.stringify([r("demo-chat").querySelector(".kindPill").textContent,r("demo-transcribe").querySelector(".kindPill").textContent,r("demo-transcribe").querySelector(".kindPill").className,r("demo-transcribe").querySelector(".pickSwitch").disabled,r("demo-chat").querySelector(".pickSwitch").disabled,document.querySelector("#providerList [data-group=chatgpt] .kindPill").textContent])})()'),
@@ -313,11 +324,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(demoRequests.some(x=>x.includes('azure')),false,'adding by URL sent no request to the new host');
   for(const id of ['r-smoke-openai-azure-com','demo-catalog'])await run('window.bridge.call("removeProvider",{id:'+JSON.stringify(id)+'})');
   await run('loadProviders()');
-  await until(async()=>!await dialogOpen()&&await run('document.getElementById("urlForm").hidden&&document.getElementById("modelChecklist").hidden&&[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group).join()==="chatgpt,demo-server"'),'back to the list');
+  await until(async()=>!await dialogOpen()&&await run('document.getElementById("urlForm").hidden&&document.getElementById("modelChecklist").hidden&&[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group).join()==="chatgpt,demo-server,demo-speech"'),'back to the list');
   // New server: type tiles first; the two key-only cloud types have a fixed address. Closing the popup saves nothing.
   await click('addProvider');
   await until(async()=>await dialogOpen()&&await run('!!document.getElementById("providerKind")'),'new server popup');
-  assert.equal(await run('[...document.querySelectorAll("#providerKind [data-preset]")].map(t=>t.dataset.preset).join()'),'openai,anthropic,gemini,azure,openrouter,groq,ollama,lmstudio,llamacpp,vllm,litellm,other');
+  assert.equal(await run('[...document.querySelectorAll("#providerKind [data-preset]")].map(t=>t.dataset.preset).join()'),'openai,anthropic,gemini,azure,openrouter,groq,deepgram,ollama,lmstudio,llamacpp,vllm,litellm,other');
   await queryClick('#providerKind [data-preset=anthropic]');
   await click('providerNext');
   await until(()=>run('!!document.getElementById("providerURL")'),'new server, step 2');
@@ -325,7 +336,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await screen('prefs-models-new-server');
   await click('modelsDialogClose');
   await until(async()=>!await dialogOpen()&&await run('document.getElementById("providerForm").hidden'),'new server popup closed');
-  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers.map(p=>p.id).join())'),'demo-server','closing the new server popup saved nothing');
+  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers.map(p=>p.id).join())'),'demo-server,demo-speech','closing the new server popup saved nothing');
   await screen('prefs-models');
   const threshold=await run('document.querySelector("#threshold").value');
   await run('(()=>{const t=document.querySelector("#threshold");t.value="5000";t.dispatchEvent(new Event("input",{bubbles:true}));})()');
@@ -362,17 +373,23 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('Array.from(document.querySelector("#voiceLanguage").options).some(o=>o.value==="en")'),'bundled local languages in settings');
   await run('(()=>{let s=document.querySelector("#voiceLanguage");s.value="en";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.voiceLanguage==='en','pinned voice language');
-  // Speech servers (#25): the select lists Whisper and the demo server; picking it is saved; Test needs no microphone.
-  await until(()=>run('[...document.getElementById("sttSelect").options].map(o=>o.value).join()==="whisper,demo-speech"'),'speech select lists the demo server');
-  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttForm").hidden'),true);
-  await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
-  await until(()=>agent.state.sttProvider==='demo-speech','speech server chosen');
-  await queryClick('#sttList .sttTest');
-  await until(()=>run('document.querySelector("#sttList .providerResult")?.textContent.includes("The server answered")'),'speech test result');
-  await queryClick('#sttList .sttEditButton');
-  await until(()=>run('(()=>{const k=document.getElementById("sttKey");return !!k&&k.type==="password"&&k.value===""})()'),'speech form with write-only key box');
+  // Speech-to-text (Phase 2): the old speech server form is gone; the select on Use models for lists Whisper and the speech-to-text models of the servers.
+  assert.equal(await run('["addStt","sttList","sttForm","sttProvider"].filter(id=>document.getElementById(id)).join()'),'');
+  // In the migrated profile the old demo server is an Other server, which has a transcription API, so its speech-to-text model is a choice too.
+  const sttChoices='whisper=On-device Whisper (default),'+(process.argv.includes('--migrated')?'demo-server/demo-transcribe=demo-transcribe · Demo server,':'')+'demo-speech/demo-whisper=demo-whisper · Demo speech server';
+  await until(async()=>await run('[...document.getElementById("sttSelect").options].map(o=>o.value+"="+o.textContent).join()')===sttChoices,'speech select lists the demo speech model');
+  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttServersLink").textContent'),'Add a speech-to-text model under Models & servers');
+  await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech/demo-whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.sttProvider==='demo-speech/demo-whisper','speech-to-text model chosen');
+  // Check model on a speech-to-text model sends half a second of silence (the demo server answers offline).
+  await click('sttServersLink');
+  await until(()=>run('!document.getElementById("sec-models").hidden&&!!document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\'] .kindPill")'),'the link opens Models & servers');
+  assert.equal(await run('(()=>{const r=document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\']");return JSON.stringify([r.querySelector(".kindPill").textContent,r.querySelector(".modelName small").textContent.includes("Audio transcriptions")])})()'),'["Speech-to-text",true]');
+  await run('window.bridge.call("checkModels",{id:"demo-speech",models:["demo-whisper"]})');
+  await until(()=>run('document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\'] .checkPill")?.textContent==="Works"'),'speech-to-text model check');
   await run('(()=>{const s=document.getElementById("sttSelect");s.value="whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.sttProvider==='whisper','back to Whisper');
+  await tab('voice');
   await screen('prefs-voice');
   await tab('desktop');
   assert.equal(await sections(),'sec-desktop');

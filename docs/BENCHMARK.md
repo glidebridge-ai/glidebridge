@@ -153,12 +153,13 @@ Use a disposable account and keys with a small spending limit. Never paste a key
 | OpenAI API key and Anthropic key | **Test** lists models. A desktop task works. With Anthropic, two tool turns in a row with a thinking level keep working (signed thinking is passed back). Key box is empty after saving and the key is never shown again. |
 | Web question on a non-ChatGPT model | The model uses `powershell` (`Invoke-WebRequest`) and treats results as untrusted. |
 
-### Speech servers (#25)
+### Speech-to-text models on a server (#25, Phase 2)
 
 | Check | Expected result |
 | --- | --- |
-| A local OpenAI-compatible server, a cloud one and Deepgram: dictate and Hands-free, English and Persian | Compare words and time after the last word with on-device Whisper (same phrases). |
-| **Test**, a wrong key, a stopped server, a 30 s stall | A visible error each time. Glidebridge does not switch to Whisper. |
+| A local Audio transcriptions server, OpenAI `whisper-1`, an Azure transcription deployment and Deepgram `nova-3`: dictate and Hands-free, English and Persian | Compare words and time after the last word with on-device Whisper (same phrases). |
+| **Check model**, a wrong key, a stopped server, a 30 s stall | A visible error each time. Glidebridge does not switch to Whisper. |
+| Start this version with a profile that has old speech servers (`stt-providers.json`, with keys) | Each server is in **Models & servers** once, with its key; the Speech-to-text choice still works; the old files are unchanged; a second start moves nothing. |
 | Device check | Still uses Whisper and sends nothing. |
 
 ### Streamed desktop steps (#18)

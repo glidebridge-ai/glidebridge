@@ -241,8 +241,10 @@ export class Assistant {
     this.state.streamSteps=pref.streamSteps===true;
     // Screenshots of Glidebridge (General): off unless preferences.json says exactly true. Main applies it to its windows.
     this.state.allowCapture=pref.allowCapture===true;
-    // The chosen speech engine: 'whisper' (on this PC, the default) or the ID of a configured speech server.
-    this.state.sttProvider=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
+    // The chosen speech engine: 'whisper' (on this PC, the default) or a speech-to-text model of a server ('serverId/model').
+    // An old speech server id (before Phase 2) is read through the one-time migration map (app/stt.mjs renamed); the new reference is saved at the next change.
+    const sttPref=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}(\/[\x21-\x7e]{1,200})?$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
+    this.state.sttProvider=this.stt?.renamed?.(sttPref)??sttPref;
     // #19 Live choices: only known values from preferences.json, else today's defaults (speakers, 10 minutes, no provider).
     const livePref=pref.live&&typeof pref.live==='object'?pref.live:{};
     this.state.livePrefs={provider:typeof livePref.provider==='string'&&/^[a-z0-9-]{1,32}$/.test(livePref.provider)?livePref.provider:null,
@@ -414,10 +416,10 @@ export class Assistant {
       'Choose English, Persian, or Automatic.');
     this.state.voiceLanguage=culture||'auto';this.persist();this.push();
   }
-  // #25: pick on-device Whisper or a configured speech server. Never changes while the microphone is on.
+  // #25: pick on-device Whisper or a speech-to-text model of a server (Preferences → Use models for). Never changes while the microphone is on.
   setSttProvider(id){
     requireThat(this.state.voice==='off','Stop the microphone before changing the speech engine.');
-    requireThat(id===WHISPER_ID||typeof id==='string'&&!!this.stt?.transcriber(id),'Choose on-device Whisper or one of your speech servers.');
+    requireThat(id===WHISPER_ID||typeof id==='string'&&!!this.stt?.transcriber(id),'Choose on-device Whisper or one of your speech-to-text models.');
     this.state.sttProvider=id;this.persist();this.push();
   }
   // Wraps one speech server for Voice: records only the kind, the duration and the class of the result (never audio, text or keys).
@@ -505,7 +507,7 @@ export class Assistant {
     let stt=null;
     if(this.state.sttProvider!==WHISPER_ID){
       const server=this.stt?.transcriber(this.state.sttProvider);
-      requireThat(server,'The selected speech server is not available. Choose another speech engine in Preferences → Voice.');
+      requireThat(server,'The selected speech-to-text model is not available. Choose another one in Preferences → Use models for.');
       stt=this.measuredStt(server);
     }
     const control=new AbortController();
@@ -555,7 +557,7 @@ export class Assistant {
         catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
       }
     }})).catch(err=>{
-      if(this.voiceControl===control){voiceUpdate({status:'error',code:err?.code??'helper'});this.logError('voice-error',err);this.note(errorText(err),'error',stt?'Speech goes to the server chosen in Preferences → Voice. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
+      if(this.voiceControl===control){voiceUpdate({status:'error',code:err?.code??'helper'});this.logError('voice-error',err);this.note(errorText(err),'error',stt?'Speech goes to the speech-to-text model chosen in Preferences → Use models for. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
     }).finally(()=>{
       clearTimeout(noSignal);
       if(this.voiceControl===control){
