@@ -54,6 +54,7 @@ The one IPC route between Electron main and the renderer pages (chat, hands-free
 **Window hardening.**
 - All three windows use `sandbox:true`, `contextIsolation:true`, `nodeIntegration:false`, `webviewTag:false`, `webSecurity:true`.
 - `secureWindow` also sets content protection (Windows), removes the menu, and denies window open, navigation, `<webview>` and all permission requests and checks. Content protection follows the `allowCapture` preference (General, `setAllowCapture`, off by default): `protectWindows` applies it to the main window and the widget at start and on each change (`onAllowCapture`). The hidden diagram window is always protected (`secureWindow(w,true)`).
+- Because permissions are denied, do not rely on `navigator.clipboard` for app data. The `copyChatId` request (Chats → **Copy chat ID**) writes with Electron `clipboard` in main, and only `store.activeId`; a different `p.id` is refused. It is not on the widget or device-check allowlists.
 - Each page has a CSP `<meta>` with `default-src 'none'`, `connect-src 'none'` and `script-src 'self'`. `ui/diagram.html` allows inline styles and `data:` images (Mermaid); the chat page does not allow inline styles.
 - Keep every new page and script local. Do not loosen the CSP to fix a style or script problem.
 

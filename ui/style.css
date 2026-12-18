@@ -610,6 +610,7 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #renameForm {margin-top:10px}
 #sessionTitle {display:block; width:100%; margin-top:5px}
 #renameForm .buttonGroup {margin-top:10px}
+#renameChatSection .row .buttonGroup {margin-top:0}
 .messageSources {margin-top:10px; color:var(--text); white-space:normal}
 .messageSources h4 {font-size:12px; margin:0 0 5px; color:var(--muted)}
 .messageSources ul {display:flex; flex-wrap:wrap; gap:5px; margin:0; padding:0; list-style:none}

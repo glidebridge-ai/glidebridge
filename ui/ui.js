@@ -487,6 +487,7 @@ function controls() {
   show('liveHint',Boolean(liveHint));
   $('confirmLive').disabled = liveBusy || liveBlocked || voice !== 'off' || !liveProvider() || inLive;
   $('renameSession').disabled = Boolean(lock);
+  $('copySessionId').disabled = Boolean(lock);
   $('saveSessionTitle').disabled = Boolean(lock);
   if (activePanel === 'settings') {
     renderVoiceLanguages();
@@ -3049,6 +3050,14 @@ $('renameSession').onclick = () => {
   $('sessionTitle').select();
 };
 $('cancelRename').onclick = () => { show('renameForm',false); $('renameSession').focus(); };
+// Main copies the ID of the open chat (the sandbox blocks the renderer clipboard), for sharing when debugging.
+$('copySessionId').onclick = async () => {
+  if (sessionLock()) return;
+  if (await call('copyChatId',{id:state.sessionId})) {
+    $('copySessionId').textContent = 'Chat ID copied';
+    setTimeout(() => { $('copySessionId').textContent = 'Copy chat ID'; }, 1600);
+  }
+};
 $('renameForm').onsubmit = async event => {
   event.preventDefault();
   const label = $('sessionTitle').value.trim();

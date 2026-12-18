@@ -1,4 +1,4 @@
-import {app,BrowserWindow,globalShortcut,dialog,ipcMain,safeStorage,screen,shell,nativeImage} from 'electron';
+import {app,BrowserWindow,clipboard,globalShortcut,dialog,ipcMain,safeStorage,screen,shell,nativeImage} from 'electron';
 import {dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync} from 'node:fs';
@@ -387,6 +387,12 @@ async function request(name,p={}) {
     case 'renameSession':{
       if(typeof p.label!=='string'||[...p.label.trim()].length>100||!p.label.trim())throw Error('Enter a title of up to 100 characters.');
       store.rename(p.id,p.label);sessionMetadata(assistant);assistant.push();return assistant.state.sessions;
+    }
+    case 'copyChatId':{
+      // Only the ID of the chat main has open goes to the clipboard; the renderer cannot choose the text.
+      const id=store.activeId;
+      if(p.id!==undefined&&p.id!==id)throw Error('Open the chat first, then copy its ID.');
+      clipboard.writeText(id);return {copied:true};
     }
     case 'setStopHotkey':return registerStop(p.accelerator,{persist:true});
     case 'restoreMain':case 'stopHandsfree':return stop();

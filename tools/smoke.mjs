@@ -667,6 +667,14 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await run('(()=>{const s=document.querySelector("#sessionTitle");s.value="Local reviewed title";s.dispatchEvent(new Event("input",{bubbles:true}));})()');
   await click('saveSessionTitle');
   await until(()=>created.state.sessions.find(row=>row.id===created.sessionId)?.label==='Local reviewed title','manual chat title');
+  // Copy chat ID: main puts the open chat's full ID on the clipboard; another ID is refused. The old clipboard text is put back.
+  const {clipboard}=await import('electron');const clipboardBefore=clipboard.readText();
+  try{
+    await click('copySessionId');
+    await until(()=>run('document.querySelector("#copySessionId").textContent==="Chat ID copied"'),'chat ID copied');
+    assert.equal(clipboard.readText(),created.sessionId);
+    assert.equal(await run('window.bridge.call("copyChatId",{id:"00000000-0000-4000-8000-000000000000"}).then(()=>"copied",e=>e.message)'),'Open the chat first, then copy its ID.');
+  }finally{clipboard.writeText(clipboardBefore);}
   await click('clearSession');
   await until(()=>current()!==created,'reset current');
   assert.equal(current().sessionId,created.sessionId);assert.equal(current().history.recent().length,0);
