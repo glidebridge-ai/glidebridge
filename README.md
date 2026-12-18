@@ -4,7 +4,7 @@
 
 An independent Windows alternative to OpenAI Skydive. Talk or type to work with files, fill a form, or ask about your screen. Sign in with ChatGPT on an eligible plan. No API key is needed. You can also add your own model server, an API key, a speech server or Live voice (all optional).
 
-**0.2.6 development preview · Windows 11 x64 · Noncommercial only**
+**0.3.0 development preview · Windows 11 x64 · Noncommercial only**
 
 Not an OpenAI product or a port of Skydive. Windows hardware and account testing is still required.
 
