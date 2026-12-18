@@ -312,7 +312,7 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #settingsFooter {grid-column:2; display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:10px 22px; border-top:1px solid var(--line)}
 #saveStatus {flex:1; min-width:0; font-size:13px; color:var(--muted); overflow-wrap:anywhere}
 #settingsFooter #save {margin:0}
-#providerList:empty,#sttList:empty {display:none}
+#providerList:empty {display:none}
 .modelRow {display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:9px}
 .modelRow:hover {background:var(--subtle)}
 .modelRow .modelName {flex:1; min-width:0; overflow-wrap:anywhere; font-size:13px}
@@ -348,21 +348,13 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 .roleInfo {margin:6px 0 0; color:var(--muted)}
 #panelBody p.error,.providerError {color:var(--alert)}
 .providerActions {display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
-#sttForm {margin-top:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
-#providerForm .field,
-#sttForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
-#providerForm input[type=text],#providerForm input[type=password],
-#sttForm input[type=text],#sttForm input[type=password] {width:100%}
-#providerForm select,
-#sttForm select {width:auto; align-self:flex-start}
-#providerForm .check,
-#sttForm .check {display:flex; align-items:flex-start; gap:8px; margin-top:10px; font-size:13px}
-#providerForm .check[hidden],
-#sttForm .check[hidden] {display:none}
-#providerForm .keyRow,
-#sttForm .keyRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:12px}
-#providerForm .keyRow .field,
-#sttForm .keyRow .field {flex:1 1 220px; margin-top:0}
+#providerForm .field {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:13px}
+#providerForm input[type=text],#providerForm input[type=password] {width:100%}
+#providerForm select {width:auto; align-self:flex-start}
+#providerForm .check {display:flex; align-items:flex-start; gap:8px; margin-top:10px; font-size:13px}
+#providerForm .check[hidden] {display:none}
+#providerForm .keyRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:12px}
+#providerForm .keyRow .field {flex:1 1 220px; margin-top:0}
 @media(max-width:610px) {
   #settingsLayout {grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto}
   #settingsNav {grid-row:1; flex-direction:row; border-right:0; border-bottom:1px solid var(--line); padding:8px 12px}

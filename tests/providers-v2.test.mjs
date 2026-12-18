@@ -140,7 +140,7 @@ test('the saved key is cleared when the address, auth, place, header style, pres
 });
 
 test('presets: every preset validates, fixed ones ignore the address, formats are known',()=>{
-  const ids=['openai','anthropic','gemini','azure','openrouter','groq','ollama','lmstudio','llamacpp','vllm','litellm','other'];
+  const ids=['openai','anthropic','gemini','azure','openrouter','groq','deepgram','ollama','lmstudio','llamacpp','vllm','litellm','other'];
   assert.deepEqual(Object.keys(PRESETS),ids);
   for(const [id,preset] of Object.entries(PRESETS)){
     assert.ok(preset.help&&preset.help.length<100,id+' has one short help line');

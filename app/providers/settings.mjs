@@ -4,6 +4,7 @@ import {atomic} from '../history.mjs';
 import {loopbackHost} from './common.mjs';
 import {EFFORTS} from '../reasoning.mjs';
 import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,KIND_CHOICES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,kindFits,tidyAddress,MODEL_NAME,parseModelURL} from './formats.mjs';
+export const LANGUAGE=/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 
 // Server settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
 // File version 2: a server has a preset (see formats.mjs) and each model entry may have its own API format. A version 1 file (Phase 3 kinds) is migrated in memory by migrateV1 and written as version 2 at the next save, after a one-time copy to providers.v1.json.
@@ -53,9 +54,12 @@ function validateModel(key,m,preset,defaultFormat){
   // Type (Model settings): optional; no field means Auto (formats.mjs modelKind).
   if(m.kind!==undefined){
     KIND_CHOICES.includes(m.kind)||fail('The model type is chat, live or stt.');
-    kindFits(m.kind,out.format??defaultFormat)||fail(m.kind==='live'?'A Live voice model needs a Live API format.':'This type needs a chat API format, not a Live one.');
+    const format=out.format??defaultFormat;
+    kindFits(m.kind,format)||fail(m.kind==='live'?'A Live voice model needs a Live API format.':FORMATS[format]?.stt?'A speech-to-text API format is only for the Speech-to-text type.':'This type needs a chat API format, not a Live one.');
     out.kind=m.kind;
   }
+  // Speech-to-text only: the language sent with the audio (for example en). No field means the Voice language.
+  if(m.language!==undefined){typeof m.language==='string'&&LANGUAGE.test(m.language)||fail('The language is a short code such as en or fa.');out.language=m.language;}
   if(m.maxOutput!==undefined){
     Number.isInteger(m.maxOutput)&&m.maxOutput>=256&&m.maxOutput<=1000000||fail('The reply limit must be a whole number from 256 to 1,000,000.');
     out.maxOutput=m.maxOutput;
@@ -193,8 +197,10 @@ export class ProviderSettings {
       id=this.newId(parsed.host);
       const free=Boolean(def.editable);
       free&&parsed.needsRemote&&remote!==true&&fail('Tick the box to confirm that this server is on another computer.');
+      // A speech-to-text address keeps a chat format as the server default (when the preset has one), so later chat models need no format of their own.
+      const defaultFormat=FORMATS[parsed.format].stt&&hasChat(def)?def.formats.find(f=>CHAT_FORMATS.has(f)):parsed.format;
       this.save({id,label:parsed.host.slice(0,60),preset:parsed.preset,...(parsed.resource?{resource:parsed.resource}:{}),...(free?{baseURL:parsed.base,remote:parsed.needsRemote}:{}),
-        auth:free&&!given?'none':'key',defaultFormat:parsed.format,modelMode:'chosen',models:{[model]:{added:true}}});
+        auth:free&&!given?'none':'key',defaultFormat,modelMode:'chosen',models:{[model]:{added:true,...(parsed.format!==defaultFormat?{format:parsed.format}:{})}}});
     }
     if(given)this.setKey(id,key);
     return {...this.publicView(),added:{id,name:model}};

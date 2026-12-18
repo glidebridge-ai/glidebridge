@@ -23,7 +23,10 @@ function catalogList(){
 export const demoProviderV1={version:1,providers:[{id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{'demo-chat':{label:'Demo Chat',context:32768},'demo-transcribe':{added:true}}}]};
 export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>Buffer.from(bytes).toString('utf8')};
 // #25: an offline stand-in for a speech-to-text server (OpenAI-compatible); it answers with one fixed transcript.
+// Phase 2: it is seeded as an old speech server file and moved once into providers.json (app/stt.mjs migrateSttServers), as a speech-to-text model of an Other server.
 export const demoStt={id:'demo-speech',kind:'stt-openai',label:'Demo speech server',baseURL:'http://127.0.0.1:8000/v1',auth:'none',model:'demo-whisper'};
+// Only for the migrated smoke: an old Deepgram speech server with a key, which becomes a Deepgram server.
+export const demoSttDeepgram={id:'demo-deepgram',kind:'stt-deepgram',label:'Demo Deepgram',model:'nova-3'};
 // #19: an offline stand-in for a Live provider (OpenAI key) and its WebSocket. Used only by the demo's own Live factory, never by the chat router.
 export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)'};
 // Speaks like the Realtime server for one scripted exchange: one heard phrase, one PowerShell call, one spoken answer. No network, no sound.
@@ -61,6 +64,7 @@ export function demoFetch(){
     const path=new URL(url).pathname,sse=events=>new Response(events.map(e=>'data: '+(typeof e==='string'?e:JSON.stringify(e))+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
     if(path.endsWith('/models')){demoRequests.push(new URL(url).host+path);return Response.json({data:new URL(url).port==='11436'?catalogList():[{id:'demo-chat'}]});}
     if(path.endsWith('/audio/transcriptions')&&init?.method==='POST')return Response.json({text:'Hello from the demo speech server.'});
+    if(path.endsWith('/listen')&&init?.method==='POST')return Response.json({results:{channels:[{alternatives:[{transcript:'Hello from the demo Deepgram server.'}]}]}});
     if(!path.endsWith('/chat/completions')||init?.method!=='POST')return new Response('',{status:404});
     // Check (a short request that is not streamed). On the catalog server one model is "not deployed" and one "not this API format".
     let sent={};try{sent=JSON.parse(init.body);}catch{}

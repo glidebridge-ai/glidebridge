@@ -5,15 +5,16 @@ applyTo: "app/{voice,voice-worker,speech-queue,speech-out,stt,device-check}.mjs,
 # Voice, Speech Servers and Spoken Replies
 
 ## TL;DR
-Microphone capture, speech detection, on-device Whisper, optional speech servers, spoken replies and the device check.
+Microphone capture, speech detection, on-device Whisper, optional speech-to-text models on model servers, spoken replies and the device check.
 - `Voice` in `app/voice.mjs` owns the mic, the phrase splitter, the decoder choice and the mic gate.
-- Engines never switch by themselves: a failed speech server or a missing Whisper file stops the mic with an error.
+- Engines never switch by themselves: a failed server speech-to-text model or a missing Whisper file stops the mic with an error.
+- Speech-to-text models are `stt` models of normal model servers (Phase 2); `sttProvider` is `whisper` or `serverId/model`. Old speech servers are moved once (`migrateSttServers`).
 - Audio buffers are zeroed after use. Audio leaves the PC only for a server the user chose.
 - **Open the full file when:** you change phrase detection, the decoder, speech tuning, speech servers, spoken replies, whisper payload checks or the device check.
 
 ## Overview
 - Default speech engine: on-device whisper.cpp with a Silero voice detector (id `WHISPER_ID` in `app/stt.mjs`).
-- Optional: a speech server (`stt-openai` or `stt-deepgram`), added in Preferences → Voice → Speech servers and picked in Preferences → Use models for → Speech-to-text (`#sttSelect`).
+- Optional: a speech-to-text model (API format `transcriptions` or `deepgram`, or an `stt`-kind model on a chat format) on a model server, added in Preferences → Models & servers and picked in Preferences → Use models for → Speech-to-text (`#sttSelect`, choices from `sttModels` in the `providers` reply).
 - Optional: spoken replies in hands-free mode (Windows SAPI).
 - Out of scope: C# loading ([native-helpers](native-helpers.instructions.md)), Live voice ([live-mode](live-mode.instructions.md)), hands-free logic in `Assistant` ([agent-loop](agent-loop.instructions.md)), fixtures and tests ([testing-demo](testing-demo.instructions.md)), payload restore tools ([release-packaging](release-packaging.instructions.md)).
 
@@ -27,12 +28,13 @@ Microphone capture, speech detection, on-device Whisper, optional speech servers
 | One-shot CLI fallback | `app/voice.mjs` (`transcribe`) |
 | Pinned file hashes | `app/voice.mjs` (`runtimeHashes`, `verifyRuntime`), `native/whisper/payload-sha256.json`, `native/whisper/SOURCES.md` |
 | Phrase queue, draft decode, overflow | `app/speech-queue.mjs` (`SpeechQueue`) |
-| Speech servers, errors, settings check | `app/stt.mjs` (`createStt`, `validateStt`, `SttError`, `STT_KINDS`) |
+| Server speech-to-text, errors, Check/Test, one-time move | `app/stt.mjs` (`createStt`, `sttFormatOf`, `migrateSttServers`, `MIGRATION_MARKER`, `SttError`; old store: `validateStt`, `STT_KINDS`) |
+| Speech formats, Deepgram preset | `app/providers/formats.mjs` (`FORMATS.transcriptions`, `FORMATS.deepgram`, `STT_FORMATS`, `PRESETS.deepgram`) |
 | Spoken replies | `app/speech-out.mjs` (`SpeechOut`, `spokenText`, `speechLanguage`) |
 | Device check (mic and screen rehearsal) | `app/device-check.mjs` (`DeviceCheck`), `ui/device.js` |
 | Engine wiring | `app/engine.mjs` (`microphone`, `setSttProvider`, `measuredStt`, `speakReply`, `stopSpeaking`, `openSpeech`) |
 
-**Search scope:** the six `app/` files above, `tests/voice.test.mjs`, `tests/speech-*.test.mjs`, `tests/stt.test.mjs`, `tests/device-check.test.mjs`, and the voice parts of `app/engine.mjs` and `app/main.mjs`. `native/whisper/` holds the payload (git-ignored) plus small text files; do not search the binaries.
+**Search scope:** the six `app/` files above, `tests/voice.test.mjs`, `tests/speech-*.test.mjs`, `tests/stt.test.mjs`, `tests/stt-migration.test.mjs`, `tests/device-check.test.mjs`, and the voice parts of `app/engine.mjs` and `app/main.mjs`. `native/whisper/` holds the payload (git-ignored) plus small text files; do not search the binaries.
 
 ## Architecture
 **Data flow (one activation).**
@@ -54,12 +56,13 @@ Microphone capture, speech detection, on-device Whisper, optional speech servers
 - A draft decode never takes a slot ahead of a final phrase.
 - Status values: `speech`, `queued`, `transcribing`, `recognized`, `rejected`, `waiting`. Reject codes: `no-match` (set here), `too-long` and `soft-tail` (passed in by `Voice.start`).
 
-**Speech servers (`app/stt.mjs`).**
+**Server speech-to-text (`app/stt.mjs`).**
 - One request per phrase: no redirects, no retries, 30 s timeout.
 - Only finished phrase audio is sent (as WAV from `wav` in `app/voice.mjs`).
 - Errors carry our own text, never the server's message.
-- Settings use `ProviderSettings` with their own files (stt-providers.json, account/stt-keys.json), wired in `app/main.mjs`.
-- `validateStt` reuses `validateAddress` from `app/providers/settings.mjs`. A change there also changes model servers; the rules are in [model-providers](model-providers.instructions.md).
+- Servers and keys are the model server store (`providers.json`, provider key store); `createStt` feeds `createOpenAiStt`/`createDeepgram` through `viewFor` and `keyHeaders` (Azure `api-key`, Deepgram `Token`). `check` (router Check) and `test` (Test of a Deepgram server) send half a second of silence.
+- `migrateSttServers` moves the old store (`stt-providers.json`, `account/stt-keys.json`, demo: `<profile>/stt-keys.json`) once; marker `stt-migration.json` holds the `oldId → serverId/model` map that `renamed` applies to an old `sttProvider`. On failure main passes the old store as `legacy`, so old servers still work. Diagnostics: one content-free `stt-migration` row.
+- `validateStt` (old store only) reuses `validateAddress` from `app/providers/settings.mjs`; the address rules are in [model-providers](model-providers.instructions.md).
 - The id `whisper` is reserved.
 
 **Spoken replies (`app/speech-out.mjs`).**
@@ -82,16 +85,16 @@ Microphone capture, speech detection, on-device Whisper, optional speech servers
 - Error text lives in the `errors` table in `app/voice.mjs`. The device check has its own table (`micErrors` in `app/device-check.mjs`).
 
 ## Integration Points
-- `app/main.mjs` builds `Voice`, `SpeechOut`, the speech-server router (`createStt`) and `DeviceCheck`, and injects them into `Assistant`. The demo swaps in `demoStt` from `app/demo.mjs`.
+- `app/main.mjs` runs the one-time move (`speechToText`), builds `Voice`, `SpeechOut`, `createStt` (also given to the model router as `stt`) and `DeviceCheck`, and injects them into `Assistant`. The demo seeds `demoStt` (and, for `--migrated`, `demoSttDeepgram` with a key) from `app/demo.mjs` as an old speech server file, so the real move runs.
 - `app/engine.mjs` owns the engine choice (`setSttProvider`, refused while the mic is on) and the spoken-reply start/stop.
 - The hands-free widget shows speaking and listening state. Its request allowlist is in [renderer-ipc](renderer-ipc.instructions.md).
 - `Voice.capture` (raw frames for Live) shares the mic child, mute gate and single-mic lock. Live is covered in [live-mode](live-mode.instructions.md).
 
 ## Build & Test
-- All voice tests run with `npm test` on any OS: `tests/voice.test.mjs`, `tests/speech-flow.test.mjs` (the `SpeechQueue` overflow case runs through `Voice` there), `tests/speech-tuning.test.mjs`, `tests/speech-out.test.mjs`, `tests/stt.test.mjs`, `tests/device-check.test.mjs`. They use fake children and a fake `fetch`.
+- All voice tests run with `npm test` on any OS: `tests/voice.test.mjs`, `tests/speech-flow.test.mjs` (the `SpeechQueue` overflow case runs through `Voice` there), `tests/speech-tuning.test.mjs`, `tests/speech-out.test.mjs`, `tests/stt.test.mjs`, `tests/stt-migration.test.mjs` (every move branch), `tests/device-check.test.mjs`. They use fake children and a fake `fetch`.
 - `tests/speech-real.test.mjs` skips unless `GLIDE_TEST_*` variables are set. See [testing-demo](testing-demo.instructions.md) and `docs/TESTING.md`.
 - C# for the decoder is checked by hand (`tests/decoder-native.cs`). See [native-helpers](native-helpers.instructions.md).
-- Not covered by automated tests: real microphone, real voices and speakers, real speech servers.
+- Not covered by automated tests: real microphone, real voices and speakers, real speech-to-text servers.
 
 ## Important Notes
 - **Hashes live in two places.** `runtimeHashes` in `app/voice.mjs` holds the same seven names and values as `native/whisper/payload-sha256.json`. Change both together. No test compares them.

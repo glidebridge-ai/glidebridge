@@ -1369,6 +1369,8 @@ function pickerGroups() {
     const models = state.models.filter(model => modelServer(model) === id);
     if (!models.length && id === 'chatgpt') continue;
     const saved = providerData.providers.find(p => p.id === id);
+    // A server with only speech-to-text (or other non-chat) models has nothing for the chat model picker (main marks it `nonChat`).
+    if (!models.length && (state.providers || []).some(item => item.id === id && item.nonChat)) continue;
     groups.push({id, models, label: id === 'chatgpt' ? 'ChatGPT' : models[0]?.providerLabel || saved?.label || id,
       pill: id === 'chatgpt' ? chatgptState() : providerState(saved || {id, enabled: true}), warnings: models.filter(model => state.modelWarnings?.[model.id]).length});
   }
@@ -1510,21 +1512,28 @@ $('modelsPanel').onkeydown = event => {
 };
 // Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
 // Server presets: the same ids as app/providers/formats.mjs (a test keeps them in step). `base` is pinned for a vendor preset and only suggested for a free one.
-const formatNames = {chat: 'Chat Completions', responses: 'Responses', anthropic: 'Anthropic Messages', realtime: 'OpenAI Realtime (Live)', 'gpt-live': 'Azure gpt-live (Live)', 'gemini-live': 'Google Gemini Live'};
-const chatFormats = ['chat', 'responses', 'anthropic'];
+const formatNames = {chat: 'Chat Completions', responses: 'Responses', anthropic: 'Anthropic Messages', realtime: 'OpenAI Realtime (Live)', 'gpt-live': 'Azure gpt-live (Live)', 'gemini-live': 'Google Gemini Live', transcriptions: 'Audio transcriptions (speech-to-text)', deepgram: 'Deepgram (speech-to-text)'};
+const chatFormats = ['chat', 'responses', 'anthropic'], sttFormats = ['transcriptions', 'deepgram'];
+// The speech-to-text API format of a saved speech-to-text model (the same rule as app/stt.mjs sttFormatOf): its own format, else the first one of its server type.
+function sttFormatOf(provider, remoteId) {
+  const offered = providerPresets[provider?.preset]?.formats ?? [], own = provider?.models?.[remoteId]?.format ?? provider?.defaultFormat;
+  return sttFormats.includes(own) ? (offered.includes(own) ? own : null) : offered.find(f => sttFormats.includes(f)) ?? null;
+}
+const sttOnly = preset => Boolean(preset) && !preset.formats.some(f => chatFormats.includes(f)) && preset.formats.some(f => sttFormats.includes(f));
 const providerPresets = {
-  openai: {name: 'OpenAI', url: 'https://api.openai.com/v1', formats: ['responses', 'chat', 'realtime'], help: 'Your messages and screenshots go to api.openai.com with your key.'},
+  openai: {name: 'OpenAI', url: 'https://api.openai.com/v1', formats: ['responses', 'chat', 'realtime', 'transcriptions'], help: 'Your messages and screenshots go to api.openai.com with your key.'},
   anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1', formats: ['anthropic'], help: 'Your messages and screenshots go to api.anthropic.com with your key.'},
   gemini: {name: 'Google Gemini (Live)', url: 'https://generativelanguage.googleapis.com/v1beta', formats: ['gemini-live'], help: 'Used only for Live voice. It does not appear in the model list.'},
-  azure: {name: 'Azure (Microsoft Foundry)', azure: true, formats: ['chat', 'responses', 'anthropic', 'realtime', 'gpt-live'], help: 'Enter the resource name. Add each deployment by name.'},
+  azure: {name: 'Azure (Microsoft Foundry)', azure: true, formats: ['chat', 'responses', 'anthropic', 'realtime', 'gpt-live', 'transcriptions'], help: 'Enter the resource name. Add each deployment by name.'},
   openrouter: {name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', formats: ['chat'], help: 'Many models through one key. Your messages go to openrouter.ai.'},
-  groq: {name: 'Groq', url: 'https://api.groq.com/openai/v1', formats: ['chat'], help: 'Fast hosted models. Your messages go to api.groq.com with your key.'},
+  groq: {name: 'Groq', url: 'https://api.groq.com/openai/v1', formats: ['chat', 'transcriptions'], help: 'Fast hosted models. Your messages go to api.groq.com with your key.'},
+  deepgram: {name: 'Deepgram', url: 'https://api.deepgram.com/v1', formats: ['deepgram'], sttModel: 'nova-3', help: 'Speech-to-text only. Your microphone audio goes to api.deepgram.com with your key.'},
   ollama: {name: 'Ollama', url: 'http://127.0.0.1:11434/v1', editable: true, formats: ['chat', 'anthropic', 'responses'], help: 'On this PC. No key is needed.'},
   lmstudio: {name: 'LM Studio', url: 'http://127.0.0.1:1234/v1', editable: true, formats: ['chat', 'responses'], help: 'On this PC. Start the LM Studio server first.'},
   llamacpp: {name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1', editable: true, formats: ['chat', 'anthropic'], help: 'On this PC. Start llama-server first.'},
-  vllm: {name: 'vLLM', url: 'http://127.0.0.1:8000/v1', editable: true, formats: ['chat', 'responses'], help: 'A vLLM server, on this PC or another one.'},
-  litellm: {name: 'LiteLLM / company gateway', url: 'http://127.0.0.1:4000/v1', editable: true, formats: ['chat', 'responses', 'anthropic', 'realtime'], help: 'A gateway can forward to many vendors. Set the key header it expects.'},
-  other: {name: 'Other', url: '', editable: true, formats: ['chat', 'responses', 'anthropic', 'realtime'], help: 'Any server with one of these API formats.'}
+  vllm: {name: 'vLLM', url: 'http://127.0.0.1:8000/v1', editable: true, formats: ['chat', 'responses', 'transcriptions'], help: 'A vLLM server, on this PC or another one.'},
+  litellm: {name: 'LiteLLM / company gateway', url: 'http://127.0.0.1:4000/v1', editable: true, formats: ['chat', 'responses', 'anthropic', 'realtime', 'transcriptions'], help: 'A gateway can forward to many vendors. Set the key header it expects.'},
+  other: {name: 'Other', url: '', editable: true, formats: ['chat', 'responses', 'anthropic', 'realtime', 'transcriptions'], help: 'Any server with one of these API formats.'}
 };
 const presetName = id => providerPresets[id]?.name || id;
 const providerHelpText = 'Use a model server on this PC (for example Ollama or LM Studio), a cloud API such as OpenAI, Anthropic, Azure or OpenRouter, or a Google Gemini key for Live voice only. Messages and screenshots go to the server you add.';
@@ -1532,7 +1541,7 @@ let providerData = {providers: []}, providerEdit = null, providerConfirm = null,
 let checklist = null, checklistRev = 0, urlForm = null;
 const providerResults = {}, providerTesting = new Set(), checking = new Set();
 // Check (E6): the text of each result code, and of a runtime warning. Our own words only.
-const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad'], unsupported: ['No check for this type yet', 'none']};
+const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad'], unsupported: ['No check for this type yet', 'none'], 'no-format': ['This server type has no speech-to-text API', 'warn']};
 // Model types (app/providers/formats.mjs modelKind, sent by main as providerData.kinds for saved entries). Listed models are chat; ChatGPT is chat.
 const kindNames = {chat: 'Chat', live: 'Live voice', stt: 'Speech-to-text', tts: 'Not supported yet'};
 const kindOf = (provider, remoteId) => provider ? providerData.kinds?.[provider.id]?.[remoteId] ?? 'chat' : 'chat';
@@ -1550,8 +1559,12 @@ function providerState(provider) {
   const item = (state.providers || []).find(entry => entry.id === provider.id);
   if (!provider.enabled) return ['Off', ''];
   if (provider.preset === 'gemini') return provider.hasKey ? ['Live only', 'ok'] : ['Key needed', 'warn'];
+  // Speech-to-text models are not in the chat model list: they are counted from the saved entries.
+  const speech = Object.values(providerData.kinds?.[provider.id] ?? {}).filter(kind => kind === 'stt').length, speechText = speech + ' speech-to-text';
+  if (sttOnly(providerPresets[provider.preset])) return provider.hasKey ? ['Speech-to-text · ' + speech + (speech === 1 ? ' model' : ' models'), 'ok'] : ['Key needed', 'warn'];
   if (!item) return ['Not checked yet', ''];
-  if (item.status === 'ok') return [(item.chosen ? 'Chosen · ' : 'Ready · ') + item.count + (item.count === 1 ? ' model' : ' models'), 'ok'];
+  if (item.status === 'ok' && !item.count && speech) return ['Ready · ' + speechText, 'ok'];
+  if (item.status === 'ok') return [(item.chosen ? 'Chosen · ' : 'Ready · ') + item.count + (item.count === 1 ? ' model' : ' models') + (speech ? ' + ' + speechText : ''), 'ok'];
   if (item.status === 'no-key') return ['Key needed', 'warn'];
   return ['Not working', 'bad'];
 }
@@ -1565,7 +1578,7 @@ function newProviderId(label) {
 async function loadProviders() {
   try { providerData = await app.call('providers'); }
   catch (error) { pendingGroup = null; notice(error.message || String(error), true); return; }
-  renderProviders();
+  renderProviders(); renderSttSelect(); renderRoles();
   // Manage focuses the server's group once; a group that is not there is not waited for.
   focusGroup(); pendingGroup = null;
 }
@@ -1582,7 +1595,7 @@ async function testProvider(id) {
   renderProviders();
   try {
     const result = await app.call('testProvider', {id});
-    providerResults[id] = result.liveOnly ? {text: 'The key was accepted. No audio was sent.'} : {text: 'The server answered. ' + result.count + (result.count === 1 ? ' model' : ' models') + ' found.'};
+    providerResults[id] = result.liveOnly ? {text: 'The key was accepted. No audio was sent.'} : result.sttOnly ? {text: 'The server answered a short test with half a second of silence.'} : {text: 'The server answered. ' + result.count + (result.count === 1 ? ' model' : ' models') + ' found.'};
   } catch (error) {
     providerResults[id] = {text: error.message || 'The test failed.', error: true};
   } finally {
@@ -1656,14 +1669,15 @@ function openChooser(provider, opener) { openChecklist(provider, false); openMod
 function groupMenu(provider) {
   const preset = providerPresets[provider.preset], mine = checking.has(provider.id), items = [];
   let hint = null;
-  if (preset?.formats.some(f => chatFormats.includes(f))) {
-    items.push(menuItem('Choose models…', 'choose', provider.id, opener => openChooser(provider, opener)));
+  // A speech-to-text server (Deepgram) has no model list: its menu adds names.
+  if (preset?.formats.some(f => chatFormats.includes(f)) || sttOnly(preset)) {
+    items.push(menuItem(sttOnly(preset) ? 'Add model names…' : 'Choose models…', 'choose', provider.id, opener => openChooser(provider, opener)));
     // One server request at a time (main refuses a second one): Check is off while any check or listing runs.
     const check = menuItem(mine ? 'Checking…' : 'Check models', 'check', provider.id, () => checkModels(provider));
-    check.disabled = modelsBusy(); check.title = 'Check sends one short request to each chosen model. Live models open a session for about one second.';
+    check.disabled = modelsBusy(); check.title = 'Check sends one short request to each chosen model. Live models open a session for about one second. Speech-to-text models get half a second of silence.';
     items.push(check);
     if (mine) items.push(menuItem('Stop check', 'stop', provider.id, () => void app.call('stopCheck').catch(() => {})));
-    hint = 'Check: one short request per model. It can cost a few tokens.';
+    hint = sttOnly(preset) ? 'Check: half a second of silence per model. It can cost a little.' : 'Check: one short request per model. It can cost a few tokens.';
   }
   items.push(menuItem('Server settings…', 'settings', provider.id, opener => { providerEdit = provider.id; providerConfirm = null; openModelsDialog('settings', opener); }));
   return menuButton(provider.id, 'More for ' + provider.label, items, hint);
@@ -1713,7 +1727,7 @@ function renderGroupRows(group, terms) {
     const dot = node('span', null, 'statusDot ' + (warning && tone !== 'bad' ? 'warn' : tone));
     dot.setAttribute('aria-hidden', 'true');
     const name = node('span', label, 'modelName');
-    const about = {live: formatNames[entry.format ?? provider?.defaultFormat] || 'Live API format', stt: 'Not used yet: speech servers are on the Voice page', tts: 'Hidden from every list'}[kind];
+    const about = {live: formatNames[entry.format ?? provider?.defaultFormat] || 'Live API format', stt: formatNames[sttFormatOf(provider, remoteId)] || 'No speech-to-text API on this server', tts: 'Hidden from every list'}[kind];
     const bits = [remoteId !== label && remoteId, model ? (model.images ? 'Text + images' : 'Text only') : about || 'Not listed yet', model?.context && formatNumber(model.context) + ' tokens', model?.reasoning?.levels?.length && 'Thinking'];
     name.append(node('small', bits.filter(Boolean).join(' · ')));
     if (warning && warningText[warning]) name.append(node('small', '! ' + warningText[warning], 'modelWarn'));
@@ -1731,7 +1745,7 @@ function renderGroupRows(group, terms) {
   if (!all.length) {
     if (!provider) rows.push(node('p', 'No ChatGPT models yet. Sign in in General.', 'groupEmpty'));
     else {
-      const empty = node('p', 'No models yet. ', 'groupEmpty'), link = node('button', providerPresets[provider.preset]?.azure ? 'Add deployment names' : 'Choose models', 'linkButton');
+      const empty = node('p', 'No models yet. ', 'groupEmpty'), link = node('button', providerPresets[provider.preset]?.azure ? 'Add deployment names' : sttOnly(providerPresets[provider.preset]) ? 'Add model names' : 'Choose models', 'linkButton');
       link.type = 'button'; link.dataset.action = 'choose'; link.dataset.key = 'empty:' + provider.id;
       link.onclick = () => openChooser(provider, link);
       empty.append(link);
@@ -1867,8 +1881,8 @@ function checklistProvider() { return providerData.providers.find(p => p.id === 
 // Check all listed models of a server, or only the given names (Model settings, Check model).
 async function checkModels(provider, only) {
   if (modelsBusy()) return;
-  // Speech models have no check yet: a whole-server Check leaves them out (main answers `unsupported` for one asked by name).
-  const names = (only ?? serverModelRows(provider).filter(r => r.model || !['stt', 'tts'].includes(kindOf(provider, r.remoteId))).map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
+  // Text-to-speech models have no check yet: a whole-server Check leaves them out (main answers `unsupported` for one asked by name).
+  const names = (only ?? serverModelRows(provider).filter(r => r.model || kindOf(provider, r.remoteId) !== 'tts').map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
   if (!names.length) { providerResults[provider.id] = {text: 'No models to check. Choose models first.', error: true}; renderProviders(); return; }
   checking.add(provider.id);
   providerResults[provider.id] = {text: 'Checking ' + names.length + (names.length === 1 ? ' model…' : ' models…')};
@@ -1943,12 +1957,12 @@ function renderChecklist() {
   holder.replaceChildren();
   const provider = checklistProvider();
   if (!checklist || !provider) return;
-  const c = checklist, preset = providerPresets[provider.preset] ?? providerPresets.other;
-  // "Get models" stays an explicit button: no request is sent until it is pressed.
-  const get = node('button', c.busy ? 'Getting…' : 'Get models'); get.type = 'button'; get.id = 'getModels'; get.disabled = c.busy; get.dataset.busyLock = '1';
+  const c = checklist, preset = providerPresets[provider.preset] ?? providerPresets.other, speechOnly = sttOnly(preset);
+  // "Get models" stays an explicit button: no request is sent until it is pressed. A speech-to-text server (Deepgram) has no list: names are typed.
+  const get = node('button', c.busy ? 'Getting…' : 'Get models'); get.type = 'button'; get.id = 'getModels'; get.disabled = c.busy; get.dataset.busyLock = '1'; get.hidden = speechOnly;
   get.onclick = () => getModels(provider.id);
   const top = node('div', null, 'row'); top.append(node('span', provider.label + ' · ' + presetName(provider.preset)), get);
-  holder.append(top, node('p', 'Get models asks the server for its list. Nothing is saved until you press Save choice.', 'providerNote'));
+  holder.append(top, node('p', speechOnly ? 'This server has no model list. Type the model name below (for example ' + (preset.sttModel ?? 'nova-3') + '). Nothing is saved until you press Save choice.' : 'Get models asks the server for its list. Nothing is saved until you press Save choice.', 'providerNote'));
   const message = node('p', c.message, 'providerNote' + (c.error ? ' error' : '')); message.id = 'checklistMessage'; message.setAttribute('role', 'status');
   holder.append(message);
   if (c.busy) return;
@@ -1956,7 +1970,7 @@ function renderChecklist() {
   const counts = node('p', null, 'providerNote'); counts.id = 'checklistCounts';
   const search = providerInput('text', c.search, 100); search.id = 'checklistSearch'; search.placeholder = 'Search the list'; search.setAttribute('aria-label', 'Search the list');
   const chatOnly = document.createElement('input'); chatOnly.type = 'checkbox'; chatOnly.checked = c.chatOnly; chatOnly.id = 'checklistChatOnly';
-  const chatRow = node('label', null, 'check'); chatRow.append(chatOnly, node('span', 'Chat models only'));
+  const chatRow = node('label', null, 'check'); chatRow.append(chatOnly, node('span', 'Chat models only')); chatRow.hidden = speechOnly;
   const list = node('div', null, 'checkList'); list.id = 'checklistRows';
   const advice = node('p', null, 'providerNote'); advice.id = 'checklistAdvice';
   let visible = [];
@@ -1976,7 +1990,10 @@ function renderChecklist() {
       label(); drawCounts();
     };
     label();
-    const row = node('label', null, 'check'); row.append(box, text, kindPill(r.kind ?? kindOf(provider, r.remoteId)));
+    // A name picked with a speech-to-text format (or on a speech-to-text server) is a speech-to-text model.
+    const picked = c.picked.get(r.remoteId) ?? (c.picked.has(r.remoteId) && r.added ? provider.defaultFormat : null);
+    const kind = speechOnly || sttFormats.includes(picked) ? 'stt' : r.kind ?? kindOf(provider, r.remoteId);
+    const row = node('label', null, 'check'); row.append(box, text, kindPill(kind));
     return row;
   };
   // Show more adds the next rows under the old ones and moves the focus to the first new box (the same reason: the focused element is never removed).
@@ -2064,7 +2081,7 @@ function renderUrlForm() {
     sync();
   };
   cancel.onclick = () => modelsDialog.close();
-  form.append(node('p', 'Paste the full address of the model, for example https://my-resource.openai.azure.com/openai/v1/chat/completions. No request is sent.', 'providerNote'),
+  form.append(node('p', 'Paste the full address of the model, for example https://my-resource.openai.azure.com/openai/v1/chat/completions. A speech-to-text address ends with /audio/transcriptions. No request is sent.', 'providerNote'),
     providerField('Model address', url, 'urlAddress'), preview, nameRow, keyRow, remoteRow, busyNote(), (() => { const row = node('div', null, 'providerActions'); row.append(check, add, cancel); return row; })());
   form.onsubmit = async event => {
     event.preventDefault();
@@ -2110,16 +2127,21 @@ function renderModelForm() {
   limitParam.append(new Option('Server default', ''), new Option('max_tokens', 'max_tokens'), new Option('max_completion_tokens', 'max_completion_tokens'));
   limitParam.value = entry.maxOutputParam ?? '';
   const formatRow = providerField('API format', format, 'modelFormat'), limitRow = providerField('Reply limit name', limitParam, 'modelMaxOutputParam');
-  // Type (saved as `kind`; empty = Auto from the API format and the name). A Live format can only be Live voice; a chat format can be Chat or Speech-to-text.
+  // Type (saved as `kind`; empty = Auto from the API format and the name). A Live format can only be Live voice; a chat format can be Chat or Speech-to-text; a speech-to-text format only Speech-to-text.
   const type = document.createElement('select');
   let typeValue = entry.kind ?? '';
-  type.onchange = () => { typeValue = type.value; };
+  // Language (speech-to-text only, optional): a short code such as en. Main checks it.
+  const language = providerInput('text', entry.language ?? '', 12); language.placeholder = 'Auto';
+  const languageRow = providerField('Language code (optional, for example en)', language, 'modelLanguage');
+  const syncLanguage = () => { languageRow.hidden = !(sttFormats.includes(format.value) || type.value === 'stt' || (!type.value && !model && kindOf(provider, remoteId) === 'stt')); };
+  type.onchange = () => { typeValue = type.value; syncLanguage(); };
   const typeRow = providerField('Type', type, 'modelKind');
   typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. Only Chat models are in the chat model picker.', 'providerNote'));
   const syncType = () => {
-    const choices = chatFormats.includes(format.value) ? [['', 'Auto'], ['chat', 'Chat'], ['stt', 'Speech-to-text']] : [['', 'Auto'], ['live', 'Live voice']];
+    const choices = sttFormats.includes(format.value) ? [['', 'Auto'], ['stt', 'Speech-to-text']] : chatFormats.includes(format.value) ? [['', 'Auto'], ['chat', 'Chat'], ['stt', 'Speech-to-text']] : [['', 'Auto'], ['live', 'Live voice']];
     type.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
     type.value = choices.some(([value]) => value === typeValue) ? typeValue : '';
+    syncLanguage();
   };
   const syncFormat = () => { formatRow.hidden = offered.length < 2; limitRow.hidden = format.value !== 'chat'; syncType(); };
   format.onchange = syncFormat; syncFormat();
@@ -2174,7 +2196,7 @@ function renderModelForm() {
   };
   buttons.append(stay, save, cancel, remove, sure, keep);
   form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
-    providerField('Name in the list', label, 'modelLabel'), typeRow, imagesRow, toolsRow,
+    providerField('Name in the list', label, 'modelLabel'), typeRow, languageRow, imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
     providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), formatRow, limitRow,
     node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'),
@@ -2194,6 +2216,8 @@ function renderModelForm() {
     if (!whole(context, 'context', initial.context) || !whole(maxOutput, 'maxOutput', initial.maxOutput)) return;
     if (format.value !== defaultFmt) next.format = format.value; else delete next.format;
     if (type.value) next.kind = type.value; else delete next.kind;
+    const lang = languageRow.hidden ? '' : language.value.trim();
+    if (lang) next.language = lang; else delete next.language;
     if (limitParam.value && format.value === 'chat') next.maxOutputParam = limitParam.value; else delete next.maxOutputParam;
     const levels = thinkingLevels.filter(level => levelBoxes.get(level).checked);
     if (!levels.length) delete next.reasoning;
@@ -2310,6 +2334,8 @@ function renderServerWizard() {
     if (preset.azure) payload.resource = resource.value.trim(); else delete payload.resource;
     if (!preset.azure && chat.length) payload.modelMode = current?.modelMode ?? defaultMode(preset, address); else delete payload.modelMode;
     if (defaultFormat.value) payload.defaultFormat = defaultFormat.value; else delete payload.defaultFormat;
+    // A speech-to-text server (Deepgram) has no model list: it starts with its usual model, so the test has a model to send to.
+    if (!chat.length && preset.sttModel && !Object.keys(payload.models ?? {}).length) payload.models = {[preset.sttModel]: {added: true}};
     w.busy = true; save.disabled = true; byName.hidden = true;
     try {
       providerMessage('Saving…');
@@ -2320,7 +2346,7 @@ function renderServerWizard() {
       // Closed while the key was sent: the close refreshed the list before the key was saved, so refresh once more.
       if (wizard !== w) { void applyProviders('Saved.'); return; }
       if (!chat.length) {
-        // Live only: test the key, then finish. No audio is sent.
+        // Live only: test the key, then finish (no audio is sent). Speech-to-text only: the test sends half a second of silence.
         await testProvider(payload.id);
         const r = providerResults[payload.id];
         if (r?.error) { if (wizard === w) providerMessage(r.text, true); return; }
@@ -2364,7 +2390,7 @@ function renderServerSettings() {
   const [enabled, enabledRow] = check(current.enabled !== false, 'Use this server');
   // Picker only (preferences.json): the server stays configured and its models stay usable.
   const [shown, shownRow] = check(!(state.picker?.hidden || []).includes(current.id), "Show this server's models in the chat model picker");
-  shown.id = 'providerShow'; shownRow.hidden = current.preset === 'gemini';
+  shown.id = 'providerShow'; shownRow.hidden = !chat.length;
   shown.onchange = async () => {
     const next = new Set(state.picker?.hidden || []);
     if (shown.checked) next.delete(current.id); else next.add(current.id);
@@ -2458,33 +2484,16 @@ function renderServerSettings() {
   holder.append(form);
 }
 $('addProvider').onclick = () => { wizard = {step: 1, preset: null, id: null}; openModelsDialog('wizard', $('addModels')); };
-// Speech servers (#25). Same pattern as the model servers; the key box is write-only.
-const sttKindNames = {'stt-openai': 'OpenAI-compatible server', 'stt-deepgram': 'Deepgram'};
-const sttDeepgramURL = 'https://api.deepgram.com/v1';
-let sttData = {providers: []}, sttEdit = null, sttConfirm = null, sttSignature = '';
-const sttResults = {}, sttTesting = new Set();
+// Speech-to-text (#25, Phase 2): On-device Whisper or a speech-to-text model of a model server (main sends the choices as providerData.sttModels).
+// A saved choice that is no longer offered (server off, key removed) stays selected as "Unavailable model": main never switches it to Whisper by itself.
 function sttMessage(text, error = false) {
   $('sttStatus').textContent = text;
   $('sttStatus').classList.toggle('error', error);
 }
-function newSttId(label) {
-  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'speech';
-  const taken = new Set([...sttData.providers.map(p => p.id), 'whisper']);
-  let id = base;
-  for (let i = 2; taken.has(id); i++) id = base + '-' + i;
-  return id;
-}
-async function loadStt() {
-  try { sttData = await app.call('sttProviders'); }
-  catch (error) { notice(error.message || String(error), true); return; }
-  renderStt();
-  renderRoles();
-}
 function renderSttSelect() {
   const select = $('sttSelect');
-  const items = [['whisper', 'On-device Whisper (default)'], ...sttData.providers.filter(p => p.enabled).map(p => [p.id, p.label])];
-  const known = items.some(([id]) => id === state.sttProvider);
-  if (!known) items.push([state.sttProvider, 'Unavailable server']);
+  const items = [['whisper', 'On-device Whisper (default)'], ...(providerData.sttModels ?? []).map(m => [m.id, m.label])];
+  if (!items.some(([id]) => id === state.sttProvider)) items.push([state.sttProvider, 'Unavailable model']);
   const signature = JSON.stringify(items);
   if (select.dataset.sig !== signature) {
     select.replaceChildren(...items.map(([id, name]) => new Option(name, id)));
@@ -2493,159 +2502,12 @@ function renderSttSelect() {
   select.value = state.sttProvider;
   select.disabled = state.voice !== 'off';
 }
-async function testStt(id) {
-  if (sttTesting.has(id)) return;
-  sttTesting.add(id);
-  sttResults[id] = {text: 'Testing…'};
-  renderStt();
-  try {
-    await app.call('testStt', {id});
-    sttResults[id] = {text: 'The server answered.'};
-  } catch (error) {
-    sttResults[id] = {text: error.message || 'The test failed.', error: true};
-  } finally {
-    sttTesting.delete(id);
-    renderStt();
-  }
-}
-function renderStt() {
-  renderSttSelect();
-  $('addStt').disabled = state.voice !== 'off';
-  const signature = JSON.stringify([sttData, sttEdit, sttConfirm, sttResults, state.voice]);
-  if (signature === sttSignature) return;
-  sttSignature = signature;
-  const list = $('sttList');
-  list.replaceChildren();
-  if (sttData.error) list.append(node('p', sttData.error, 'providerError'));
-  const busy = state.voice !== 'off';
-  for (const provider of sttData.providers) {
-    const card = node('div', null, 'providerCard');
-    const head = node('div', null, 'row');
-    head.append(node('strong', provider.label), node('span', provider.enabled ? (state.sttProvider === provider.id ? 'In use' : 'Ready') : 'Off', 'providerPill' + (state.sttProvider === provider.id ? ' ok' : '')));
-    card.append(head, node('p', (sttKindNames[provider.kind] || provider.kind) + ' · ' + hostOf(provider.baseURL) + (provider.model ? ' · ' + provider.model : '') + (provider.remote ? ' · another computer' : '')));
-    card.append(node('p', provider.auth === 'key' ? (provider.hasKey ? 'A key is saved on this PC.' : 'No key saved yet.') : 'No key needed.'));
-    const result = sttResults[provider.id];
-    if (result) { const line = node('p', result.text, 'providerResult' + (result.error ? ' error' : '')); line.setAttribute('role', 'status'); card.append(line); }
-    const actions = node('div', null, 'providerActions');
-    const test = node('button', sttTesting.has(provider.id) ? 'Testing…' : 'Test', 'sttTest');
-    test.type = 'button'; test.disabled = sttTesting.has(provider.id);
-    test.onclick = () => testStt(provider.id);
-    const edit = node('button', sttEdit === provider.id ? 'Close' : 'Edit', 'sttEditButton');
-    edit.type = 'button'; edit.disabled = busy;
-    edit.onclick = () => { sttConfirm = null; sttEdit = sttEdit === provider.id ? null : provider.id; renderSttForm(); renderStt(); };
-    actions.append(test, edit);
-    if (sttConfirm === provider.id) {
-      const sure = node('button', 'Confirm remove', 'sttRemoveConfirm');
-      sure.type = 'button';
-      sure.onclick = async () => {
-        sttConfirm = null;
-        if (await call('removeSttProvider', {id: provider.id}, result => { sttData = result; })) {
-          if (sttEdit === provider.id) sttEdit = null;
-          delete sttResults[provider.id];
-          if (state.sttProvider === provider.id) state.sttProvider = 'whisper';
-          renderSttForm(); renderStt();
-          sttMessage('Server removed.');
-        } else renderStt();
-      };
-      const keep = node('button', 'Keep');
-      keep.type = 'button';
-      keep.onclick = () => { sttConfirm = null; renderStt(); };
-      actions.append(sure, keep);
-    } else {
-      const remove = node('button', 'Remove', 'sttRemove');
-      remove.type = 'button'; remove.disabled = busy;
-      remove.onclick = () => { sttConfirm = provider.id; renderStt(); };
-      actions.append(remove);
-    }
-    card.append(actions);
-    list.append(card);
-  }
-}
-function renderSttForm() {
-  const holder = $('sttForm');
-  holder.replaceChildren();
-  holder.hidden = sttEdit == null;
-  if (sttEdit == null) return;
-  const current = sttData.providers.find(p => p.id === sttEdit);
-  const form = document.createElement('form');
-  form.noValidate = true;
-  const kind = document.createElement('select');
-  for (const [value, name] of Object.entries(sttKindNames)) kind.append(new Option(name, value));
-  kind.value = current?.kind ?? 'stt-openai'; kind.disabled = !!current;
-  const label = providerInput('text', current?.label ?? '', 60);
-  const url = providerInput('text', current?.baseURL ?? 'http://127.0.0.1:8000/v1', 200);
-  const model = providerInput('text', current?.model ?? 'whisper-1', 80);
-  const language = providerInput('text', current?.language ?? '', 12);
-  language.placeholder = 'Auto';
-  const remote = document.createElement('input');
-  remote.type = 'checkbox'; remote.checked = current?.remote === true;
-  const remoteRow = node('label', null, 'check');
-  remoteRow.append(remote, node('span', 'This server is on another computer. Your microphone audio will be sent to it. It must use https.'));
-  const enabled = document.createElement('input');
-  enabled.type = 'checkbox'; enabled.checked = current?.enabled !== false;
-  const enabledRow = node('label', null, 'check');
-  enabledRow.append(enabled, node('span', 'Use this server'));
-  const urlRow = providerField('Server address', url, 'sttURL');
-  const deepNote = node('p', 'Your microphone audio is sent to ' + hostOf(sttDeepgramURL) + ' with your key.', 'providerNote');
-  const sync = () => {
-    const deep = kind.value === 'stt-deepgram';
-    urlRow.hidden = deep;
-    remoteRow.hidden = deep || isLoopback(url.value.trim());
-    deepNote.hidden = !deep;
-    if (!current) { if (deep && model.value === 'whisper-1') model.value = 'nova-3'; if (!deep && model.value === 'nova-3') model.value = 'whisper-1'; }
-  };
-  url.oninput = sync; kind.onchange = sync; sync();
-  const buttons = node('div', null, 'providerActions');
-  const save = node('button', 'Save', 'primary'); save.type = 'submit';
-  const cancel = node('button', 'Cancel'); cancel.type = 'button';
-  cancel.onclick = () => { sttEdit = null; renderSttForm(); renderStt(); };
-  buttons.append(save, cancel);
-  form.append(node('h3', current ? 'Edit server' : 'Add server'),
-    providerField('Type', kind, 'sttKind'), providerField('Name', label, 'sttLabel'), urlRow, deepNote,
-    providerField('Model', model, 'sttModel'), providerField('Language code (optional, for example en)', language, 'sttLanguage'), remoteRow, enabledRow, buttons);
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const deep = kind.value === 'stt-deepgram';
-    const address = deep ? sttDeepgramURL : url.value.trim();
-    if (!deep && !isLoopback(address) && !remote.checked) { sttMessage('Tick the box to confirm that this server is on another computer.', true); return; }
-    const {hasKey, ...saved} = current ?? {kind: kind.value, options: {}, models: {}};
-    const name = label.value.trim() || (deep ? 'Deepgram' : hostOf(address)) || 'Speech server';
-    const payload = {...saved, id: current?.id ?? newSttId(name), label: name, baseURL: address, auth: deep ? 'key' : (current?.auth ?? 'none'), remote: deep ? true : !isLoopback(address) && remote.checked, enabled: enabled.checked, model: model.value.trim()};
-    const lang = language.value.trim();
-    if (lang) payload.language = lang; else delete payload.language;
-    if (await call('saveSttProvider', payload, result => { sttData = result; })) {
-      sttEdit = payload.id;
-      renderSttForm(); renderStt();
-      sttMessage('Saved.');
-    }
-  };
-  // The key box is write-only: it is always empty, and cleared as soon as the key is sent.
-  const key = providerInput('password', '', 512);
-  key.placeholder = current?.hasKey ? 'A key is saved. Type a new one to replace it.' : 'Paste the key (if the server needs one)';
-  const set = node('button', 'Set key'); set.type = 'button'; set.id = 'sttKeySet';
-  const clear = node('button', 'Clear key'); clear.type = 'button'; clear.id = 'sttKeyClear';
-  clear.disabled = !current?.hasKey; set.disabled = !current;
-  set.onclick = async () => {
-    const value = key.value.trim();
-    key.value = '';
-    if (!value) { sttMessage('Paste a key first.', true); return; }
-    if (await call('setSttKey', {id: current.id, key: value}, result => { sttData = result; })) { renderSttForm(); renderStt(); sttMessage('Key saved.'); }
-  };
-  clear.onclick = async () => {
-    if (await call('clearSttKey', {id: current.id}, result => { sttData = result; })) { renderSttForm(); renderStt(); sttMessage('Key removed.'); }
-  };
-  const keyRow = node('div', null, 'keyRow');
-  keyRow.append(providerField('Key text', key, 'sttKey'), set, clear);
-  form.append(keyRow, node('p', current ? 'The key is kept on this PC, encrypted by Windows, and is never shown again.' : 'Save the server first, then add a key.'));
-  holder.append(form);
-}
-$('addStt').onclick = () => { sttConfirm = null; sttEdit = ''; renderSttForm(); renderStt(); $('sttLabel').focus(); };
 $('sttSelect').onchange = async event => {
   const id = event.target.value;
-  if (!await call('setSttProvider', {id})) { renderStt(); return; }
+  if (!await call('setSttProvider', {id})) { renderSttSelect(); return; }
   state.sttProvider = id;
-  renderStt();
-  sttMessage(id === 'whisper' ? 'Using Whisper on this computer.' : 'Microphone audio will be sent to the speech server.');
+  renderSttSelect(); renderRoles();
+  sttMessage(id === 'whisper' ? 'Using Whisper on this computer.' : 'Microphone audio will be sent to the server of this model.');
 };
 function renderSessions() {
   const signature = JSON.stringify([state.sessions, state.sessionId]);
@@ -2802,11 +2664,11 @@ function renderPanel() {
     show('demoRisk', state.demo);
     renderTrace();
     renderProviders();
-    renderStt();
+    renderSttSelect();
     renderRoles();
     renderVoiceLanguages();
     if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
-    else if (state.sttProvider && state.sttProvider !== 'whisper') setText('voiceNote','A speech server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
+    else if (state.sttProvider && state.sttProvider !== 'whisper') setText('voiceNote','A speech-to-text model on a server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
     else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. Live voice, if you turn it on, is separate and sends audio online.');
   } else if (activePanel === 'models') renderModels();
   else if (activePanel === 'skills') renderSkills();
@@ -2847,9 +2709,9 @@ function showSection(id, focus) {
     show('sec-' + tab.dataset.section, on);
   }
   $('settingsPages').scrollTop = 0;
-  if (id === 'voice') { void loadVoiceLanguages(); void loadStt(); }
-  if (id === 'roles') void loadStt();
-  if (id === 'models') void loadProviders();
+  if (id === 'voice') void loadVoiceLanguages();
+  // Use models for needs the speech-to-text choices (providerData.sttModels).
+  if (id === 'models' || id === 'roles') void loadProviders();
   if (focus === 'panel') $('sec-' + id).focus({preventScroll:true});
   else if (focus === 'tab') $('tab-' + id).focus();
 }
@@ -2903,7 +2765,7 @@ $('settingsNav').onkeydown = event => {
   showSection(tabs[next].dataset.section, 'tab');
 };
 // Use models for ↔ Voice: the speech servers stay on the Voice page (Phase 2 merges them into Models & servers).
-$('sttServersLink').onclick = () => { showSection('voice', ''); $('sttProvider').focus(); };
+$('sttServersLink').onclick = () => showSection('models', 'tab');
 $('voiceRolesLink').onclick = () => showSection('roles', 'tab');
 panel.onclose = () => {
   if (!panel.open) {
@@ -3086,9 +2948,9 @@ $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)}
 // Speech-to-text (#sttSelect), spoken replies and the Live controls on this page keep their own code above.
 let rolesSignature = '';
 function renderRoles() {
-  const chatReady = state.connected && state.models.length > 0, stt = state.sttProvider || 'whisper', server = sttData.providers.find(p => p.id === stt), live = liveProvider();
+  const chatReady = state.connected && state.models.length > 0, stt = state.sttProvider || 'whisper', server = (providerData.sttModels ?? []).find(m => m.id === stt), live = liveProvider();
   const chips = [chatReady ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: not ready', 'warn'],
-    stt === 'whisper' ? ['✓ Speech-to-text: on this PC', 'ok'] : server?.enabled ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: server not available', 'warn'],
+    stt === 'whisper' ? ['✓ Speech-to-text: on this PC', 'ok'] : server ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: model not available', 'warn'],
     !live ? ['Live: not set up', ''] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
   const items = state.models.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
   const signature = JSON.stringify([chips, items, state.model]);

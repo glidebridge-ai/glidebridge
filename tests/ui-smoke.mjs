@@ -162,8 +162,9 @@ try {
   await nav('Home');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'tab-general');
   // The ChatGPT group is always drawn in #providerList; the popup forms stay empty.
-  const [providerGroups,...forms]=await page.evaluate(()=>['providerList','providerForm','sttForm'].map(id=>document.getElementById(id).children.length));
-  assert.ok(providerGroups>=1);assert.deepEqual(forms,[0,0]);
+  const [providerGroups,...forms]=await page.evaluate(()=>['providerList','providerForm'].map(id=>document.getElementById(id).children.length));
+  assert.ok(providerGroups>=1);assert.deepEqual(forms,[0]);
+  assert.equal(await page.evaluate(()=>['addStt','sttList','sttForm','sttProvider'].filter(id=>document.getElementById(id)).length),0,'the old speech server form is gone');
   await q('tab-models').click();
   await q('threshold').fill('100');
   await click('save');

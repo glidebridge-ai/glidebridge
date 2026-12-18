@@ -73,9 +73,9 @@ Add a server with the **Azure (Microsoft Foundry)** tile, type the **Azure resou
 
 Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there, or the switch on a model row in **Preferences → Models & servers** to hide one model (the active model always stays). Only models with the **Chat** badge are in the picker; a Live, Speech-to-text or Not supported yet model is not. If a badge is wrong, change **Type** in **Model settings**. **Recent** lists your last five models. Use arrow keys and Enter.
 
-## Use a speech server
+## Use a speech-to-text model on a server
 
-In **Preferences → Voice → Speech servers** choose **Add server**, then **OpenAI-compatible server** (address, model, optional key) or **Deepgram** (key). Choose **Test** (it sends half a second of silence). Select the server in **Preferences → Use models for → Speech-to-text** and dictate one sentence. The audio of each finished phrase goes to that server. If it fails you see an error and nothing is sent elsewhere. Choose **On-device Whisper** again to stop sending audio.
+In **Preferences → Models & servers** add the model: on a server you have, **⋯ → Choose models**, type the name (for example `whisper-1`), pick **Audio transcriptions (speech-to-text)**, **Add**, **Save choice**; or **＋ Add → Add server → Deepgram** with your key (it starts with `nova-3`). Choose **Check model** in **⚙** (it sends half a second of silence). Select the model ("model · server") in **Preferences → Use models for → Speech-to-text** and dictate one sentence. The audio of each finished phrase goes to that server. If it fails you see an error and nothing is sent elsewhere. Choose **On-device Whisper** again to stop sending audio. Speech servers from an older version are already moved into **Models & servers** at the first start.
 
 ## Try Live voice
 

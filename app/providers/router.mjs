@@ -3,7 +3,7 @@ import {describe} from '../provider.mjs';
 import {safeText} from '../history.mjs';
 import {ProviderError,plainInput} from './common.mjs';
 import {MODEL_NAME} from './formats.mjs';
-import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,modelKind,sectionFor,viewFor} from './formats.mjs';
+import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,hasStt,modelKind,sectionFor,viewFor} from './formats.mjs';
 import {ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
 
 const MAX_LIST=1000,MAX_CHECK=50;
@@ -12,7 +12,8 @@ const withoutCarry=options=>options&&Array.isArray(options.input)?{...options,in
 
 // The one provider object the engine sees: the ChatGPT provider plus the user's configured providers.
 // ChatGPT model IDs stay bare; every other ID is `providerId/remoteId`. Routing is a table lookup, never string parsing.
-export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null,now=Date.now}){
+// `stt` (app/stt.mjs createStt) checks and tests speech-to-text models; without it they are "no check".
+export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null,live=null,stt=null,now=Date.now}){
   let table=new Map(),statuses=[];
   // Check results and runtime warnings live in memory only (a restart shows "not checked").
   const checks=new Map(),warns=new Map();
@@ -45,7 +46,10 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
   }
   // "All" lists the server (the default format's adapter) and applies the saved entries on top; "chosen" uses only the saved entries and makes no request.
   async function providerModels(config){
-    const status={id:config.id,label:config.label,preset:config.preset};
+    // `nonChat`: this server cannot give a chat model (no chat format, or only chosen speech-to-text, Live or tts models), so the chat model picker leaves it out.
+    const saved=Object.entries(config.models).filter(([,e])=>!e.hidden);
+    const nonChat=!hasChat(PRESETS[config.preset])||(config.modelMode!=='all'&&saved.length>0&&saved.every(([k,e])=>modelKind(k,e.format??config.defaultFormat,e.kind)!=='chat'));
+    const status={id:config.id,label:config.label,preset:config.preset,...(nonChat?{nonChat:true}:{})};
     if(config.auth==='key'&&!settings.hasKey(config.id))return {status:{...status,status:'no-key'},models:[]};
     try{
       const all=config.modelMode==='all',rows=[],seen=new Set();
@@ -122,7 +126,9 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const config=settings.get(id);
       if(!config)throw Error('That provider does not exist.');
       if(config.auth==='key'&&!settings.hasKey(id))throw Error('Save a key for this server first.');
-      const unsupported=(name,c)=>{const e=c.models[name]??{};return ['stt','tts'].includes(modelKind(name,e.format??c.defaultFormat,e.kind));};
+      // Text-to-speech has no check yet; a speech-to-text model is checked by app/stt.mjs with half a second of silence.
+      const kindIn=(name,c)=>{const e=c.models[name]??{};return modelKind(name,e.format??c.defaultFormat,e.kind);};
+      const unsupported=(name,c)=>{const kind=kindIn(name,c);return kind==='tts'||kind==='stt'&&!stt;};
       const wanted=Array.isArray(remoteIds)&&remoteIds.length?remoteIds:Object.entries(config.models).filter(([k,e])=>!e.hidden&&!unsupported(k,config)).map(([k])=>k);
       const names=[...new Set(wanted)];
       if(!names.every(n=>typeof n==='string'&&MODEL_NAME.test(n)))throw Error('A model name is not valid.');
@@ -136,10 +142,10 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
         if(!current||JSON.stringify(current)!==same||(config.auth==='key'&&!settings.hasKey(id))){stopped='changed';break;}
         const format=current.models[name]?.format??current.defaultFormat;
         let result;
-        // A speech model has no chat or Live check yet: no request is sent for it.
+        // A text-to-speech model has no check yet: no request is sent for it.
         if(unsupported(name,current))result={code:'unsupported'};
         else try{
-          result=CHAT_FORMATS.has(format)?await adapterFor(current,format).check({model:name,signal}):live?await live.check(id,name,format,{signal}):{code:'error'};
+          result=kindIn(name,current)==='stt'?await stt.check(id,name,{signal}):CHAT_FORMATS.has(format)?await adapterFor(current,format).check({model:name,signal}):live?await live.check(id,name,format,{signal}):{code:'error'};
         }catch(err){
           if(err?.code==='cancelled'||signal?.aborted){stopped=why();break;}
           result={code:err?.code==='auth'?'auth':'error'};
@@ -149,7 +155,7 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
         if(result.code==='works')warns.delete(key);
         results.push({remoteId:name,code:result.code,...(result.status?{status:result.status}:{})});
       }
-      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>r.code!=='works'&&r.code!=='unsupported').length,truncated:names.length>MAX_CHECK,
+      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>!['works','unsupported','no-format'].includes(r.code)).length,truncated:names.length>MAX_CHECK,
         notChecked:list.length-results.length,...(stopped?{stopped}:{})};
     },
     // For tests: the cached adapter slots (`serverId|format`).
@@ -160,6 +166,12 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       if(!config)throw Error('That provider does not exist.');
       // A Live-only key is checked through the Live factory: a model list call, no audio.
       const preset=PRESETS[config.preset];
+      // A speech-to-text-only key (Deepgram) is checked with half a second of silence to its first model.
+      if(!hasChat(preset)&&hasStt(preset)){
+        if(!stt)throw Error('Speech-to-text is not available.');
+        await stt.test(id);
+        return {count:Object.keys(config.models).filter(n=>!config.models[n].hidden).length,sttOnly:true};
+      }
       if(!hasChat(preset)){
         if(!live)throw Error('Live voice is not available.');
         await live.test(id);
@@ -174,7 +186,7 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const config=settings.get(id);
       if(!config)throw Error('That provider does not exist.');
       const preset=PRESETS[config.preset];
-      if(!hasChat(preset))throw Error('This server is used for Live voice only. It has no model list.');
+      if(!hasChat(preset))throw Error(hasStt(preset)?'This server has no model list. Type the model name, for example '+(preset.sttModel??'nova-3')+'.':'This server is used for Live voice only. It has no model list.');
       const format=CHAT_FORMATS.has(config.defaultFormat)?config.defaultFormat:preset.formats.find(f=>CHAT_FORMATS.has(f));
       const listed=await adapterFor(config,format).models(undefined,{all:true,limit:MAX_LIST+1});
       // `kind`: the type badge of the checklist row (a saved entry's format and Type count; a Live hint is live).

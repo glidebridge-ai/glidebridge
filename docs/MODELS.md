@@ -9,7 +9,7 @@ Glidebridge uses different kinds of models for different jobs. This page tells y
 | Chat, screen tasks, Hands-free answers | Chat model | Model button (the model picker), or **Preferences → Use models for → Chat** | ChatGPT, or a server you added |
 | Workers (helper agents) | Chat model | The main model picks one | Same as chat |
 | Chat summaries (long chats) | The chat model you use | Nothing to choose | Same as chat |
-| Dictation and Hands-free speech to text | Speech-to-text | **Preferences → Use models for → Speech-to-text** | On this PC (Whisper), or a speech server you added |
+| Dictation and Hands-free speech to text | Speech-to-text | **Preferences → Use models for → Speech-to-text** | On this PC (Whisper), or a speech-to-text model on a server you added |
 | Spoken Hands-free replies | Windows voice | **Preferences → Use models for** | On this PC |
 | Live voice | Live model | **Preferences → Use models for → Live voice model** | OpenAI, Azure or Google Gemini |
 
@@ -71,24 +71,25 @@ Every model row in **Models & servers** and in the **Choose models** list has a 
 | --- | --- | --- |
 | **Chat** | `chat` | The model picker, **Use models for → Chat**, workers, summaries, the **Thinking level** list |
 | **Live voice** | `live` | Only **Use models for → Live voice model** |
-| **Speech-to-text** | `stt` | Not used yet. Speech servers are still added on the **Voice** page |
+| **Speech-to-text** | `stt` | Only **Use models for → Speech-to-text** |
 | **Not supported yet** | `tts` | Nowhere. The row is only shown so you know it was found |
 
 How Glidebridge finds the type (`modelKind` in `app/providers/formats.mjs`):
 
 1. If you chose a **Type** in **Model settings** and it fits the API format, that type is used.
-2. A model with a Live format (OpenAI Realtime, Azure gpt-live) is **Live voice**.
+2. A model with a Live format (OpenAI Realtime, Azure gpt-live) is **Live voice**. A model with a speech-to-text format (Audio transcriptions, Deepgram) is always **Speech-to-text**.
 3. Else the name is checked: `tts`, `text-to-speech` or `mai-voice` → **Not supported yet**; `transcri…`, `whisper`, `speech-to-text`, `stt`, `asr` or `nova-<number>` → **Speech-to-text**.
 4. Everything else is **Chat**. ChatGPT models and models that are only listed (not saved) are always **Chat**.
 
-The name check is only a guess. If it is wrong, open **⚙** on the row and change **Type**. On a non-chat row the picker switch is off and gray: such a model never goes to the chat model picker. **Check models** skips Speech-to-text and Not supported yet models and shows **No check for this type yet**. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
+The name check is only a guess. If it is wrong, open **⚙** on the row and change **Type**. On a non-chat row the picker switch is off and gray: such a model never goes to the chat model picker. **Check models** sends half a second of silence to a Speech-to-text model (no microphone is needed). It skips Not supported yet models and shows **No check for this type yet**. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
 
 ### Model settings (one model)
 
 Choose **⚙** on a model row. You see:
 
 - **API format**: how Glidebridge talks to this model (see the table above).
-- **Type**: **Auto** (from the format and the name, see **Model types**), **Chat**, **Live voice** or **Speech-to-text**. Live voice fits only a Live format; Chat and Speech-to-text fit only the other formats. It is saved as `kind`.
+- **Type**: **Auto** (from the format and the name, see **Model types**), **Chat**, **Live voice** or **Speech-to-text**. Live voice fits only a Live format; a speech-to-text format fits only Speech-to-text; Chat and Speech-to-text fit the chat formats. It is saved as `kind`.
+- **Language code** (Speech-to-text only, optional): for example `en`. Empty means the language of **Preferences → Voice**.
 - **images**: on if the model can see pictures. Screen tasks and Hands-free need it.
 - **tools**: on if the model can call tools. If **Check** says **Works without tools only**, turn it off. This switch is only for chat. It is **not** the Live **Tool model**.
 - **context size**: how much text the model can read at once. Long chats are summarized before this limit.
@@ -111,14 +112,29 @@ Speech-to-text turns your voice into text. Then the text goes to the chat model 
 | Engine | Where | What is sent |
 | --- | --- | --- |
 | **On-device Whisper** (the default; the multilingual `ggml-base` model) | On this PC | Nothing |
-| **OpenAI-compatible server** (`POST /audio/transcriptions`) | OpenAI, Groq, Azure, a local Speaches or faster-whisper server | Each finished phrase (16 kHz WAV) |
-| **Deepgram** | `api.deepgram.com` | Each finished phrase (16 kHz WAV) |
+| A **Speech-to-text** model with the **Audio transcriptions** format (`POST {address}/audio/transcriptions`) | OpenAI, Azure, Groq, vLLM, LiteLLM or Other (for example a local Speaches or faster-whisper server) | Each finished phrase (16 kHz WAV) |
+| A model on a **Deepgram** server (`POST /v1/listen`) | `api.deepgram.com` | Each finished phrase (16 kHz WAV) |
 
-**Add a speech server:** **Preferences → Voice → Speech servers → Add server** (the link **Add or edit speech servers** under **Use models for** opens it). Type the address, the key and the model name. **Test** sends half a second of silence, so it needs no microphone. Then choose the server in **Preferences → Use models for → Speech-to-text**.
+Speech-to-text models live in **Models & servers**, like every other model. There is one place to add servers and keys.
 
-**Azure example:** address `https://<your-resource>.openai.azure.com/openai/v1`, your Azure key, and as **model** the **deployment name** of your transcription model (for example the name you gave a `gpt-4o-transcribe` deployment), not the model family name.
+**Add a speech-to-text model:**
 
-If a speech server fails, you see an error. Glidebridge does **not** switch to Whisper by itself. **Device check** always uses Whisper.
+1. **Preferences → Models & servers** (the link **Add a speech-to-text model under Models & servers** on **Use models for** opens it).
+2. On a server you have (OpenAI, Azure, Groq, …) open **⋯ → Choose models**. Type the model name (for example `whisper-1` or `gpt-4o-transcribe`), pick the API format **Audio transcriptions (speech-to-text)** and choose **Add**, then **Save choice**. A name such as `gpt-4o-transcribe` or `whisper-1` is found as Speech-to-text by itself, so the format of the server is also fine.
+3. Or choose **＋ Add → Add server → Deepgram** and paste your key. It starts with the model `nova-3`. Deepgram has no model list: use **⋯ → Add model names** for another model.
+4. Or **＋ Add → One model by URL** with an address that ends in `/audio/transcriptions` (or a Deepgram `/v1/listen?model=…` address).
+5. **Check model** (in **⚙** or **⋯ → Check models**) sends half a second of silence, so it needs no microphone.
+6. Choose the model under **Preferences → Use models for → Speech-to-text**. The list shows **On-device Whisper** and every Speech-to-text model on a server that is on and has its key ("model · server").
+
+You can change the choice only while the microphone is off.
+
+**Azure example:** add an **Azure** server with your resource name and key. Add the **deployment name** of your transcription model (for example the name you gave a `gpt-4o-transcribe` deployment), not the model family name. Glidebridge sends it to `https://<your-resource>.openai.azure.com/openai/v1/audio/transcriptions` with the `api-key` header.
+
+**Deepgram:** a server type with a fixed address (`https://api.deepgram.com/v1`), the `Token` key header and only the Deepgram format. Its models are always Speech-to-text.
+
+If a speech-to-text model fails, you see an error. Glidebridge does **not** switch to Whisper by itself. If its server is turned off or its key is removed, the choice shows **Unavailable model** and the microphone does not start. If you remove the server, the choice goes back to Whisper. **Device check** always uses Whisper.
+
+**Older versions (speech servers):** before this change, speech servers were added on the **Voice** page and saved in `stt-providers.json` (keys in `account/stt-keys.json`). On the first start of this version Glidebridge moves them once into **Models & servers**: Deepgram becomes a **Deepgram** server; an OpenAI-compatible server becomes **OpenAI**, **Azure** or **Groq** when its address is exactly the address of that service, else **Other** with the same address. Its model becomes a Speech-to-text model and its key moves to the model server key store (still encrypted by Windows, never shown). If a saved server has the same address and the same key, the model joins that server. Your Speech-to-text choice follows the move. The old files are not changed, and a marker file (`stt-migration.json`) makes the move run only once. If the move fails, nothing is changed and the old speech servers keep working as before.
 
 ## 4. Spoken replies
 

@@ -27,7 +27,7 @@ Rules for real keys, real input and real UI Automation are not tested here; the 
 | Offline provider, windows, voice, speaker | `app/demo.mjs` (`demoAdapter`) |
 | Fake model server (`/models`, `/chat/completions`, `/audio/transcriptions`) | `app/demo.mjs` (`demoFetch`) |
 | Demo model catalog for the Models page | `app/demo.mjs` (`demoCatalog`, `catalogList`) |
-| Fake key store, speech server, Live provider and socket | `app/demo.mjs` (`demoSafeStorage`, `demoStt`, `demoLive`, `DemoRealtimeSocket`) |
+| Fake key store, speech-to-text server, Live provider and socket | `app/demo.mjs` (`demoSafeStorage`, `demoStt`, `demoLive`, `DemoRealtimeSocket`) |
 | Old-profile seed for `--migrated` | `app/demo.mjs` (`demoProviderV1`), `app/main.mjs` (`migratedSmoke`) |
 | Smoke flow and UI assertions | `tools/smoke.mjs` (`verify`) |
 | Smoke flags and temp profile | `app/main.mjs` (`smoke`, `migratedSmoke`, `base`) |
