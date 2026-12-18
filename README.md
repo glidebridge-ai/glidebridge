@@ -12,7 +12,7 @@ Not an OpenAI product or a port of Skydive. Windows hardware and account testing
 
 - **Windows 11 x64.** No Node.js and no administrator access are needed to install a release.
 - **A ChatGPT account that can share plan usage, or another model.** By default you sign in with ChatGPT and the work uses your plan allowance. Glidebridge never switches to paid API billing by itself. Which plans and regions can connect is decided by OpenAI, so check [OpenAI's page on the preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Instead, or as well, you can add a model server under **Preferences → Models & servers**: one on your PC (for example Ollama or LM Studio), another Chat Completions server, or an OpenAI or Anthropic API key.
-- **Speech needs nothing extra.** The speech model is in the installer and runs on your PC. There is no download later. It needs an x64 CPU with AVX2/FMA/F16C ([details](docs/GUIDE.md)). Speech goes online only if you choose a speech-to-text model on a server or turn on Live voice.
+- **Speech needs nothing extra.** The speech model (Whisper base) is in the installer and runs on your PC. A larger, more accurate but slower model (Whisper large-v3-turbo, 574 MB) is an optional download under **Preferences → Models & servers → On this PC**; it is downloaded only when you choose it and checked with a SHA-256 fixed in the app. It needs an x64 CPU with AVX2/FMA/F16C ([details](docs/GUIDE.md)). Speech goes online only if you choose a speech-to-text model on a server or turn on Live voice.
 - **Live voice (optional)** needs an OpenAI or Google Gemini API key.
 - **A model with image support** for screen tasks and Hands-free.
 

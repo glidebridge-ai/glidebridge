@@ -9,7 +9,7 @@ Glidebridge uses different kinds of models for different jobs. This page tells y
 | Chat, screen tasks, Hands-free answers | Chat model | Model button (the model picker), or **Preferences → Use models for → Chat** | ChatGPT, or a server you added |
 | Workers (helper agents) | Chat model | The main model picks one | Same as chat |
 | Chat summaries (long chats) | The chat model you use | Nothing to choose | Same as chat |
-| Dictation and Hands-free speech to text | Speech-to-text | **Preferences → Use models for → Speech-to-text** | On this PC (Whisper), or a speech-to-text model on a server you added |
+| Dictation and Hands-free speech to text | Speech-to-text | **Preferences → Use models for → Speech-to-text** | On this PC (Whisper base, or the optional Whisper large-v3-turbo download), or a speech-to-text model on a server you added |
 | Spoken Hands-free replies | Windows voice | **Preferences → Use models for** | On this PC |
 | Live voice | Live model | **Preferences → Use models for → Live voice model** | OpenAI, Azure or Google Gemini |
 
@@ -111,7 +111,8 @@ Speech-to-text turns your voice into text. Then the text goes to the chat model 
 
 | Engine | Where | What is sent |
 | --- | --- | --- |
-| **On-device Whisper** (the default; the multilingual `ggml-base` model) | On this PC | Nothing |
+| **Whisper base · on this PC** (the default; the multilingual `ggml-base` model, in the installer) | On this PC | Nothing |
+| **Whisper large-v3-turbo · on this PC** (optional download, see **On this PC models** below) | On this PC | Nothing |
 | A **Speech-to-text** model with the **Audio transcriptions** format (`POST {address}/audio/transcriptions`) | OpenAI, Azure, Groq, vLLM, LiteLLM or Other (for example a local Speaches or faster-whisper server) | Each finished phrase (16 kHz WAV) |
 | A model on a **Deepgram** server (`POST /v1/listen`) | `api.deepgram.com` | Each finished phrase (16 kHz WAV) |
 
@@ -124,7 +125,7 @@ Speech-to-text models live in **Models & servers**, like every other model. Ther
 3. Or choose **＋ Add → Add server → Deepgram** and paste your key. It starts with the model `nova-3`. Deepgram has no model list: use **⋯ → Add model names** for another model.
 4. Or **＋ Add → One model by URL** with an address that ends in `/audio/transcriptions` (or a Deepgram `/v1/listen?model=…` address).
 5. **Check model** (in **⚙** or **⋯ → Check models**) sends half a second of silence, so it needs no microphone.
-6. Choose the model under **Preferences → Use models for → Speech-to-text**. The list shows **On-device Whisper** and every Speech-to-text model on a server that is on and has its key ("model · server").
+6. Choose the model under **Preferences → Use models for → Speech-to-text**. The list shows **Whisper base · on this PC**, **Whisper large-v3-turbo · on this PC** (only after it is downloaded and checked; else a hint tells you where to download it) and every Speech-to-text model on a server that is on and has its key ("model · server").
 
 You can change the choice only while the microphone is off.
 
@@ -132,7 +133,29 @@ You can change the choice only while the microphone is off.
 
 **Deepgram:** a server type with a fixed address (`https://api.deepgram.com/v1`), the `Token` key header and only the Deepgram format. Its models are always Speech-to-text.
 
-If a speech-to-text model fails, you see an error. Glidebridge does **not** switch to Whisper by itself. If its server is turned off or its key is removed, the choice shows **Unavailable model** and the microphone does not start. If you remove the server, the choice goes back to Whisper. **Device check** always uses Whisper.
+If a speech-to-text model fails, you see an error. Glidebridge does **not** switch to Whisper by itself. If its server is turned off or its key is removed, the choice shows **Unavailable model** and the microphone does not start. If you remove the server, the choice goes back to Whisper. **Device check** always uses Whisper base.
+
+### On this PC models
+
+The card **On this PC** is at the top of **Preferences → Models & servers**. It shows the models that run on this computer:
+
+| Model | Size | What you can do |
+| --- | --- | --- |
+| **Whisper base** | 148 MB, built in (in the installer) | Nothing to do. It is always there. |
+| **Whisper large-v3-turbo** (`ggml-large-v3-turbo-q5_0.bin`) | 574 MB (574,041,195 bytes) | **Download** (a progress bar with **Cancel**), then **Installed · Delete** |
+| **Windows voices** | Part of Windows | Used to read Hands-free replies aloud |
+
+**The download** happens only when you choose **Download**. Glidebridge never downloads a model by itself.
+
+- It comes from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin` over https. Hugging Face sends it from its file servers (for example `us.aws.cdn.hf.co`). Only Hugging Face addresses in a fixed list are allowed; any other address stops the download.
+- The file is saved in your profile: `%APPDATA%\Glidebridge\models\whisper\` (first as a `.part` file).
+- When it is complete, Glidebridge checks the size and the SHA-256. The expected values are fixed in the app code (`app/whisper-models.mjs`): SHA-256 `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2`. If they do not match, the file is deleted and you see an error. A file that was not checked is never used.
+- Nothing about you is sent. Hugging Face sees a normal file download from your PC (your IP address).
+- **Delete** removes the file. It works only while the microphone is off. If large-v3-turbo was your Speech-to-text choice, the choice goes back to Whisper base.
+
+**Speed.** large-v3-turbo makes fewer mistakes, but it is much slower than base on a CPU. Measured on the development PC (36 logical CPUs, 8 decoder threads, beam search, a 4 s English phrase): base about **1.6 s**, large-v3-turbo about **16 s**. Use it for dictation, where you can wait. For Hands-free, base is the better choice on most PCs.
+
+**If the file goes missing or is damaged:** when the microphone starts, Glidebridge checks the file again (or a stamp of the last check, if size and time did not change). If it is missing or damaged, Glidebridge uses Whisper base on this PC for this time and shows a note. This fallback stays on your PC; it never goes to a server.
 
 **Older versions (speech servers):** before this change, speech servers were added on the **Voice** page and saved in `stt-providers.json` (keys in `account/stt-keys.json`). On the first start of this version Glidebridge moves them once into **Models & servers**: Deepgram becomes a **Deepgram** server; an OpenAI-compatible server becomes **OpenAI**, **Azure** or **Groq** when its address is exactly the address of that service, else **Other** with the same address. Its model becomes a Speech-to-text model and its key moves to the model server key store (still encrypted by Windows, never shown). If a saved server has the same address and the same key, the model joins that server. Your Speech-to-text choice follows the move. The old files are not changed, and a marker file (`stt-migration.json`) makes the move run only once. If the move fails, nothing is changed and the old speech servers keep working as before.
 

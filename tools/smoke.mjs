@@ -1,5 +1,5 @@
 import {strict as assert} from 'node:assert';
-import {writeFileSync,readFileSync,existsSync} from 'node:fs';
+import {writeFileSync,readFileSync,existsSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {demoRequests} from '../app/demo.mjs';
@@ -376,7 +376,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   // Speech-to-text (Phase 2): the old speech server form is gone; the select on Use models for lists Whisper and the speech-to-text models of the servers.
   assert.equal(await run('["addStt","sttList","sttForm","sttProvider"].filter(id=>document.getElementById(id)).join()'),'');
   // In the migrated profile the old demo server is an Other server, which has a transcription API, so its speech-to-text model is a choice too.
-  const sttChoices='whisper=On-device Whisper (default),'+(process.argv.includes('--migrated')?'demo-server/demo-transcribe=demo-transcribe · Demo server,':'')+'demo-speech/demo-whisper=demo-whisper · Demo speech server';
+  const sttChoices='whisper=Whisper base · on this PC,'+(process.argv.includes('--migrated')?'demo-server/demo-transcribe=demo-transcribe · Demo server,':'')+'demo-speech/demo-whisper=demo-whisper · Demo speech server';
   await until(async()=>await run('[...document.getElementById("sttSelect").options].map(o=>o.value+"="+o.textContent).join()')===sttChoices,'speech select lists the demo speech model');
   assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttServersLink").textContent'),'Add a speech-to-text model under Models & servers');
   await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech/demo-whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
@@ -387,8 +387,33 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('(()=>{const r=document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\']");return JSON.stringify([r.querySelector(".kindPill").textContent,r.querySelector(".modelName small").textContent.includes("Audio transcriptions")])})()'),'["Speech-to-text",true]');
   await run('window.bridge.call("checkModels",{id:"demo-speech",models:["demo-whisper"]})');
   await until(()=>run('document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\'] .checkPill")?.textContent==="Works"'),'speech-to-text model check');
+  // Model settings of a speech-to-text model (Phase 3): only Type, API format and Language; the chat fields are hidden.
+  await queryClick('#providerList [data-model="demo-speech/demo-whisper"] .modelEditButton');
+  await until(()=>run('document.getElementById("modelsDialog").open&&!document.getElementById("modelForm").hidden&&!!document.getElementById("modelChatFields")'),'speech-to-text model settings');
+  assert.equal(await run('JSON.stringify([document.getElementById("modelChatFields").hidden,!!document.getElementById("modelLanguage").closest("[hidden]"),!!document.getElementById("modelKind").closest("[hidden]")])'),'[true,false,false]');
+  await click('modelsDialogClose');
+  await until(async()=>!await dialogOpen(),'speech-to-text model settings closed');
   await run('(()=>{const s=document.getElementById("sttSelect");s.value="whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.sttProvider==='whisper','back to Whisper');
+  // On this PC (Phase 3): Whisper base is built in; Whisper large-v3-turbo is the one opt-in download. The demo serves a small fake file offline with its own pin,
+  // so the real size and SHA-256 checks and the rename run. Turbo is a Speech-to-text choice only after the check; Delete goes back to base.
+  const localRows='JSON.stringify([...document.querySelectorAll("#localModelList .modelRow")].map(r=>[r.querySelector(".modelName").firstChild.textContent,r.querySelector(".kindPill").textContent,r.querySelector("button")?.textContent??r.querySelector(".checkPill")?.textContent??null]))';
+  await until(async()=>await run(localRows)==='[["Whisper base","Speech-to-text","Installed"],["Whisper large-v3-turbo","Speech-to-text","Download 8 MB"],["Windows voices","Read aloud",null]]','On this PC card');
+  assert.equal(await run('[...document.getElementById("sttSelect").options].some(o=>o.value==="whisper:large-v3-turbo")||document.getElementById("sttLocalHint").hidden'),false,'turbo is not a choice yet; the hint shows');
+  assert.match(await run('window.bridge.call("setSttProvider",{id:"whisper:large-v3-turbo"}).then(()=>"chosen",e=>String(e?.message??e))'),/Download Whisper large-v3-turbo/);
+  await queryClick('#localModelList [data-key="local:download"]');
+  await until(()=>run('!!document.querySelector("#localModelList progress")&&!!document.querySelector("#localModelList [data-key=\'local:cancel\']")'),'download progress and Cancel');
+  await until(()=>run('document.getElementById("localModelStatus").textContent.startsWith("Downloaded and checked")'),'downloaded and checked');
+  assert.deepEqual(readdirSync(join(dir,'models','whisper')).sort(),['ggml-large-v3-turbo-q5_0.bin','ggml-large-v3-turbo-q5_0.bin.verified.json'],'the file is in the profile, no .part');
+  assert.equal(await run('[...document.getElementById("sttSelect").options].find(o=>o.value==="whisper:large-v3-turbo")?.textContent+"|"+document.getElementById("sttLocalHint").hidden'),'Whisper large-v3-turbo · on this PC|true');
+  await run('(()=>{const s=document.getElementById("sttSelect");s.value="whisper:large-v3-turbo";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.sttProvider==='whisper:large-v3-turbo','turbo chosen');
+  await until(()=>run('document.getElementById("roleChips").textContent.includes("Speech-to-text: on this PC (turbo)")'),'turbo status chip');
+  await queryClick('#localModelList [data-key="local:delete"]');
+  await queryClick('#localModelList [data-key="local:sure"]');
+  await until(()=>agent.state.sttProvider==='whisper'&&!existsSync(join(dir,'models','whisper','ggml-large-v3-turbo-q5_0.bin')),'delete goes back to base');
+  await until(()=>run('document.getElementById("roleChips").textContent.includes("Speech-to-text: on this PC (base)")&&document.getElementById("localModelStatus").textContent.startsWith("Deleted")'),'base status chip');
+  assert.ok(readFileSync(join(dir,'diagnostics.jsonl'),'utf8').includes('"stage":"model-download","phase":"done"'),'content-free download rows');
   await tab('voice');
   await screen('prefs-voice');
   await tab('desktop');

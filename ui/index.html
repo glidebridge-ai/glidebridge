@@ -183,8 +183,9 @@
                 <h3>Voice – Dictation and Hands-free</h3>
                 <div class="field">
                   <label for="sttSelect">Speech-to-text</label>
-                  <select id="sttSelect" aria-describedby="sttNote"><option value="whisper">On-device Whisper (default)</option></select>
+                  <select id="sttSelect" aria-describedby="sttNote"><option value="whisper">Whisper base · on this PC</option></select>
                   <p id="sttNote">Turns your voice into text for the mic button and Hands-free. Whisper runs on this computer. A speech-to-text model on a server gets your microphone audio.</p>
+                  <p id="sttLocalHint" hidden>More accurate, but much slower: Whisper large-v3-turbo. Download it under Models &amp; servers → On this PC.</p>
                   <p id="sttStatus" role="status"></p>
                   <p><button id="sttServersLink" class="linkButton" type="button">Add a speech-to-text model under Models &amp; servers</button></p>
                 </div>
@@ -236,6 +237,12 @@
             <section role="tabpanel" id="sec-models" aria-labelledby="tab-models" tabindex="-1" hidden>
               <h3 class="secTitle">Models &amp; servers</h3>
               <p>Add a server once (address and key). Then choose which of its models you want. Each model gets a type badge: Chat, Live voice, Speech-to-text or Not supported yet. Speech-to-text models (for example whisper-1, gpt-4o-transcribe or Deepgram nova-3) are added here too. Choose which model does which job under Use models for.</p>
+              <div class="setting" id="localModels">
+                <h3>On this PC</h3>
+                <p id="localModelsHelp">These models run on this computer. Your voice is not sent anywhere. Whisper large-v3-turbo is an optional download from Hugging Face; Glidebridge checks its SHA-256 before it uses it.</p>
+                <div id="localModelList"></div>
+                <p id="localModelStatus" role="status"></p>
+              </div>
               <div class="setting" id="providerSettings">
                 <div class="row modelsHead">
                   <h3 id="providerTitle">Your models</h3>

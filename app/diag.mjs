@@ -23,7 +23,7 @@ const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','provider-check','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','stt-migration','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','stt-migration','model-download','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
@@ -31,7 +31,8 @@ const codes=new Set([
   'UND_ERR_SOCKET','auth','timeout','network','aborted','interrupted','rate-limit','low-confidence','no-match','too-long','language','microphone','model','runtime','cpu','asset-integrity','engine','helper','startup-timeout',
   'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail',
   'start','restart','crash','fallback','user-active','idle','go-away','step-limit',
-  'no-provider','not-confirmed','widget-active','not-visible','setup-stopped','closing'
+  'no-provider','not-confirmed','widget-active','not-visible','setup-stopped','closing',
+  'host','http','too-big','size','hash','disk','damaged'
 ]);
 function voiceStat(input){
   const safe={};
@@ -40,6 +41,7 @@ function voiceStat(input){
   for(const key of ['decodeMs','queueMs','afterQuietMs','afterSpeechMs','warmupMs','depth','endpointMs'])
     if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=(key==='depth'?3:300000))safe[key]=input[key];
   if(['beam','greedy'].includes(input.strategy))safe.strategy=input.strategy;
+  if(['base','large-v3-turbo'].includes(input.model))safe.model=input.model;
   if(Number.isSafeInteger(input.threads)&&input.threads>=1&&input.threads<=8)safe.threads=input.threads;
   if(typeof input.overlapped==='boolean')safe.overlapped=input.overlapped;
   return safe;
@@ -59,6 +61,9 @@ function migrationStat({result,servers,merged,noKey}){
   for(const [key,value] of Object.entries({servers,merged,noKey}))if(Number.isSafeInteger(value)&&value>=0&&value<=16)safe[key]=value;
   return safe;
 }
+// Phase 3 opt-in model download (On this PC): the phase and the code only. Never an address, a path or a size.
+const downloadPhases=new Set(['start','done','failed','cancelled','deleted','fallback']);
+const downloadStat=({phase})=>downloadPhases.has(phase)?{phase}:{};
 // Optional size and encode time of one screen capture, for information only.
 function captureStat({imageBytes,encodeMs}){
   const safe={};
@@ -151,6 +156,7 @@ export class Diagnostics{
         ...(stage==='voice-turn'?voiceTurn(input):{}),
         ...(stage==='stt'?sttStat(input):{}),
         ...(stage==='stt-migration'?migrationStat(input):{}),
+        ...(stage==='model-download'?downloadStat(input):{}),
         ...(stage==='desktop-capture'?captureStat(input):{}),
         ...(stage==='desktop-stream'?streamStat(input):{}),
         ...(stage==='live'?liveStat(input):{}),

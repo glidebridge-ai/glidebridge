@@ -1,5 +1,6 @@
 // Local scripted adapter: the demo never creates a live provider or Windows bridge.
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import {TURBO} from './whisper-models.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 // #17: an offline stand-in for a Chat Completions server and its key store. The real settings, router and adapter run on top of them; nothing touches the network or the OS key store.
@@ -27,6 +28,21 @@ export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=
 export const demoStt={id:'demo-speech',kind:'stt-openai',label:'Demo speech server',baseURL:'http://127.0.0.1:8000/v1',auth:'none',model:'demo-whisper'};
 // Only for the migrated smoke: an old Deepgram speech server with a key, which becomes a Deepgram server.
 export const demoSttDeepgram={id:'demo-deepgram',kind:'stt-deepgram',label:'Demo Deepgram',model:'nova-3'};
+// Phase 3 On this PC: the offline demo "downloads" a small fake turbo file (8 MB in about 4 s, through one redirect) with its own pin, so the real
+// size check, SHA-256 check and rename run without network. Made on first use only, so a normal start does not hold the bytes.
+let demoModelBytes=null;
+export function demoModel({delayMs=120}={}){
+  demoModelBytes??=Buffer.alloc(8*1024*1024,7);
+  const bytes=demoModelBytes,cdn='https://us.aws.cdn.hf.co/demo/'+TURBO.file;
+  const pin={...TURBO,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+  const fetch=async(url,{signal}={})=>{
+    if(url===TURBO.url)return new Response(null,{status:302,headers:{location:cdn}});
+    if(url!==cdn)return new Response(null,{status:404});
+    const body=async function*(){for(let at=0;at<bytes.length;at+=262144){await sleep(delayMs,undefined,{signal});yield bytes.subarray(at,at+262144);}};
+    return {status:200,headers:new Headers({'content-length':String(bytes.length)}),body:body()};
+  };
+  return {pin,fetch};
+}
 // #19: an offline stand-in for a Live provider (OpenAI key) and its WebSocket. Used only by the demo's own Live factory, never by the chat router.
 export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)'};
 // Speaks like the Realtime server for one scripted exchange: one heard phrase, one PowerShell call, one spoken answer. No network, no sound.
