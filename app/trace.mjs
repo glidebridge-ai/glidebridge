@@ -1,11 +1,10 @@
 import {createHmac,randomBytes} from 'node:crypto';
-import {appendFileSync,closeSync,fstatSync,lstatSync,mkdirSync,openSync,unlinkSync} from 'node:fs';
+import {appendFileSync,closeSync,fstatSync,lstatSync,mkdirSync,openSync,renameSync,unlinkSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {safeText} from './history.mjs';
 import {effort} from './reasoning.mjs';
 
-const LIMIT=512*1024, RECORDS=200, TERMINAL_BYTES=1024, MINUTES=10*60_000, TEXT=8192, ITEMS=160;
-const endings=new Set(['user-stop','timeout','size-cap','event-cap','app-error','session-switch','app-quit','cleared']);
+const LIMIT=512*1024, TEXT=8192, ITEMS=160;
 const kinds=new Set(['chat','worker','summary','follow-up']);
 const roles=new Set(['assistant','user','developer','system']);
 const sensitive=/authorization|cookie|password|secret|token|credential|api.?key|(^|_)url$|(^|_)path$|base64|image|audio|video|file.?data|bytes/i;
@@ -18,6 +17,7 @@ const text=v=>typeof v==='string'?safeText(v.slice(0,64*1024)
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const slug=x=>typeof x==='string'&&/^[a-z][a-z0-9_.-]{0,59}$/i.test(x)?x:undefined;
 const metric=x=>Number.isSafeInteger(x)&&x>=0?x:x===null?null:undefined;
+const chatId=x=>typeof x==='string'&&/^[A-Za-z0-9-]{1,64}$/.test(x)?x:undefined;
 function safeDir(dir){
   return lstatSync(dir,{throwIfNoEntry:false})?.isDirectory()&&
     (dir===dirname(dir)||safeDir(dirname(dir)));
@@ -70,121 +70,110 @@ function compare(previous,current){
     toolsMatch:previous.tools===current.tools,instructionsMatch:previous.instructions===current.instructions};
 }
 
+// The request trace is one On/Off switch (preference `requestTrace`, main applies it). On records every
+// chat with redacted text until it is turned off, also after a restart; there is no timer and no event cap.
+// At LIMIT the file rolls to request-trace.previous.jsonl, like diagnostics. Only Clear trace deletes files.
 export class RequestTrace{
   constructor({dir,now=Date.now}={}){
     this.dir=dir?resolve(dir):null;
     this.now=now;
-    this.active=null;
-    this.clear(); // Never retain previous-process capture.
+    this.on=false;
+    this.failed=false;
+    // One HMAC key per app run, in memory only. Rows carry `period` (never the key): digests compare only within one period.
+    this.key=randomBytes(32);
+    this.period=randomBytes(4).toString('hex');
+    this.call=0;
+    this.previous=new Map(); // chat ID → its last main request, so `prefix` never compares two chats
   }
   get path(){return this.dir?join(this.dir,'request-trace.jsonl'):null;}
+  get previousPath(){return this.dir?join(this.dir,'request-trace.previous.jsonl'):null;}
+  files(){
+    const found=[];
+    try{if(this.dir&&safeDir(this.dir))for(const path of [this.previousPath,this.path]){
+      try{const st=safeFile(path);if(st)found.push({path,size:st.size});}catch{}
+    }}catch{}
+    return found;
+  }
+  // The newest file, for Show trace file.
+  file(){return this.files().at(-1)?.path??null;}
   status(){
-    if(this.deadline&&this.now()>=this.deadline)this.clear('timeout');
-    let hasFile=false;
-    try{hasFile=Boolean(this.dir&&safeDir(this.dir)&&safeFile(this.path));}catch{}
-    return {active:!!this.active,accepting:!!this.active&&!this.capped,mode:this.mode??null,endReason:this.endReason??null,endedAt:this.endedAt??null,expiresAt:this.deadline??null,capped:!!this.capped,hasFile,maxBytes:LIMIT,maxEvents:RECORDS};
+    const files=this.files();
+    return {on:this.on,hasFile:files.length>0,bytes:files.reduce((n,f)=>n+f.size,0),maxBytes:LIMIT,period:this.period,writeFailed:this.failed};
   }
-  start({mode='metadata',sessionId}={}){
-    if(!this.dir||!sessionId||!['metadata','detailed'].includes(mode))throw Error('Trace is unavailable');
-    const root=dirname(this.dir);
-    if(!safeDir(root))throw Error('Trace folder is unavailable');
-    if(!lstatSync(this.dir,{throwIfNoEntry:false}))mkdirSync(this.dir,{mode:0o700});
-    if(!safeDir(this.dir))throw Error('Trace folder is unsafe');
-    this.clear();
-    const state={mode,sessionId,key:randomBytes(32),expiresAt:this.now()+MINUTES,records:0,pending:0,id:0};
-    state.fd=openSync(this.path,'ax',0o600);
-    this.active=state;
-    this.mode=mode;
-    this.capped=false;
-    this.deadline=state.expiresAt;
-    this.timer=setTimeout(()=>this.clear('timeout'),MINUTES);
-    this.timer.unref?.();
+  set(on){
+    if(typeof on!=='boolean')throw Error('Invalid toggle.');
+    if(on===this.on)return this.status();
+    if(on){
+      if(!this.dir)throw Error('Trace is unavailable');
+      if(!safeDir(dirname(this.dir)))throw Error('Trace folder is unavailable');
+      if(!lstatSync(this.dir,{throwIfNoEntry:false}))mkdirSync(this.dir,{mode:0o700});
+      if(!safeDir(this.dir))throw Error('Trace folder is unsafe');
+      this.on=true;
+      this.write({event:'trace-start'});
+    }else{
+      this.write({event:'trace-end'});
+      this.on=false;
+    }
     return this.status();
   }
-  deactive(){
-    const active=this.active;
-    this.active=null;
-    active?.key.fill(0);
-    if(active)try{closeSync(active.fd);}catch{}
+  // Deletes both files. While On, recording goes on in a new file.
+  clear(){
+    this.previous.clear();
+    try{if(this.dir&&safeDir(this.dir))for(const path of [this.path,this.previousPath])
+      try{if(safeFile(path))unlinkSync(path);}catch{}}catch{}
+    if(this.on)this.write({event:'trace-start'});
+    return this.status();
   }
-  ending(reason){
-    this.endReason=endings.has(reason)?reason:'app-error';
-    this.endedAt=this.now();
-  }
-  stop(reason='user-stop'){
-    const state=this.active;
-    if(state){
-      this.ending(reason);
-      try{this.append(state,{event:'trace-end',reason:this.endReason},{ending:true});}catch{
-        this.ending('app-error');
+  // Never throws: a failed write is shown in the status and chat goes on.
+  write(row){
+    if(!this.on)return false;
+    try{
+      const encode=body=>JSON.stringify({at:new Date(this.now()).toISOString(),period:this.period,...body})+'\n';
+      let line=encode(row);
+      if(Buffer.byteLength(line)>96*1024){
+        const {input,tools,instructions,...small}=row;
+        line=encode({...small,inputOmitted:row.inputCount,toolDetailsOmitted:row.toolCount,
+          omitted:'oversized detail',instructions:instructions&&{chars:instructions.chars,digest:instructions.digest}});
       }
-      this.deactive();
-    }
-    return this.status();
-  }
-  clear(reason){
-    clearTimeout(this.timer);
-    this.deadline=null;
-    if(reason)this.ending(reason);
-    else {this.endReason=null;this.endedAt=null;}
-    this.mode=null;
-    this.capped=false;
-    this.deactive();
-    try{if(this.dir&&safeDir(this.dir)&&safeFile(this.path))unlinkSync(this.path);}catch{}
-    return this.status();
-  }
-  cap(state,reason){
-    this.capped=true;
-    this.ending(reason);
-    if(!state.pending)this.stop(reason);
-  }
-  append(state,row,{terminal=false,ending=false}={}){
-    if(this.active!==state||!this.status().active)return false;
-    if(!safeDir(this.dir))throw Error('Trace path is unavailable');
-    const f=safeFile(this.path), actual=fstatSync(state.fd);
-    if(!f||!actual.isFile()||actual.nlink!==1||actual.dev!==f.dev||actual.ino!==f.ino)
-      throw Error('Trace file changed');
-    if(!ending&&state.records+state.pending+(terminal?2:3)>RECORDS){
-      this.cap(state,'event-cap');return false;
-    }
-    const encode=body=>JSON.stringify({at:new Date(this.now()).toISOString(),...body})+'\n';
-    let line=encode(row);
-    if(Buffer.byteLength(line)>96*1024){
-      const {input,tools,instructions,...small}=row;
-      line=encode({...small,inputOmitted:row.inputCount,toolDetailsOmitted:row.toolCount,
-        omitted:'oversized detail',instructions:instructions&&{chars:instructions.chars,digest:instructions.digest}});
-    }
-    if(actual.size+Buffer.byteLength(line)+(ending?0:state.pending+(terminal?1:2))*TERMINAL_BYTES>LIMIT){
-      if(!ending)this.cap(state,'size-cap');return false;
-    }
-    appendFileSync(state.fd,line);
-    state.records++;
-    return true;
+      if(!safeDir(this.dir))throw Error('Trace path is unavailable');
+      let before=safeFile(this.path);
+      if(before&&before.size+Buffer.byteLength(line)>LIMIT){
+        if(safeFile(this.previousPath))unlinkSync(this.previousPath);
+        renameSync(this.path,this.previousPath);
+        before=undefined;
+      }
+      // A new file is created with `ax` (never through a link); an existing one must stay the same regular file.
+      const fd=openSync(this.path,before?'a':'ax',0o600);
+      try{
+        const actual=fstatSync(fd),named=safeFile(this.path);
+        if(!named||!actual.isFile()||actual.nlink!==1||actual.dev!==named.dev||actual.ino!==named.ino||
+          before&&(before.dev!==actual.dev||before.ino!==actual.ino))throw Error('Trace file changed');
+        appendFileSync(fd,line);
+      }finally{closeSync(fd);}
+      this.failed=false;
+      return true;
+    }catch{this.failed=true;return false;}
   }
   begin(payload,{sessionId,requestKind,route}={}){
     try{
-      if(!this.status().active||this.active.sessionId!==sessionId)return;
-      const state=this.active;
-      if(this.capped)return;
-      if(state.records+state.pending+3>RECORDS){this.cap(state,'event-cap');return;}
-      const call=++state.id, detailed=state.mode==='detailed';
-      const digest=(v)=>createHmac('sha256',state.key).update(v).digest('hex').slice(0,32);
+      if(!this.on)return;
+      const call=++this.call, chat=chatId(sessionId), key=this.key;
+      const digest=(v)=>createHmac('sha256',key).update(v).digest('hex').slice(0,32);
       const hashItem=(x)=>digest(JSON.stringify(x)??'null');
       const t=(v)=>typeof v==='string'?{chars:v.length,digest:digest(v),
-        ...(detailed?(v.trimStart().startsWith('UNTRUSTED_DATA')?{textOmitted:true}:{text:text(v)}):{})}:undefined;
+        ...(v.trimStart().startsWith('UNTRUSTED_DATA')?{textOmitted:true}:{text:text(v)})}:undefined;
       const link=v=>typeof v==='string'?digest(v):undefined;
       const part=p=>p?.type==='input_text'?{type:'input_text',text:t(p.text)}:
         p?.type==='input_image'?{type:'input_image',media:p.image_url?.startsWith?.('data:image/jpeg;')?'jpeg':'png',encodedChars:p.image_url?.length,digest:link(p.image_url)}:{type:'omitted'};
       const item=x=>x?.type==='function_call'?{
         type:'function_call',name:slug(x.name),namespace:x.namespace==='glidebridge'?x.namespace:undefined,
-        callIdDigest:link(x.call_id),argumentsDigest:link(x.arguments),
-        ...(detailed?{arguments:args(x.arguments)}:{})}:
+        callIdDigest:link(x.call_id),argumentsDigest:link(x.arguments),arguments:args(x.arguments)}:
         x?.type==='function_call_output'?{type:'function_call_output',callIdDigest:link(x.call_id),
           output:{chars:typeof x.output==='string'?x.output.length:undefined,digest:link(x.output),textOmitted:true}}:
         {role:roles.has(x?.role)?x.role:undefined,content:typeof x?.content==='string'?t(x.content):
           Array.isArray(x?.content)?x.content.slice(0,8).map(part):undefined};
       const fn=x=>({name:slug(x?.name),digest:hashItem(x),strict:typeof x?.strict==='boolean'?x.strict:undefined,
-        ...(detailed?{description:text(x?.description),parameters:redactArgs(x?.parameters)}:{})});
+        description:text(x?.description),parameters:redactArgs(x?.parameters)});
       const input=Array.isArray(payload.input)?payload.input:[];
       const tools=Array.isArray(payload.tools)?payload.tools:[];
       const indices=(n,max)=>n<=max?Array.from({length:n},(_,i)=>i):
@@ -195,8 +184,8 @@ export class RequestTrace{
         {call,length:input.length,items:lookup,route,model:payload.model,tools:hashItem(tools),
           instructions:hashItem(payload.instructions)}:null;
       const detail=indices(input.length,ITEMS);
-      const written=this.append(state,{event:'request',call,route:['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','offline'].includes(route)?route:undefined,requestKind:kinds.has(requestKind)?requestKind:undefined,
-        prefix:baseline?compare(state.previous,baseline):undefined,
+      const written=this.write({event:'request',call,chat,route:['siwc-http-v1','openai-chat-v1','openai-responses-v1','anthropic-messages-v1','offline'].includes(route)?route:undefined,requestKind:kinds.has(requestKind)?requestKind:undefined,
+        prefix:baseline?compare(this.previous.get(chat??''),baseline):undefined,
         model:slug(payload.model),options:{reasoning:effort(payload.reasoning?.effort),stream:typeof payload.stream==='boolean'?payload.stream:undefined,
           store:typeof payload.store==='boolean'?payload.store:undefined,
           toolChoiceDigest:Object.hasOwn(payload,'tool_choice')?hashItem(payload.tool_choice):undefined,
@@ -208,17 +197,14 @@ export class RequestTrace{
         toolCount:tools.length,tools:tools.slice(0,16).map(x=>({type:['web_search','web_search_preview','namespace'].includes(x?.type)?x.type:undefined,namespace:x?.name==='glidebridge'?x.name:undefined,
           digest:hashItem(x),tools:Array.isArray(x?.tools)?x.tools.slice(0,64).map(fn):undefined}))});
       if(!written)return;
-      if(baseline)state.previous=baseline;
-      state.pending++;
+      if(baseline)this.previous.set(chat??'',baseline);
       let done=false;
+      // The completion may land in the next file after a roll; `call` pairs it. Nothing is written while Off.
       return (value,ok=true)=>{
         if(done)return;
         done=true;
-        state.pending--;
-        try{this.append(state,{event:ok?'completed':'failed',call,usage:usage(value)},{terminal:true});
-          if(this.active===state&&this.capped&&!state.pending)this.stop(this.endReason);
-        }catch{if(this.active===state)this.stop('app-error');}
+        this.write({event:ok?'completed':'failed',call,usage:usage(value)});
       };
-    }catch{if(this.active)this.stop('app-error');}
+    }catch{this.failed=true;}
   }
 }

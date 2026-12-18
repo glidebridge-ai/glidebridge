@@ -337,29 +337,9 @@
                 <h3>Request trace</h3>
                 <span id="traceStatus" role="status">Off</span>
               </div>
-              <p id="traceLocation">Saved in Glidebridge’s local app-data folder. The trace is never sent automatically.</p>
-              <p id="traceLimits">Recording stops automatically at its time or size limit.</p>
-              <p id="traceEnded" hidden></p>
-              <p id="traceExpiry" hidden></p>
-              <p id="traceFileState" hidden>Clear the saved file before starting a new trace.</p>
-              <form id="traceForm">
-                <label for="traceMode">What to record</label>
-                <select id="traceMode">
-                  <option value="metadata" selected>Metadata only</option>
-                  <option value="detailed">Detailed text (redacted)</option>
-                </select>
-                <p id="traceModeHelp">Records event names, timing, and usage counts without chat or tool text.</p>
-                <div id="traceWarning" hidden>
-                  <p>Redaction may miss private information. A detailed trace may contain chats, skill instructions, file paths, and tool arguments. Tool outputs are summarized, but their contents can still appear elsewhere in a request. Review the file before sharing.</p>
-                  <label for="traceAcknowledge">
-                    <input id="traceAcknowledge" type="checkbox">
-                    <span>I understand the detailed trace can contain sensitive text.</span>
-                  </label>
-                </div>
-                <button id="traceStart" class="primary" type="submit">Start recording</button>
-              </form>
+              <label class="row" for="traceOn">Record request trace <input type="checkbox" id="traceOn" aria-describedby="traceHelp"></label>
+              <p id="traceHelp">Off by default. When on, Glidebridge writes every model request of all chats to a local file: the chat text and tool arguments (keys and paths are hidden, best effort), the tool list and the token usage. It keeps recording, also after a restart, until you turn it off. At 512 KB the file becomes the previous file, so about 1 MB is kept. The files stay until you choose Clear trace. Nothing is sent automatically. Check the file before you share it.</p>
               <div class="buttonGroup" id="traceActions">
-                <button id="traceStop" hidden>Stop recording</button>
                 <button id="traceOpen">Show trace file</button>
                 <button id="traceClear" class="danger">Clear trace…</button>
               </div>

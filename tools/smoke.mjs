@@ -430,12 +430,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await tab('privacy');
   assert.equal(await sections(),'sec-privacy');
   await click('openLog');
-  await until(()=>run('document.querySelector("#traceMode")?.value==="metadata"&&!document.querySelector("#traceStart").disabled'),'trace defaults off and metadata-only');
-  await run('(()=>{const m=document.querySelector("#traceMode");m.value="detailed";m.dispatchEvent(new Event("change",{bubbles:true}));})()');
-  assert.equal(await run('document.querySelector("#traceStart").disabled'),true);
-  await run('(()=>{const m=document.querySelector("#traceMode");m.value="metadata";m.dispatchEvent(new Event("change",{bubbles:true}));})()');
-  await click('traceStart');
-  await until(()=>agent.snapshot().trace.active,'local tracing starts only after user action');
+  await until(()=>run('document.querySelector("#traceStatus").textContent==="Off"&&!document.querySelector("#traceOn").checked&&document.querySelector("#traceOpen").disabled'),'trace defaults off');
+  await queryClick('#traceOn');
+  await until(()=>agent.snapshot().trace.on,'local tracing starts only after user action');
+  assert.equal(JSON.parse(readFileSync(agent.settingsPath,'utf8')).requestTrace,true);
+  await until(()=>run('document.querySelector("#traceStatus").textContent.startsWith("On — recording all chats")'),'trace switch shows On');
   await screen('trace');
   assert.match(readFileSync(join(dir,'diagnostics.jsonl'),'utf8'),/app-start/);
   await screen('prefs-privacy');
@@ -454,20 +453,23 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(agent.history.current.events.find(e=>e.role==='user')?.attachments?.[0].name,'sample-note.md');
   await click('preferences');
   await tab('privacy');
-  await click('traceStop');
-  await until(()=>!agent.snapshot().trace.active&&agent.snapshot().trace.hasFile&&agent.snapshot().trace.endReason==='user-stop','trace stops with local file retained');
+  await queryClick('#traceOn');
+  await until(()=>!agent.snapshot().trace.on&&agent.snapshot().trace.hasFile,'trace off keeps the local file');
+  assert.equal('requestTrace' in JSON.parse(readFileSync(agent.settingsPath,'utf8')),false);
   const traces=readFileSync(join(dir,'temporary-trace','request-trace.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
-  assert.ok(traces.some(r=>r.event==='request'&&r.route==='offline'));
+  assert.ok(traces.some(r=>r.event==='request'&&r.route==='offline'&&r.chat===agent.sessionId),'request rows carry the chat ID');
   assert.ok(traces.some(r=>r.event==='request'&&r.prefix?.sharedItems>=2));
   assert.ok(traces.some(r=>r.event==='completed'));
-  assert.ok(traces.some(r=>r.event==='trace-end'));
-  assert.doesNotMatch(JSON.stringify(traces),/Delegate a file review|Format a sample note/);
+  assert.equal(traces[0].event,'trace-start');assert.equal(traces.at(-1).event,'trace-end');
+  assert.ok(traces.every(r=>r.period===traces[0].period));
+  assert.match(JSON.stringify(traces),/Delegate a file review/,'On records the redacted chat text');
   await click('traceOpen');
   await until(()=>run('!document.querySelector("#traceClear").disabled'),'trace file action idle');
   await click('traceClear');
   await until(()=>run('!document.querySelector("#traceConfirmDelete").closest("#traceClearConfirm").hidden'),'explicit trace deletion confirmation');
   await click('traceConfirmDelete');
   await until(()=>!agent.snapshot().trace.hasFile,'trace cleared locally');
+  assert.equal(existsSync(join(dir,'temporary-trace','request-trace.jsonl')),false);
   await click('close');
 
   await ask('Inspect the default local folder without changing files.');
@@ -688,5 +690,5 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   if(await run('document.querySelector("#panel").open'))await click('close');
   await click('activity');
   await screen('usage');
-  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, direct dictation, hands-free widget Stop/Restore, Live disclosure/widget/transcript/Stop, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in temporary trace. Captures: '+dir);
+  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, direct dictation, hands-free widget Stop/Restore, Live disclosure/widget/transcript/Stop, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in request trace switch. Captures: '+dir);
 }

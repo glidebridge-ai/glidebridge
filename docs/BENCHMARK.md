@@ -249,5 +249,5 @@ Measure last spoken word → final text → first visible action → verified ou
 
 - Try sign-in cancellation, refusal, successful sharing, model selection, a streamed answer and sign-out. Check hosted search (on by default; a refusal is retried once without it and remembered for the chat and model) and citations on an eligible account. Compare reported usage fields with [trace instructions](WORKFLOWS.md); missing does not mean zero.
 - Check mixed-DPI displays, a crop and a moved window. The assistant and widget should be masked and non-actionable. Verify no broader frame is uploaded during recovery. Test a disposable local board without replaying moves.
-- Test new, renamed, switched, migrated and cleared chats. Verify attachments, worker results and encrypted image retention stay in the intended chat. Clearing a chat must not erase originals. Check log rotation and trace expiry/clearing before sharing any redacted excerpts.
+- Test new, renamed, switched, migrated and cleared chats. Verify attachments, worker results and encrypted image retention stay in the intended chat. Clearing a chat must not erase originals. Check log rotation, trace rolling and **Clear trace** before sharing any redacted excerpts.
 - Verify shortcut conflict reporting, application restart, disconnect, uninstall and reinstall. AppData remains after uninstall. Back it up first.
