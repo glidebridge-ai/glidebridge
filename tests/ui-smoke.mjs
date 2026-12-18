@@ -66,6 +66,7 @@ try {
 
           case 'compact':update({compact:payload.on});break;
           case 'renameSession':update({sessions:state.sessions.map(s=>s.id===payload.id?{...s,label:payload.label}:s)});break;
+          case 'copyChatId':return {copied:true};
           case 'setStopHotkey': {
             const requested = payload.accelerator;
             const stopHotkey = {requested,effective:requested==='F9'?'Ctrl+Alt+Backspace':requested,registered:true};
