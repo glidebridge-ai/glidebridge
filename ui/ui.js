@@ -24,9 +24,8 @@ let sessionSignature = '';
 let previewSequence = 0;
 let usageTimer;
 let traceTimer;
-let lastTraceDeadline = null;
 let traceRefreshAt = 0;
-const traceOps = ['traceStart','traceStop','traceClear','traceOpen'];
+const traceOps = ['traceSet','traceClear','traceOpen'];
 const drafts = new Map();
 const draftVoiceSources = new Map();
 let dictatedFragments = [];
@@ -343,55 +342,24 @@ async function loadVoiceLanguages() {
 }
 function setTraceStatus(result) {
   const detail = result?.trace || result;
-  if (detail && typeof detail.active === 'boolean') state.trace = detail;
+  if (detail && typeof detail.on === 'boolean') state.trace = detail;
 }
-const traceEndLabels = {
-  'user-stop':'Stopped by you', timeout:'Time limit reached', 'size-cap':'Size limit reached',
-  'event-cap':'Event limit reached', 'app-error':'Stopped after an error',
-  'session-switch':'Cleared when changing chats', 'app-quit':'Cleared when closing Glidebridge', cleared:'Trace deleted'
-};
+// Request trace: one On/Off switch (main records all chats while on; the files stay until Clear trace).
 function renderTrace() {
   const trace = state?.trace;
-  const isActive = Boolean(trace?.active);
+  const on = trace?.on === true;
   const hasFile = trace?.hasFile === true;
-  const expiry = typeof trace?.expiresAt === 'number' ? trace.expiresAt : Date.parse(trace?.expiresAt || '');
-  if (Number.isFinite(expiry)) lastTraceDeadline = expiry;
-  if (!hasFile) lastTraceDeadline = null;
-  const recordingMode = trace?.mode === 'detailed' ? 'Detailed text' : 'Metadata only';
-  const detailed = $('traceMode').value === 'detailed';
   const pendingAction = traceOps.some(key => pending.has(key));
-  setText('traceStatus',pendingAction ? 'Updating…' : trace?.capped ? 'Limit reached · File saved' :
-    isActive ? 'Recording · ' + recordingMode : hasFile ? 'Off · File saved' : 'Off');
-  $('traceStatus').classList.toggle('traceActive',isActive && trace?.accepting !== false);
-  const endedAt = Number.isFinite(trace?.endedAt) ? new Date(trace.endedAt) : null;
-  const endLabel = traceEndLabels[trace?.endReason];
-  const endedText = endLabel && endedAt ? endLabel + ' · ' + endedAt.toLocaleString('en-US',{
-    month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'
-  }) : endLabel || '';
-  setText('traceEnded',endedText);
-  show('traceEnded',Boolean(endedText));
-  const maxBytes = Number.isFinite(trace?.maxBytes) ? trace.maxBytes : 512 * 1024;
-  const maxEvents = Number.isFinite(trace?.maxEvents) ? trace.maxEvents : 200;
-  setText('traceLimits','Up to 10 minutes, ' + bytesLabel(maxBytes) + ' or ' + formatNumber(maxEvents) +
-    ' events. The file is removed at expiry, on chat change, or when Glidebridge exits normally. After a crash, relaunch to clear it.');
-  const secondsLeft = lastTraceDeadline == null ? null : Math.max(0, Math.ceil((lastTraceDeadline - Date.now()) / 1000));
-  const minutes = secondsLeft == null ? '' : Math.floor(secondsLeft / 60) + ':' + String(secondsLeft % 60).padStart(2,'0');
-  setText('traceExpiry',!hasFile || !minutes ? '' : secondsLeft <= 0 ? 'Trace window ended. Clear the file if it is still shown.' : 'Time until file is deleted: ' + minutes);
-  show('traceExpiry',hasFile && Boolean(minutes));
-  show('traceForm',!isActive && !hasFile);
-  show('traceFileState',hasFile && !isActive);
-  show('traceWarning',detailed);
-  setText('traceModeHelp', detailed ? 'Records redacted text and tool arguments.' :
-    'Records request metadata such as timing and usage, not chat or tool text.');
-  $('traceMode').disabled = pendingAction;
-  $('traceAcknowledge').disabled = pendingAction;
-  $('traceStart').disabled = isActive || hasFile || pendingAction || (detailed && !$('traceAcknowledge').checked);
-  show('traceStop',isActive);
-  $('traceStop').disabled = !isActive || pendingAction;
+  const size = hasFile && Number.isFinite(trace?.bytes) ? ' · ' + bytesLabel(trace.bytes) : '';
+  setText('traceStatus',pendingAction ? 'Updating…' :
+    (on ? 'On — recording all chats' : 'Off') + size + (on && trace?.writeFailed ? ' · Last write failed' : ''));
+  $('traceStatus').classList.toggle('traceActive',on);
+  if (!pendingAction) $('traceOn').checked = on;
+  $('traceOn').disabled = pendingAction;
   $('traceOpen').disabled = !hasFile || pendingAction;
-  $('traceClear').disabled = !hasFile || isActive || pendingAction;
-  $('traceConfirmDelete').disabled = !hasFile || isActive || pendingAction;
-  if (!hasFile || isActive) show('traceClearConfirm',false);
+  $('traceClear').disabled = !hasFile || pendingAction;
+  $('traceConfirmDelete').disabled = !hasFile || pendingAction;
+  if (!hasFile) show('traceClearConfirm',false);
 }
 async function refreshTrace(force = false) {
   if (!panel.open || activePanel !== 'settings') return;
@@ -2803,8 +2771,6 @@ function openPanel(name, section) {
   clearInterval(usageTimer);
   clearInterval(traceTimer);
   if (name === 'settings') {
-    $('traceMode').value = 'metadata';
-    $('traceAcknowledge').checked = false;
     show('traceClearConfirm',false);
     renderTrace();
     void refreshTrace(true);
@@ -3088,25 +3054,11 @@ $('allowCapture').onchange = async () => {
   const on = $('allowCapture').checked;
   if (!(await call('setAllowCapture',{on}))) $('allowCapture').checked = state?.allowCapture === true;
 };
-$('traceMode').onchange = () => {
-  $('traceAcknowledge').checked = false;
+$('traceOn').onchange = async () => {
+  const on = $('traceOn').checked;
+  if (!(await call('traceSet',{on},setTraceStatus))) $('traceOn').checked = state?.trace?.on === true;
   renderTrace();
 };
-$('traceAcknowledge').onchange = renderTrace;
-$('traceForm').onsubmit = async event => {
-  event.preventDefault();
-  if ($('traceStart').disabled) return;
-  const mode = $('traceMode').value === 'detailed' ? 'detailed' : 'metadata';
-  const acknowledged = mode === 'detailed' && $('traceAcknowledge').checked;
-  if (mode === 'detailed' && !acknowledged) return;
-  if (await call('traceStart',{mode,acknowledged},setTraceStatus)) {
-    $('traceAcknowledge').checked = false;
-    $('traceMode').value = 'metadata';
-    renderTrace();
-    if (state.trace?.active && activePanel === 'settings') $('traceStop').focus();
-  }
-};
-$('traceStop').onclick = () => call('traceStop',undefined,setTraceStatus);
 $('traceOpen').onclick = () => call('traceOpen',undefined,setTraceStatus);
 $('traceClear').onclick = () => {
   show('traceClearConfirm',true);
@@ -3119,7 +3071,7 @@ $('traceCancelClear').onclick = () => {
 $('traceConfirmDelete').onclick = async () => {
   if (await call('traceClear',{confirmed:true},setTraceStatus)) {
     show('traceClearConfirm',false);
-    if (!state.trace?.hasFile && activePanel === 'settings') $('traceMode').focus();
+    if (!state.trace?.hasFile && activePanel === 'settings') $('traceOn').focus();
   }
 };
 $('openLog').onclick = () => call('openLog');

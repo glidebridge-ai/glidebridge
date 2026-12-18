@@ -245,6 +245,8 @@ export class Assistant {
     this.state.streamSteps=pref.streamSteps===true;
     // Screenshots of Glidebridge (General): off unless preferences.json says exactly true. Main applies it to its windows.
     this.state.allowCapture=pref.allowCapture===true;
+    // Request trace (Privacy & diagnostics): off unless preferences.json says exactly true. Main applies it to the one RequestTrace.
+    this.state.requestTrace=pref.requestTrace===true;
     // The chosen speech engine: 'whisper' (Whisper base on this PC, the default), 'whisper:large-v3-turbo' (the opt-in download) or a speech-to-text model of a server ('serverId/model').
     // An old speech server id (before Phase 2) is read through the one-time migration map (app/stt.mjs renamed); the new reference is saved at the next change.
     const sttPref=pref.sttProvider===TURBO_ID||typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}(\/[\x21-\x7e]{1,200})?$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
@@ -326,7 +328,7 @@ export class Assistant {
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined,livePrefs=this.state.livePrefs;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,allowCapture:this.state.allowCapture||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,allowCapture:this.state.allowCapture||undefined,requestTrace:this.state.requestTrace||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
       live:livePrefs.provider||livePrefs.echo!=='speakers'||livePrefs.limitMin!==10?livePrefs:undefined,
       picker:this.state.picker.hidden.length||this.state.picker.models.length||this.state.picker.recent.length?this.state.picker:undefined});
   }
@@ -459,6 +461,11 @@ export class Assistant {
     this.state.allowCapture=on;this.persist();
     this.onAllowCapture?.(on);
     this.push();
+  }
+  // Record request trace (Privacy & diagnostics); stored only when on. Main turns the trace on or off first.
+  setRequestTrace(on){
+    requireThat(typeof on==='boolean','Invalid toggle.');
+    this.state.requestTrace=on;this.persist();this.push();
   }
   // Starts the speech helper early so the first reply has no PowerShell start delay. Never throws.
   openSpeech(){

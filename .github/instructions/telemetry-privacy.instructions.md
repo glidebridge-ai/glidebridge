@@ -6,7 +6,7 @@ applyTo: "app/{diag,trace,usage,turn-timing,managed-root}.mjs"
 
 ## TL;DR
 Local-only records: diagnostics, the opt-in request trace, the usage ledger, turn timing and profile folders.
-- Diagnostics and usage rows keep only allowlisted counts, times and codes: never text, audio, keys, addresses or paths. The opt-in trace adds redacted text only in `detailed` mode.
+- Diagnostics and usage rows keep only allowlisted counts, times and codes: never text, audio, keys, addresses or paths. The opt-in request trace (one On/Off switch) also keeps redacted chat text and tool arguments.
 - Diagnostics and trace must never break chat: errors are swallowed.
 - A new stage or route needs a code change in the allowlist, plus a test that sends junk and checks it is dropped.
 - **Open the full file when:** adding a diag stage, field or trace route, or touching profile paths or `managedRoot`.
@@ -20,8 +20,8 @@ Five small modules: three keep local records (`Diagnostics`, `RequestTrace`, `Us
 | Which stages, codes and fields are allowed? | `app/diag.mjs` (`stages`, `codes`, `routes`, `requestKinds`) |
 | How is a stage's extra data filtered? | `app/diag.mjs` (`voiceStat` (with `model` `base`/`large-v3-turbo`), `downloadStat` (stage `model-download`: `phase` and `code` only), `sttStat`, `captureStat`, `streamStat`, `liveStat`, `checkStat`, `voiceTurn`, `providerUsage`) |
 | Rotation and unsafe-path rules | `app/diag.mjs` (`Diagnostics`, `dirSafe`, `file`) |
-| Opt-in request trace | `app/trace.mjs` (`RequestTrace`, `endings`, `kinds`, `sensitive`) |
-| Trace start, stop, clear from the UI | `app/main.mjs` (`traceStart`, `traceStop`, `traceClear`, `traceOpen`) |
+| Opt-in request trace | `app/trace.mjs` (`RequestTrace`, `kinds`, `sensitive`, `chatId`) |
+| Trace switch, clear, show from the UI | `app/main.mjs` (`traceSet`, `traceClear`, `traceOpen`); preference `requestTrace` in `app/engine.mjs` (`setRequestTrace`) |
 | Token ledger | `app/usage.mjs` (`UsageLedger`, `usageFieldStatus`) |
 | Per-turn timing | `app/turn-timing.mjs` (`TurnTiming`) |
 | Profile folder and safe roots | `app/main.mjs` (`base`, `smoke`, `demo`), `app/managed-root.mjs` (`managedRoot`) |
@@ -31,7 +31,7 @@ Five small modules: three keep local records (`Diagnostics`, `RequestTrace`, `Us
 ## Architecture
 **Diagnostics.** When the main window is created, `app/main.mjs` creates `new Diagnostics({dir:base})` and records `app-start`. Callers use `diagnostics.record({stage,...})`. One JSON line per call is appended to diagnostics.jsonl. When the next line would pass `maxBytes` (default 128 KB, allowed range 180 B to 1 MB), the file is renamed to diagnostics.previous.jsonl. Only two files exist. Every line has `at` and `stage`. An unknown stage is written as `unknown`. Only allowlisted `code`, `retryable`, `status` (100–599) and per-stage fields are kept. Values are range-checked integers or fixed word sets. `record` ignores every error.
 
-**Request trace.** `RequestTrace` is off by default. Modes: `metadata` or `detailed`. It is tied to one chat (`sessionId`), lasts 10 minutes, and has caps on records (200) and size (512 KB). The file is request-trace.jsonl in the temporary-trace folder under the profile. It is deleted at construction, on clear, on a chat switch (`trace.clear('session-switch')`) and at quit (`app-quit`). `start` opens the file with `ax`, so it never overwrites. Text is hashed with a per-capture random key (HMAC). `metadata` stores only length and digest. `detailed` adds redacted text, and drops anything that starts with `UNTRUSTED_DATA`. The `sensitive` pattern hides keys by name. `begin()` returns a finish callback that writes `completed` or `failed` with usage numbers. The trace never records Live.
+**Request trace.** `RequestTrace` is one On/Off switch, off by default. The preference `requestTrace` (exactly `true`, stored only when on) is read by the engine; main applies it at start (`trace.set(assistant.state.requestTrace)` after `protectWindows()`) and on the `traceSet` request. On records every chat with no timer and no event cap, also after a restart; a renderer crash does not change it. Every `request` row has `chat` (the session UUID from `begin(...,{sessionId})`, as copied by **Copy chat ID**) and a monotonic `call`; `completed`/`failed` rows pair by `call` and are not written while Off. The file is request-trace.jsonl in the temporary-trace folder under the profile. At `LIMIT` (512 KB) it is renamed to request-trace.previous.jsonl (the old previous file is deleted), like diagnostics. Nothing deletes the files except `clear()` (Clear trace, confirmed), which deletes both; Off, chat changes, start and quit keep them. `write()` checks the folder and file with `safeDir`/`safeFile`, creates a new file with `ax` (mode `0o600`), and refuses an existing file whose `fstat` dev/ino differs from `lstat`; it never throws (`writeFailed` in the status). Text is hashed with one random HMAC key per app run (memory only); each row has a short random `period` (never the key) and a `trace-start` row is written when recording starts, so digests compare only within one period. `prefix` keeps one baseline per chat (`previous` Map). Text is redacted (`text`, `redactArgs`, `sensitive`), and anything that starts with `UNTRUSTED_DATA` is dropped. The trace never records Live.
 
 **Usage ledger.** `UsageLedger` writes usage.json in the active chat folder (`store.activeRoot`). It stores only numbers, times and SHA-256 digests of session, request and message IDs. A missing value means unknown, never zero. It keeps a rolling hour of at most 4096 events, plus replay protection by digest. Writes are atomic (`atomic` from `app/history.mjs`).
 
@@ -62,7 +62,7 @@ Diagnostics are written to diagnostics.jsonl in the profile folder (`new Diagnos
 ## How to add a trace route
 1. Add the route string to the inline list in `RequestTrace.begin` (`app/trace.mjs`). Add it to `routes` in `app/diag.mjs` too if usage rows need it.
 2. The adapter must call `onTraceRequest` with a Responses-shaped payload (`model`, `input`, `tools`, `instructions`, `stream`, `reasoning`) and call the returned finish function. Examples: `app/providers/chat-completions.mjs`, `app/providers/openai-responses.mjs`, `app/providers/anthropic.mjs`. `app/providers/router.mjs` passes `route` and `traceSessionId`.
-3. Slugs (`model`, tool `name`) must match the `slug` pattern, or they are dropped. Update `tests/trace.test.mjs` (privacy, caps, redirected-file tests).
+3. Slugs (`model`, tool `name`) must match the `slug` pattern, or they are dropped. Update `tests/trace.test.mjs` (redaction, rolling, redirected-file tests).
 4. Live routes are not traced.
 
 ## Integration Points
@@ -77,11 +77,11 @@ Diagnostics are written to diagnostics.jsonl in the profile folder (`new Diagnos
 
 ## Important Notes
 - `docs/ENGINEERING.md` lists three trace routes. The code also allows `siwc-http-v1` and `offline`. Trust the code.
-- The `trace` UI actions in `app/main.mjs` need confirmation to clear and refuse to start while an old file exists.
+- The `trace` UI actions in `app/main.mjs` need confirmation to clear (`traceClear` with `confirmed:true`). They are not on the widget or device-check allowlists.
 - A failure must never retry on another engine or change app behavior because of a log write.
 
 ## See Also
 [Root map](../copilot-instructions.md), [model-providers](model-providers.instructions.md), [voice-speech](voice-speech.instructions.md), [live-mode](live-mode.instructions.md), [agent-loop](agent-loop.instructions.md), [renderer-ipc](renderer-ipc.instructions.md), [testing-demo](testing-demo.instructions.md), [desktop-actions](desktop-actions.instructions.md), [native-helpers](native-helpers.instructions.md), [release-packaging](release-packaging.instructions.md).
 
 ## Version Notes
-Verified at commit `8c5840f`. Re-check: stage, code and route sets (`app/diag.mjs`), the trace route list (`RequestTrace.begin`), limits (`LIMIT`, `RECORDS`, `MINUTES` in `app/trace.mjs`; `LIMIT` in `app/usage.mjs`), and profile names (`app/main.mjs`, `base`).
+Verified at commit `8c5840f`. Re-check: stage, code and route sets (`app/diag.mjs`), the trace route list (`RequestTrace.begin`), limits (`LIMIT` in `app/trace.mjs`; `LIMIT` in `app/usage.mjs`), and profile names (`app/main.mjs`, `base`).

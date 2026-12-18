@@ -30,9 +30,11 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 **Chat and display**
 - Diagrams (Mermaid) are drawn in replies. Tables and links in replies look better.
 - **Allow screenshots of Glidebridge** setting (off by default).
+- **Copy chat ID** in the Chats drawer copies the ID of the open chat, so you can name the chat when you report a problem.
 
 **Diagnostics and docs**
 - Live writes debug counts and server error names (names only, no content) to the local diagnostics.
+- The request trace is now one **Record request trace** On/Off switch. On records every chat (redacted text included) with no time limit, also after a restart. Each request row has the chat ID. The file rolls at 512 KB to one previous file, and the files stay until **Clear trace**.
 - New guide `docs/MODELS.md` (model types), "Add models" recipes in the README, and these release notes.
 
 **Build**

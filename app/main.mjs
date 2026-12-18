@@ -342,7 +342,6 @@ async function transition(name,id){
     if(name==='newSession'){store.create();diagnostics.record({stage:'session-create'});}
     else if(name==='clearSession'){store.reset();diagnostics.record({stage:'session-reset'});}
     else {store.switch(id);diagnostics.record({stage:'session-switch'});}
-    trace.clear('session-switch'); // A capture never follows the user into another chat.
     const next=newAssistant();
     Object.assign(next.state,{connected:current.state.connected,models:current.state.models,
       usage:null,displays:current.state.displays,
@@ -557,25 +556,21 @@ async function request(name,p={}) {
     case 'reasoning':return assistant.setReasoning(p.model,p.level);
     case 'settings':return assistant.settings(p);
     case 'traceStatus':return trace.status();
-    case 'traceStart':{
-      if(!['metadata','detailed'].includes(p.mode))throw Error('Choose a trace mode.');
-      if(p.mode==='detailed'&&p.acknowledged!==true)throw Error('Confirm the privacy notice before recording detailed text.');
-      if(trace.status().hasFile)throw Error('Clear the previous trace before starting a new one.');
-      const status=trace.start({mode:p.mode,sessionId:store.activeId});
-      assistant.push();return status;
-    }
-    case 'traceStop':{
-      const status=trace.stop();assistant.push();return status;
+    case 'traceSet':{
+      // One switch: On records all chats until turned off (saved as requestTrace); Off keeps the files until Clear trace.
+      if(typeof p.on!=='boolean')throw Error('Invalid toggle.');
+      trace.set(p.on);assistant.setRequestTrace(p.on);return trace.status();
     }
     case 'traceClear':{
-      if(trace.status().active)throw Error('Stop capture before clearing its file.');
       if(p.confirmed!==true)throw Error('Confirm deletion of the local trace.');
       const status=trace.clear();assistant.push();return status;
     }
-    case 'traceOpen':
-      if(!trace.status().hasFile)throw Error('There is no local trace file yet.');
-      if(!smoke)shell.showItemInFolder(trace.path);
+    case 'traceOpen':{
+      const file=trace.file();
+      if(!file)throw Error('There is no local trace file yet.');
+      if(!smoke)shell.showItemInFolder(file);
       return trace.status();
+    }
     case 'openLog': {
       if(smoke)return {opened:false,fixture:true};
       shell.showItemInFolder(diagnostics.path);
@@ -605,7 +600,7 @@ async function boot(){
   });
   if(smoke)console.log('Created the main window');
   secureWindow(w);
-  w.webContents.on('render-process-gone',()=>{trace?.stop('app-error');stop({restore:false});app.quit();});
+  w.webContents.on('render-process-gone',()=>{stop({restore:false});app.quit();});
   w.on('close',()=>{stop({restore:false});});
   // During hands-free the widget is the Stop surface, so minimizing the main window keeps listening.
   w.on('minimize',()=>{if(widgetRef||widgetStarting)return;if(deviceCheck?.active||assistant?.state.voice!=='off'||assistant?.main&&assistant?.model?.images)stop();});
@@ -659,6 +654,8 @@ async function boot(){
   assistant=newAssistant();
   // The main window was protected before the preferences were read; apply the saved choice now.
   protectWindows();
+  // A saved On switch goes on recording after a restart (a new key period). A refused folder leaves it off for this run.
+  try{trace.set(assistant.state.requestTrace);}catch{diagnostics.record({stage:'app-error'});}
   // Rehearsal never uses the assistant's native action anchor, selected
   // model, sign-in, draft or chat. The fixed probe has no output pixels.
   const probeWindows=demo?null:new Windows({nativeDir});
@@ -721,7 +718,7 @@ app.on('before-quit',()=>{
   // Synchronous: the app may exit before an async restore finishes. Only runs when the marker exists.
   if(!demo)try{new Windows({nativeDir,cursorMarker}).restoreCursorSync();}catch{/* the marker stays; the next start retries */}
   desktopHost?.close();
-  diagrams?.close();trace?.clear('app-quit');
+  diagrams?.close();
 });
 app.on('will-quit',()=>globalShortcut.unregisterAll());
 if(!smoke&&!app.requestSingleInstanceLock())app.quit();

@@ -31,7 +31,7 @@ try {
         {id:'s-1',label:'Internal screen',width:1920,height:1080,primary:true},
         {id:'s-2',label:'Studio ultrawide',width:3440,height:1440,primary:false},
       ],
-      stopHotkey:{requested:'Ctrl+Alt+Backspace',effective:'Ctrl+Alt+Backspace',registered:true}, voice:'off', voiceLanguage:'auto', voiceLanguages:null, trace:{active:false,mode:null,expiresAt:null,hasFile:false,maxBytes:524288,maxEvents:200}, steering:false, attachments:[], skillsFolder:null, skillChips:[], skills:[
+      stopHotkey:{requested:'Ctrl+Alt+Backspace',effective:'Ctrl+Alt+Backspace',registered:true}, voice:'off', voiceLanguage:'auto', voiceLanguages:null, trace:{on:false,hasFile:false,bytes:0,maxBytes:524288}, steering:false, attachments:[], skillsFolder:null, skillChips:[], skills:[
         {id:'report',name:'file-review',description:'Summarize the attached source.',scope:'project'},
         {id:'calendar',name:'meeting-notes',description:'Extract decisions and owners.',scope:'user'}
       ]
@@ -79,16 +79,14 @@ try {
             break;
           case 'removeFile':update({attachments:state.attachments.filter(a=>a.id!==payload.id)});break;
           case 'traceStatus': return structuredClone(state.trace);
-          case 'traceStart':
-            assertLocal(payload.mode==='metadata' || (payload.mode==='detailed' && payload.acknowledged===true));
-            update({trace:{...state.trace,active:true,hasFile:true,mode:payload.mode,expiresAt:Date.now()+600000}});
+          case 'traceSet':
+            assertLocal(typeof payload.on==='boolean');
+            update({trace:{...state.trace,on:payload.on,hasFile:state.trace.hasFile||payload.on,bytes:payload.on?2048:state.trace.bytes}});
             return structuredClone(state.trace);
-          case 'traceStop':
-            update({trace:{...state.trace,active:false,mode:null,endReason:'user-stop',endedAt:Date.now()}});return structuredClone(state.trace);
           case 'traceOpen':return structuredClone(state.trace);
           case 'traceClear':
-            assertLocal(payload.confirmed===true && !state.trace.active);
-            update({trace:{...state.trace,active:false,hasFile:false,expiresAt:null}});return structuredClone(state.trace);
+            assertLocal(payload.confirmed===true);
+            update({trace:{...state.trace,hasFile:false,bytes:0}});return structuredClone(state.trace);
           case 'listVoiceLanguages': {
             const list = {cultures:['auto','en','fa'],defaultCulture:'auto'};
             update({voiceLanguages:list});return list;
@@ -189,40 +187,24 @@ try {
   await click('openLog');
   assert(await page.evaluate(()=>window.testCalls.some(c=>c.name==='openLog')));
   await wait(()=>window.testCalls.some(({name})=>name==='traceStatus'));
-  assert.equal(await q('traceMode').inputValue(),'metadata');
   assert.equal(await text('traceStatus'),'Off');
+  assert(!(await q('traceOn').isChecked()));
   assert(await q('traceOpen').isDisabled());
-  await click('traceStart');
-  await wait(()=>document.querySelector('#traceStatus').textContent==='Recording · Metadata only');
-  assert(await q('traceClear').isDisabled());
-  assert.match(await text('traceExpiry'),/Time until file is deleted:/);
-  assert.match(await text('traceLimits'),/200 events/);
+  await q('traceOn').check();
+  await wait(()=>document.querySelector('#traceStatus').textContent.startsWith('On — recording all chats'));
+  assert(await q('traceClear').isEnabled(),'Clear works while on');
+  await shot('trace-recording');
   await click('traceOpen');
-  await click('traceStop');
-  await wait(()=>document.querySelector('#traceStatus').textContent==='Off · File saved');
-  assert.match(await text('traceEnded'),/Stopped by you/);
-  assert(!(await q('traceStart').isVisible()),'stopped file is not silently replaced');
+  await q('traceOn').uncheck();
+  await wait(()=>document.querySelector('#traceStatus').textContent.startsWith('Off · '));
+  assert(await q('traceOpen').isEnabled(),'turning off keeps the file');
   await click('traceClear');
   await click('traceCancelClear');
   assert(await q('traceOpen').isEnabled());
   await click('traceClear');
   await click('traceConfirmDelete');
   await wait(()=>document.querySelector('#traceStatus').textContent==='Off');
-  await q('traceMode').selectOption('detailed');
-  assert(await q('traceStart').isDisabled());
-  assert.match(await text('traceWarning'),/chats, skill instructions, file paths/);
-  await q('traceAcknowledge').check();
-  await shot('trace-consent');
-  await click('traceStart');
-  await wait(()=>document.querySelector('#traceStatus').textContent==='Recording · Detailed text');
-  await shot('trace-recording');
-  assert.deepEqual(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='traceStart').map(c=>c.payload)),[
-    {mode:'metadata',acknowledged:false},{mode:'detailed',acknowledged:true},
-  ]);
-  await click('traceStop');
-  await click('traceClear');
-  await click('traceConfirmDelete');
-  await wait(()=>document.querySelector('#traceStatus').textContent==='Off');
+  assert.deepEqual(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='traceSet').map(c=>c.payload)),[{on:true},{on:false}]);
   await click('close');
   await click('preferences');
   assert.equal(await visible(),'sec-privacy','the last section is remembered');
