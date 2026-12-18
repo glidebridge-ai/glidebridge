@@ -23,7 +23,7 @@ import {createStt,validateStt} from './stt.mjs';
 import {createLive} from './live.mjs';
 import {Speaker} from './speaker.mjs';
 import {createRouter} from './providers/router.mjs';
-import {parseModelURL} from './providers/formats.mjs';
+import {kindsOf,parseModelURL} from './providers/formats.mjs';
 import {demoAdapter,demoFetch,demoCatalog,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoLive,DemoRealtimeSocket} from './demo.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
@@ -421,10 +421,12 @@ async function request(name,p={}) {
     // Stop check: allowed at any time; only aborts a running Check.
     case 'stopCheck':{const running=Boolean(checkControl);checkControl?.abort();return {stopped:running};}
     case 'providers':case 'saveProvider':case 'removeProvider':case 'setProviderKey':case 'clearProviderKey':case 'testProvider':case 'listServerModels':case 'addModelByURL':case 'checkModels':{
-      if(name==='providers')return providerSettings.publicView();
+      // `kinds` (formats.mjs kindsOf) gives the page the type badge of every saved model; the kind rules stay in one place.
+      const withKinds=r=>({...r,kinds:kindsOf(r.providers)});
+      if(name==='providers')return withKinds(providerSettings.publicView());
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
       // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
-      const changed=r=>{assistant.refreshLive();assistant.push();return r;};
+      const changed=r=>{assistant.refreshLive();assistant.push();return withKinds(r);};
       // While a list, add or Check runs, the server and its key stay as they are (a Check must never send a new key to an old address).
       if(providerBusy&&['saveProvider','removeProvider','setProviderKey','clearProviderKey'].includes(name))throw Error('A server check or list is running. Wait for it, or press Stop check.');
       if(name==='saveProvider')return changed(providerSettings.save(p));

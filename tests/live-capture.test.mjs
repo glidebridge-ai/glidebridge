@@ -58,8 +58,8 @@ test('diagnostics: the Live end row keeps debug counts (frames, bytes, level, mu
   const events={'session.started':1,'session.output_audio.delta':40,'nested.response.created':2,'bad type!':3,'sk-1 secret':1,zero:0,neg:-2,frac:1.5};
   for(let i=0;i<40;i++)events['kind.'+i]=1;
   d.record({stage:'live',provider:'gpt-live',phase:'end',code:'aborted',framesSent:120,bytesSent:384000,levelMax:57,levelFrames:90,mutedMs:4200,
-    events,softErrors:{'rate-limit':2,'my secret':1,unexpected:1},transcript:'secret words'});
-  d.record({stage:'live',provider:'openai',phase:'end',framesSent:-1,bytesSent:1.5,levelMax:101,levelFrames:'9',mutedMs:4e6,events:['a'],softErrors:{nope:1}});
+    events,softErrors:{'rate-limit':2,'my secret':1,unexpected:1},errorName:'context_length_exceeded',errorNames:{context_length_exceeded:1,invalid_request_error:2,'sk-1 secret':1},transcript:'secret words'});
+  d.record({stage:'live',provider:'openai',phase:'end',framesSent:-1,bytesSent:1.5,levelMax:101,levelFrames:'9',mutedMs:4e6,events:['a'],softErrors:{nope:1},errorName:'my secret words',errorNames:['a']});
   d.record({stage:'live',phase:'refused',code:'no-provider',text:'Choose a provider for Live voice'});
   d.record({stage:'live',phase:'refused',code:'my words'});
   const rows=readFileSync(d.path,'utf8').trim().split('\n').map(l=>JSON.parse(l));
@@ -68,7 +68,8 @@ test('diagnostics: the Live end row keeps debug counts (frames, bytes, level, mu
   assert.deepEqual([rows[0].events['session.started'],rows[0].events['session.output_audio.delta'],rows[0].events['nested.response.created']],[1,40,2]);
   for(const k of ['bad type!','sk-1 secret','zero','neg','frac'])assert.equal(rows[0].events[k],undefined);
   assert.deepEqual(rows[0].softErrors,{'rate-limit':2,unexpected:1});
-  for(const k of ['framesSent','bytesSent','levelMax','levelFrames','mutedMs','events','softErrors'])assert.equal(rows[1][k],undefined,k);
+  assert.equal(rows[0].errorName,'context_length_exceeded');assert.deepEqual(rows[0].errorNames,{context_length_exceeded:1,invalid_request_error:2});
+  for(const k of ['framesSent','bytesSent','levelMax','levelFrames','mutedMs','events','softErrors','errorName','errorNames'])assert.equal(rows[1][k],undefined,k);
   assert.deepEqual([rows[2].stage,rows[2].phase,rows[2].code,rows[2].provider],['live','refused','no-provider',undefined]);
   assert.equal(rows[3].code,undefined);
   assert.doesNotMatch(JSON.stringify(rows),/secret|sk-1|Choose a provider|my words/);

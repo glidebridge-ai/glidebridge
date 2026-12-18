@@ -148,6 +148,8 @@ test('delegation events: only a nested finished function call is a tool call; to
   assert.deepEqual(events.filter(e=>e.type==='turn-done'),[{type:'turn-done',status:'failed'}]);
   ws.say(nested({type:'error',error:{message:'secret'}}));
   assert.equal(events.filter(e=>e.type==='turn-done').length,2);
+  ws.say(nested({type:'response.failed',response:{error:{code:'context_length_exceeded',message:'secret'}}}));
+  assert.equal(events.filter(e=>e.type==='turn-done').at(-1).errorName,'context_length_exceeded');
 });
 test('tool results: one function_call_output per call, an optional image, then response.create — also after a refusal',async()=>{
   const {ws,conn}=await ready({},{backend:'resp'});
@@ -178,7 +180,7 @@ test('errors after ready: a command error with an event id is not fatal; others 
   ws.say({type:'error',error:{type:'invalid_request_error',code:'bad',message:'leaks '+KEY,client_event_id:'e1'}});
   ws.say({type:'error',error:{type:'server_error',code:'x',message:'leaks '+KEY}});
   const errs=events.filter(e=>e.type==='error');
-  assert.deepEqual(errs.map(e=>e.fatal),[false,true]);assert.ok(errs.every(e=>!JSON.stringify(e).includes(KEY)&&!/leaks/.test(e.message)));
+  assert.deepEqual(errs.map(e=>e.fatal),[false,true]);assert.deepEqual(errs.map(e=>e.name),['bad','x']);assert.ok(errs.every(e=>!JSON.stringify(e).includes(KEY)&&!/leaks/.test(e.message)));
   ws.say({type:'session.closed',reason:'expired'});
   assert.equal(events.filter(e=>e.type==='closing').length,1);
   ws.say({type:'session.usage.updated',usage:{seconds:60}});ws.say({type:'session.input_audio.muted'});

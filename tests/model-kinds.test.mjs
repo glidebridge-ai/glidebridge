@@ -1,0 +1,107 @@
+// Model kinds (Phase 1 "Library + Jobs"): every server model gets a type (chat, live, stt, tts) from its API format and name, or from a saved Type.
+// Only chat models reach the chat picker, the workers' models tool and the Check; a stale non-chat model id falls back to the first chat model. Offline.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {KINDS,KIND_CHOICES,kindFits,kindsOf,modelKind} from '../app/providers/formats.mjs';
+import {ProviderSettings} from '../app/providers/settings.mjs';
+import {createRouter} from '../app/providers/router.mjs';
+import {createLive} from '../app/live.mjs';
+import {Assistant} from '../app/engine.mjs';
+import {demoAdapter} from '../app/demo.mjs';
+
+const temp=t=>{const dir=mkdtempSync(join(tmpdir(),'gb-kinds-'));t.after(()=>rmSync(dir,{force:true,recursive:true}));return dir;};
+const fakeStore=()=>({isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from('enc:'+s),decryptString:b=>b.toString().slice(4)});
+const store=dir=>new ProviderSettings({file:join(dir,'providers.json'),keyFile:join(dir,'keys.json'),safeStorage:fakeStore()});
+const chatgpt={session:async()=>({status:'disconnected',sharing:false}),models:async()=>[],run:async()=>({text:'',calls:[]}),warm:async()=>false};
+
+test('modelKind: Live formats are live; speech names on a chat format are stt or tts; everything else is chat',()=>{
+  assert.deepEqual(KINDS,['chat','live','stt','tts']);assert.deepEqual(KIND_CHOICES,['chat','live','stt']);
+  const rows=[
+    ['gpt-4o','chat','chat'],['claude-x','anthropic','chat'],['gpt-5','responses','chat'],['gpt-realtime','realtime','live'],['gpt-live-1','gpt-live','live'],
+    ['gemini-2.5-flash-live','gemini-live','live'],['gpt-4o-transcribe','chat','stt'],['MAI-Transcribe-2-Streaming','chat','stt'],['whisper-1','chat','stt'],
+    ['demo-whisper-7','chat','stt'],['nova-3','chat','stt'],['deepgram/nova2','chat','stt'],['my-stt-model','chat','stt'],['azure-asr','responses','stt'],['speech-to-text-1','chat','stt'],
+    ['gpt-4o-mini-tts','chat','tts'],['tts-1-hd','chat','tts'],['text-to-speech','chat','tts'],['MAI-Voice-1','chat','tts'],
+    ['amazon.nova-pro','chat','chat'],['bestseller','chat','chat'],['gpt-4o-transcribe','realtime','live'],['',undefined,'chat'],[undefined,'chat','chat']
+  ];
+  for(const [name,format,kind] of rows)assert.equal(modelKind(name,format),kind,String(name)+' '+format);
+});
+
+test('modelKind: a saved Type wins only when it fits the format',()=>{
+  assert.equal(modelKind('gpt-4o-transcribe','chat','chat'),'chat','the user can say a guessed stt model is chat');
+  assert.equal(modelKind('my-model','chat','stt'),'stt');
+  assert.equal(modelKind('gpt-4o-mini-tts','chat','stt'),'stt');
+  assert.equal(modelKind('my-model','chat','live'),'chat','live needs a Live format');
+  assert.equal(modelKind('rt','realtime','chat'),'live','a Live format is never chat');
+  assert.equal(modelKind('rt','realtime','live'),'live');
+  assert.equal(modelKind('x','chat','tts'),'chat','tts cannot be chosen');
+  assert.equal(modelKind('x','chat','nonsense'),'chat');
+  assert.deepEqual([kindFits('live','gpt-live'),kindFits('live','chat'),kindFits('stt','responses'),kindFits('chat','gemini-live'),kindFits('tts','chat')],[true,false,true,false,false]);
+});
+
+test('kindsOf: per server, saved entries only, with the server default format',()=>{
+  const kinds=kindsOf([{id:'az',defaultFormat:'chat',models:{'gpt-4o':{},'gpt-4o-transcribe':{},'gpt-4o-mini-tts':{},rt:{format:'realtime'},odd:{kind:'stt'}}},{id:'g',defaultFormat:'gemini-live',models:{m:{}}},{id:'e',defaultFormat:'chat'}]);
+  assert.deepEqual(kinds,{az:{'gpt-4o':'chat','gpt-4o-transcribe':'stt','gpt-4o-mini-tts':'tts',rt:'live',odd:'stt'},g:{m:'live'},e:{}});
+});
+
+test('settings: Type is saved only when it is valid and fits the format; addByURL does not keep an old Type',t=>{
+  const s=store(temp(t));
+  s.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat',models:{a:{added:true,kind:'stt'},b:{added:true,kind:'chat'},rt:{added:true,format:'realtime',kind:'live'}}});
+  assert.deepEqual([s.get('az').models.a.kind,s.get('az').models.b.kind,s.get('az').models.rt.kind],['stt','chat','live']);
+  const base={id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat'};
+  assert.throws(()=>s.save({...base,models:{a:{kind:'tts'}}}),/chat, live or stt/);
+  assert.throws(()=>s.save({...base,models:{a:{kind:'live'}}}),/Live API format/);
+  assert.throws(()=>s.save({...base,models:{a:{format:'realtime',kind:'stt'}}}),/chat API format/);
+  s.addByURL({url:'wss://r1.openai.azure.com/openai/v1/realtime?model=a',serverId:'az'});
+  assert.equal(s.get('az').models.a.kind,undefined,'a new format drops the old Type');
+  assert.equal(s.get('az').models.a.format,'realtime');
+});
+
+test('router: only chat models reach the model list; Check skips speech models with no request',async t=>{
+  const s=store(temp(t)),sent=[];
+  s.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat',modelMode:'chosen',
+    models:{'gpt-4o':{added:true},'gpt-4o-transcribe':{added:true},'MAI-Transcribe-2-Streaming':{added:true},'gpt-4o-mini-tts':{added:true},fixed:{added:true,kind:'stt'},'whisper-chat':{added:true,kind:'chat'},rt:{added:true,format:'realtime'}}});
+  s.setKey('az','azure-key-12345');
+  const fetch=async(url,init)=>{sent.push(JSON.parse(init?.body??'{}').model);return Response.json({id:'x',choices:[{message:{content:'ok'}}]});};
+  const router=createRouter({chatgpt,settings:s,fetch});
+  const ids=(await router.models()).map(m=>m.id).sort();
+  assert.deepEqual(ids,['az/gpt-4o','az/whisper-chat']);
+  const all=await router.check('az');
+  assert.deepEqual(all.results.map(r=>r.remoteId).sort(),['gpt-4o','rt','whisper-chat'],'speech models are not in the default check');
+  const asked=await router.check('az',['gpt-4o-transcribe','gpt-4o-mini-tts']);
+  assert.deepEqual(asked.results.map(r=>r.code),['unsupported','unsupported']);
+  assert.equal(asked.failed,0,'unsupported is not a failure');
+  assert.ok(!sent.includes('gpt-4o-transcribe')&&!sent.includes('gpt-4o-mini-tts'),'no request for a speech model');
+});
+
+test('router.list: every row has a type badge; a saved Type and a Live hint count',async t=>{
+  const s=store(temp(t));
+  s.save({id:'oa',preset:'openai',label:'OA',models:{'whisper-1':{kind:'chat'}}});s.setKey('oa','sk-test-key-1234');
+  const fetch=async()=>Response.json({data:[{id:'gpt-4o'},{id:'gpt-realtime-1'},{id:'whisper-1'},{id:'gpt-4o-transcribe'},{id:'tts-1'}]});
+  const list=await createRouter({chatgpt,settings:s,fetch}).list('oa');
+  assert.deepEqual(list.items.map(i=>[i.remoteId,i.kind]),[['gpt-4o','chat'],['gpt-realtime-1','live'],['whisper-1','chat'],['gpt-4o-transcribe','stt'],['tts-1','tts']]);
+});
+
+test('Live: the gpt-live tool model list has only chat-type Responses models',t=>{
+  const s=store(temp(t));
+  s.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'responses',
+    models:{'gpt-live-1':{added:true,format:'gpt-live'},'gpt-5':{added:true},'gpt-4o-transcribe':{added:true},odd:{added:true,kind:'stt'},hid:{added:true,hidden:true}}});
+  s.setKey('az','azure-key-12345');
+  const live=createLive({settings:s,WebSocket:class{},fetch:async()=>Response.json({data:[]})});
+  const entry=live.list().find(p=>p.id==='az');
+  assert.equal(entry.format,'gpt-live');
+  assert.deepEqual(entry.backends,['gpt-5']);
+});
+
+test('engine: a saved non-chat model id falls back to the first chat model with no error',async t=>{
+  const root=temp(t);
+  writeFileSync(join(root,'preferences.json'),JSON.stringify({model:'demo-server/demo-transcribe'}));
+  const adapter=demoAdapter(),notes=[];
+  const a=new Assistant({root,emit(){},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker});
+  a.diagnostics={record(){}};const note=a.note.bind(a);a.note=(text,kind,...rest)=>{notes.push(kind);return note(text,kind,...rest);};
+  await a.connect();t.after(()=>a.stop({quiet:true}));
+  assert.equal(a.state.model,a.state.models[0].id);assert.equal(a.state.connected,true);
+  assert.ok(!notes.includes('error'));
+});

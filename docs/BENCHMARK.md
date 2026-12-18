@@ -214,7 +214,7 @@ Unknowns to settle with a real Azure key (from the Phase 4 design record): **U1*
 | --- | --- |
 | Live voice and model lists with **Other…** | A listed and an unlisted model and voice both start. A wrong voice gives a start error, with no fallback. |
 | `gpt-live-1` with **None - talk only (no tools)** | It talks. A task request gets an answer that it cannot run tasks. |
-| `gpt-live-1` with a Responses deployment as **Backend for tools** | A desktop task runs through `decode` with the usual checks. The backend tokens appear in the usage. Stop works at once. |
+| `gpt-live-1` with a Responses deployment as **Tool model** | A desktop task runs through `decode` with the usual checks. The backend tokens appear in the usage. Stop works at once. |
 | `live` diagnostics rows | Counts and codes only, no audio or text. |
 
 ## Compare builds fairly

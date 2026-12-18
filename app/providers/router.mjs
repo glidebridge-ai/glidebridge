@@ -3,7 +3,7 @@ import {describe} from '../provider.mjs';
 import {safeText} from '../history.mjs';
 import {ProviderError,plainInput} from './common.mjs';
 import {MODEL_NAME} from './formats.mjs';
-import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,sectionFor,viewFor} from './formats.mjs';
+import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,modelKind,sectionFor,viewFor} from './formats.mjs';
 import {ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
 
 const MAX_LIST=1000,MAX_CHECK=50;
@@ -52,13 +52,14 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const take=(remoteId,meta)=>{
         seen.add(remoteId);
         const entry=config.models[remoteId]??{},format=entry.format??config.defaultFormat;
-        if(!entry.hidden&&CHAT_FORMATS.has(format))rows.push({remoteId,meta,format,entry});
+        // Only chat models: a speech-to-text or text-to-speech name on a chat format (formats.mjs modelKind) is not offered to the chat or the workers.
+        if(!entry.hidden&&CHAT_FORMATS.has(format)&&modelKind(remoteId,format,entry.kind)==='chat')rows.push({remoteId,meta,format,entry});
       };
       if(all)for(const m of await adapterFor(config,config.defaultFormat).models())if(!seen.has(m.remoteId))take(m.remoteId,m);
       for(const [remoteId,entry] of Object.entries(config.models))if(!seen.has(remoteId)&&(!all||entry.added))take(remoteId,undefined);
       const models=[],entries=[];
       for(const {remoteId,meta,format,entry} of rows){
-        const {label,hidden,format:_format,added,maxOutputParam,...caps}=entry,spec=FORMATS[format];
+        const {label,hidden,format:_format,added,maxOutputParam,kind:_kind,...caps}=entry,spec=FORMATS[format];
         const model={...describe({slug:remoteId,displayName:label??meta?.label??remoteId,context:meta?.context},catalog[sectionFor(config.preset,format)],caps),
           id:config.id+'/'+remoteId,remoteId,provider:config.id,providerLabel:config.label,route:spec.route,format};
         models.push(model);entries.push({id:model.id,adapter:adapterFor(config,format),remoteId,route:spec.route,warm:all});
@@ -121,7 +122,8 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const config=settings.get(id);
       if(!config)throw Error('That provider does not exist.');
       if(config.auth==='key'&&!settings.hasKey(id))throw Error('Save a key for this server first.');
-      const wanted=Array.isArray(remoteIds)&&remoteIds.length?remoteIds:Object.entries(config.models).filter(([,e])=>!e.hidden).map(([k])=>k);
+      const unsupported=(name,c)=>{const e=c.models[name]??{};return ['stt','tts'].includes(modelKind(name,e.format??c.defaultFormat,e.kind));};
+      const wanted=Array.isArray(remoteIds)&&remoteIds.length?remoteIds:Object.entries(config.models).filter(([k,e])=>!e.hidden&&!unsupported(k,config)).map(([k])=>k);
       const names=[...new Set(wanted)];
       if(!names.every(n=>typeof n==='string'&&MODEL_NAME.test(n)))throw Error('A model name is not valid.');
       prune();
@@ -134,7 +136,9 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
         if(!current||JSON.stringify(current)!==same||(config.auth==='key'&&!settings.hasKey(id))){stopped='changed';break;}
         const format=current.models[name]?.format??current.defaultFormat;
         let result;
-        try{
+        // A speech model has no chat or Live check yet: no request is sent for it.
+        if(unsupported(name,current))result={code:'unsupported'};
+        else try{
           result=CHAT_FORMATS.has(format)?await adapterFor(current,format).check({model:name,signal}):live?await live.check(id,name,format,{signal}):{code:'error'};
         }catch(err){
           if(err?.code==='cancelled'||signal?.aborted){stopped=why();break;}
@@ -145,7 +149,7 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
         if(result.code==='works')warns.delete(key);
         results.push({remoteId:name,code:result.code,...(result.status?{status:result.status}:{})});
       }
-      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>r.code!=='works').length,truncated:names.length>MAX_CHECK,
+      return {results,count:results.length,works:results.filter(r=>r.code==='works').length,failed:results.filter(r=>r.code!=='works'&&r.code!=='unsupported').length,truncated:names.length>MAX_CHECK,
         notChecked:list.length-results.length,...(stopped?{stopped}:{})};
     },
     // For tests: the cached adapter slots (`serverId|format`).
@@ -173,7 +177,9 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       if(!hasChat(preset))throw Error('This server is used for Live voice only. It has no model list.');
       const format=CHAT_FORMATS.has(config.defaultFormat)?config.defaultFormat:preset.formats.find(f=>CHAT_FORMATS.has(f));
       const listed=await adapterFor(config,format).models(undefined,{all:true,limit:MAX_LIST+1});
+      // `kind`: the type badge of the checklist row (a saved entry's format and Type count; a Live hint is live).
       const items=listed.slice(0,MAX_LIST).map(({remoteId,label,chat,deprecated,live,context})=>({remoteId,label,chat:typeof chat==='boolean'?chat:null,
+        kind:live?'live':modelKind(remoteId,config.models[remoteId]?.format??format,config.models[remoteId]?.kind),
         ...(deprecated?{deprecated:true}:{}),...(live?{live:true}:{}),...(context?{context}:{})}));
       return {items,truncated:listed.length>MAX_LIST,source:'models'};
     }

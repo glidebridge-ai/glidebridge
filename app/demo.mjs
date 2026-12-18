@@ -3,7 +3,8 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 // #17: an offline stand-in for a Chat Completions server and its key store. The real settings, router and adapter run on top of them; nothing touches the network or the OS key store.
-export const demoProvider={id:'demo-server',preset:'ollama',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{'demo-chat':{label:'Demo Chat',context:32768}}};
+// `demo-transcribe` is a speech-to-text name on the chat format: it gets the Speech-to-text badge and never reaches the chat picker.
+export const demoProvider={id:'demo-server',preset:'ollama',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',models:{'demo-chat':{label:'Demo Chat',context:32768},'demo-transcribe':{added:true}}};
 // The same server as an old (Phase 3, version 1) providers.json holds it; the migrated smoke seeds this so the real migration runs.
 // A server that lists 1,000 models (Azure-style hints on most of them) for the checklist and its filter.
 export const demoCatalog={id:'demo-catalog',preset:'other',label:'Demo catalog',baseURL:'http://127.0.0.1:11436/v1',auth:'none',remote:false,enabled:true,defaultFormat:'chat',modelMode:'chosen',options:{},models:{}};
@@ -19,7 +20,7 @@ function catalogList(){
   }
   return data;
 }
-export const demoProviderV1={version:1,providers:[{id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{'demo-chat':{label:'Demo Chat',context:32768}}}]};
+export const demoProviderV1={version:1,providers:[{id:'demo-server',kind:'openai-chat',label:'Demo server',baseURL:'http://127.0.0.1:11434/v1',auth:'key',remote:false,enabled:true,options:{streamUsage:true,midSystem:'user'},models:{'demo-chat':{label:'Demo Chat',context:32768},'demo-transcribe':{added:true}}}]};
 export const demoSafeStorage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>Buffer.from(bytes).toString('utf8')};
 // #25: an offline stand-in for a speech-to-text server (OpenAI-compatible); it answers with one fixed transcript.
 export const demoStt={id:'demo-speech',kind:'stt-openai',label:'Demo speech server',baseURL:'http://127.0.0.1:8000/v1',auth:'none',model:'demo-whisper'};

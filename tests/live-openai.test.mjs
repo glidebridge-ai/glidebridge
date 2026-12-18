@@ -116,6 +116,11 @@ test('errors after ready: harmless ones are non-fatal; others carry only our tex
   const errors=events.filter(e=>e.type==='error');
   assert.equal(errors[0].fatal,false);
   assert.equal(errors[1].fatal,true);assert.equal(errors[1].code,'rate_limit');assert.doesNotMatch(errors[1].message,/secret/);
+  assert.deepEqual(errors.map(e=>e.name),['response_cancel_not_active','rate_limit_exceeded'],'the server error name is kept, never its message');
+  ws.say({type:'error',error:{code:'bad code with spaces',type:'invalid_request_error'}});ws.say({type:'error',error:{code:'x'.repeat(80)}});
+  assert.deepEqual(events.filter(e=>e.type==='error').slice(2).map(e=>e.name),['invalid_request_error',undefined]);
+  ws.say({type:'response.done',response:{status:'failed',status_details:{error:{type:'server_error',message:'secret'}}}});
+  assert.equal(events.filter(e=>e.type==='turn-done').at(-1).errorName,'server_error');
   ws.close(1006);conn.close();ws.close(1000);
   assert.equal(events.filter(e=>e.type==='closed').length,1);
   assert.equal(FakeSocket.last,ws,'no second socket was opened');

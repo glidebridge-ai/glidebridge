@@ -55,15 +55,15 @@ In a dense window, such as File Explorer with many rows or a browser toolbar, th
 
 ## Hear the reply in Hands-free
 
-In Preferences → Voice, turn on **Read hands-free replies aloud** (off by default). Start Hands-free and say a short question, for example “What is open on my screen?” When the turn ends, the widget shows **Speaking…** and a Windows voice reads the start of the reply (up to about 250 characters, no code or links). The microphone ignores sound until the voice ends, plus 0.3 seconds, so speak after it. Press Stop or your global shortcut to cut it at once; this also ends Hands-free. A Persian reply is not read unless Windows has a Persian voice. Turn the box off to go back to silent replies.
+In Preferences → Use models for, turn on **Read hands-free replies aloud** (off by default). Start Hands-free and say a short question, for example “What is open on my screen?” When the turn ends, the widget shows **Speaking…** and a Windows voice reads the start of the reply (up to about 250 characters, no code or links). The microphone ignores sound until the voice ends, plus 0.3 seconds, so speak after it. Press Stop or your global shortcut to cut it at once; this also ends Hands-free. A Persian reply is not read unless Windows has a Persian voice. Turn the box off to go back to silent replies.
 
 ## Add a local model server
 
-Install Ollama or LM Studio and start it. In **Preferences → Models** choose **＋ Add → New server…**, pick the **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) tile and choose **Next**. Choose **Test and continue**: it saves the server, lists the models and sends no chat. Choose **Skip for now** to keep all models, or tick some and choose **Save choice**. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, choose **⚙** on the model row, turn on **images** and choose **Save and close**. Choose the ChatGPT model again to go back.
+Install Ollama or LM Studio and start it. In **Preferences → Models & servers** choose **＋ Add → New server…**, pick the **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) tile and choose **Next**. Choose **Test and continue**: it saves the server, lists the models and sends no chat. Choose **Skip for now** to keep all models, or tick some and choose **Save choice**. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, choose **⚙** on the model row, turn on **images** and choose **Save and close**. Choose the ChatGPT model again to go back.
 
 ## Use an OpenAI or Anthropic key
 
-In **Preferences → Models** choose **＋ Add → New server…**, pick the **OpenAI** or **Anthropic** tile and choose **Next**. Paste the key in **Key text** and choose **Test and continue**. The box empties, the server group shows "Key saved" and **Server settings…** says "A key is saved." The key is never shown again; **Clear key** in **Server settings…** removes it. Tick the models you want and choose **Save choice**. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
+In **Preferences → Models & servers** choose **＋ Add → New server…**, pick the **OpenAI** or **Anthropic** tile and choose **Next**. Paste the key in **Key text** and choose **Test and continue**. The box empties, the server group shows "Key saved" and **Server settings…** says "A key is saved." The key is never shown again; **Clear key** in **Server settings…** removes it. Tick the models you want and choose **Save choice**. These models are billed by the provider. Pick one in the model picker and set a **Thinking level** if the list shows one.
 
 ## Add an Azure deployment and check it
 
@@ -71,15 +71,15 @@ Add a server with the **Azure (Microsoft Foundry)** tile, type the **Azure resou
 
 ## Find a model fast
 
-Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there, or the switch on a model row in **Preferences → Models** to hide one model (the active model always stays). **Recent** lists your last five models. Use arrow keys and Enter.
+Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there, or the switch on a model row in **Preferences → Models & servers** to hide one model (the active model always stays). Only models with the **Chat** badge are in the picker; a Live, Speech-to-text or Not supported yet model is not. If a badge is wrong, change **Type** in **Model settings**. **Recent** lists your last five models. Use arrow keys and Enter.
 
 ## Use a speech server
 
-In **Preferences → Voice → Speech engine** choose **Add server**, then **OpenAI-compatible server** (address, model, optional key) or **Deepgram** (key). Choose **Test** (it sends half a second of silence). Select the server in the **Speech engine** list and dictate one sentence. The audio of each finished phrase goes to that server. If it fails you see an error and nothing is sent elsewhere. Choose **On-device Whisper** again to stop sending audio.
+In **Preferences → Voice → Speech servers** choose **Add server**, then **OpenAI-compatible server** (address, model, optional key) or **Deepgram** (key). Choose **Test** (it sends half a second of silence). Select the server in **Preferences → Use models for → Speech-to-text** and dictate one sentence. The audio of each finished phrase goes to that server. If it fails you see an error and nothing is sent elsewhere. Choose **On-device Whisper** again to stop sending audio.
 
 ## Try Live voice
 
-Add an OpenAI, Google Gemini or Azure key (above). In **Preferences → Voice → Live voice** choose the provider, a **Model** and a **Voice**, **Headset** and 5 minutes. For Azure `gpt-live-1`, choose a Responses model as **Backend for tools**, or it only talks. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
+Add an OpenAI, Google Gemini or Azure key (above). In **Preferences → Use models for → Voice – Live conversation** choose a **Live voice model** (model and server in one list), a **Voice**, **Always open (headset)** under **Microphone during replies** and 5 minutes. For Azure `gpt-live-1`, choose a Responses model as **Tool model**, or it only talks. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
 
 ## Start desktop steps early
 

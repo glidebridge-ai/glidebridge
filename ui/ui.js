@@ -467,14 +467,14 @@ function controls() {
   $('handsfreeEntry').setAttribute('aria-label',handsfreeTitle);
   $('confirmHandsfree').disabled = voiceBusy || blockedByTask || voice !== 'off' || !canHandsfree;
   const inLive = liveActive();
-  // One usable Live provider and no choice yet: choose it once. The user can change it in Preferences → Voice.
+  // One usable Live provider and no choice yet: choose it once. The user can change it in Preferences → Use models for.
   const onlyLive = state.liveOptions?.length === 1 && !liveProvider() ? state.liveOptions[0].id : '';
   if (onlyLive && state.voice === 'off' && !pending.has('setLive') && !liveAutoTried.has(onlyLive)) { liveAutoTried.add(onlyLive); void call('setLive',{provider:onlyLive}); }
   const liveBusy = voiceBusy || pending.has('setLive');
   const liveBlocked = !inLive && (active() || locked);
   const liveReason = inLive ? 'Stop Live' : liveBlocked ? 'Finish the current task before starting Live' :
     voice !== 'off' ? 'Turn off the microphone first' : !liveProvider() ?
-    (state.liveOptions?.length ? 'Choose a Live provider in Preferences → Voice' : 'Live needs an OpenAI, Google Gemini or Azure key. Add one under Models.') :
+    (state.liveOptions?.length ? 'Choose a Live voice model in Preferences → Use models for' : 'Live needs an OpenAI, Google Gemini or Azure key. Add one under Models & servers.') :
     'Start Live voice · talk to ' + liveProvider().label + ' · your audio is sent online';
   $('liveEntry').disabled = liveBusy || (!inLive && (liveBlocked || voice !== 'off' || !liveProvider()));
   $('liveEntry').setAttribute('aria-pressed',String(inLive));
@@ -1532,7 +1532,11 @@ let providerData = {providers: []}, providerEdit = null, providerConfirm = null,
 let checklist = null, checklistRev = 0, urlForm = null;
 const providerResults = {}, providerTesting = new Set(), checking = new Set();
 // Check (E6): the text of each result code, and of a runtime warning. Our own words only.
-const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad']};
+const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad'], unsupported: ['No check for this type yet', 'none']};
+// Model types (app/providers/formats.mjs modelKind, sent by main as providerData.kinds for saved entries). Listed models are chat; ChatGPT is chat.
+const kindNames = {chat: 'Chat', live: 'Live voice', stt: 'Speech-to-text', tts: 'Not supported yet'};
+const kindOf = (provider, remoteId) => provider ? providerData.kinds?.[provider.id]?.[remoteId] ?? 'chat' : 'chat';
+function kindPill(kind) { const known = kindNames[kind] ? kind : 'chat'; return node('span', kindNames[known], 'kindPill ' + known); }
 const warningText = {'not-found': 'The last request failed: not found. Press Check.', rejected: 'The last request failed: rejected. Press Check.'};
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
 function isLoopback(url) { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return true; } }
@@ -1686,18 +1690,20 @@ function renderGroupRows(group, terms) {
   for (const {remoteId, model} of all) {
     const entry = provider?.models?.[remoteId] ?? {}, id = model?.id ?? provider.id + '/' + remoteId, label = entry.label ?? model?.label ?? remoteId;
     const result = provider ? state.modelChecks?.[provider.id + '/' + remoteId] : null, warning = state.modelWarnings?.[id], images = (entry.images ?? model?.images) === true;
+    const kind = model ? 'chat' : kindOf(provider, remoteId);
     if (!modelFilters[modelsFilter]({result, warning, images})) continue;
-    if (terms.length && !terms.every(term => [label, remoteId, group.label].join(' ').toLowerCase().includes(term))) continue;
+    if (terms.length && !terms.every(term => [label, remoteId, group.label, kindNames[kind]].join(' ').toLowerCase().includes(term))) continue;
     matched++;
-    const row = node('div', null, 'modelRow'), on = !hiddenModels.has(id);
+    const row = node('div', null, 'modelRow'), on = !hiddenModels.has(id) && kind === 'chat';
     row.dataset.model = id;
     const toggle = node('button', null, 'pickSwitch');
     toggle.type = 'button'; toggle.dataset.switch = id; toggle.dataset.key = 'switch:' + id;
     toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on)); toggle.setAttribute('aria-label', 'Show ' + label + ' in the chat model picker');
     // The engine stores only plain ids (no spaces, at most 233 characters); another id cannot be hidden.
-    const pickable = /^[\x21-\x7e]{1,233}$/.test(id);
+    // Only chat models are in the chat model picker: the switch of any other type is off and cannot be used.
+    const pickable = /^[\x21-\x7e]{1,233}$/.test(id) && kind === 'chat';
     toggle.disabled = !pickable;
-    toggle.title = !pickable ? 'This model id has spaces or other characters, so it cannot be hidden from the picker.' : on ? 'Shown in the chat model picker' : 'Hidden from the chat model picker';
+    toggle.title = kind !== 'chat' ? 'Only chat models are in the chat model picker.' : !pickable ? 'This model id has spaces or other characters, so it cannot be hidden from the picker.' : on ? 'Shown in the chat model picker' : 'Hidden from the chat model picker';
     toggle.onclick = () => {
       const next = new Set(state.picker?.models || []);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -1707,10 +1713,11 @@ function renderGroupRows(group, terms) {
     const dot = node('span', null, 'statusDot ' + (warning && tone !== 'bad' ? 'warn' : tone));
     dot.setAttribute('aria-hidden', 'true');
     const name = node('span', label, 'modelName');
-    const bits = [remoteId !== label && remoteId, model ? (model.images ? 'Text + images' : 'Text only') : 'Not listed yet', model?.context && formatNumber(model.context) + ' tokens', model?.reasoning?.levels?.length && 'Thinking'];
+    const about = {live: formatNames[entry.format ?? provider?.defaultFormat] || 'Live API format', stt: 'Not used yet: speech servers are on the Voice page', tts: 'Hidden from every list'}[kind];
+    const bits = [remoteId !== label && remoteId, model ? (model.images ? 'Text + images' : 'Text only') : about || 'Not listed yet', model?.context && formatNumber(model.context) + ' tokens', model?.reasoning?.levels?.length && 'Thinking'];
     name.append(node('small', bits.filter(Boolean).join(' · ')));
     if (warning && warningText[warning]) name.append(node('small', '! ' + warningText[warning], 'modelWarn'));
-    row.append(toggle, dot, name);
+    row.append(toggle, dot, name, kindPill(kind));
     if (provider) {
       row.append(node('span', text + (result?.code === 'error' && result.status ? ' (HTTP ' + result.status + ')' : ''), 'checkPill ' + tone));
       const gear = node('button', '⚙', 'modelEditButton');
@@ -1860,7 +1867,8 @@ function checklistProvider() { return providerData.providers.find(p => p.id === 
 // Check all listed models of a server, or only the given names (Model settings, Check model).
 async function checkModels(provider, only) {
   if (modelsBusy()) return;
-  const names = (only ?? serverModelRows(provider).map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
+  // Speech models have no check yet: a whole-server Check leaves them out (main answers `unsupported` for one asked by name).
+  const names = (only ?? serverModelRows(provider).filter(r => r.model || !['stt', 'tts'].includes(kindOf(provider, r.remoteId))).map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
   if (!names.length) { providerResults[provider.id] = {text: 'No models to check. Choose models first.', error: true}; renderProviders(); return; }
   checking.add(provider.id);
   providerResults[provider.id] = {text: 'Checking ' + names.length + (names.length === 1 ? ' model…' : ' models…')};
@@ -1968,7 +1976,7 @@ function renderChecklist() {
       label(); drawCounts();
     };
     label();
-    const row = node('label', null, 'check'); row.append(box, text);
+    const row = node('label', null, 'check'); row.append(box, text, kindPill(r.kind ?? kindOf(provider, r.remoteId)));
     return row;
   };
   // Show more adds the next rows under the old ones and moves the focus to the first new box (the same reason: the focused element is never removed).
@@ -2102,7 +2110,18 @@ function renderModelForm() {
   limitParam.append(new Option('Server default', ''), new Option('max_tokens', 'max_tokens'), new Option('max_completion_tokens', 'max_completion_tokens'));
   limitParam.value = entry.maxOutputParam ?? '';
   const formatRow = providerField('API format', format, 'modelFormat'), limitRow = providerField('Reply limit name', limitParam, 'modelMaxOutputParam');
-  const syncFormat = () => { formatRow.hidden = offered.length < 2; limitRow.hidden = format.value !== 'chat'; };
+  // Type (saved as `kind`; empty = Auto from the API format and the name). A Live format can only be Live voice; a chat format can be Chat or Speech-to-text.
+  const type = document.createElement('select');
+  let typeValue = entry.kind ?? '';
+  type.onchange = () => { typeValue = type.value; };
+  const typeRow = providerField('Type', type, 'modelKind');
+  typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. Only Chat models are in the chat model picker.', 'providerNote'));
+  const syncType = () => {
+    const choices = chatFormats.includes(format.value) ? [['', 'Auto'], ['chat', 'Chat'], ['stt', 'Speech-to-text']] : [['', 'Auto'], ['live', 'Live voice']];
+    type.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
+    type.value = choices.some(([value]) => value === typeValue) ? typeValue : '';
+  };
+  const syncFormat = () => { formatRow.hidden = offered.length < 2; limitRow.hidden = format.value !== 'chat'; syncType(); };
   format.onchange = syncFormat; syncFormat();
   const levelBoxes = new Map(), levelRow = node('div', null, 'levels');
   const defaultLevel = document.createElement('select');
@@ -2155,7 +2174,7 @@ function renderModelForm() {
   };
   buttons.append(stay, save, cancel, remove, sure, keep);
   form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
-    providerField('Name in the list', label, 'modelLabel'), imagesRow, toolsRow,
+    providerField('Name in the list', label, 'modelLabel'), typeRow, imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
     providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), formatRow, limitRow,
     node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'),
@@ -2174,6 +2193,7 @@ function renderModelForm() {
     pin('images', images.checked, initial.images); pin('tools', tools.checked, initial.tools);
     if (!whole(context, 'context', initial.context) || !whole(maxOutput, 'maxOutput', initial.maxOutput)) return;
     if (format.value !== defaultFmt) next.format = format.value; else delete next.format;
+    if (type.value) next.kind = type.value; else delete next.kind;
     if (limitParam.value && format.value === 'chat') next.maxOutputParam = limitParam.value; else delete next.maxOutputParam;
     const levels = thinkingLevels.filter(level => levelBoxes.get(level).checked);
     if (!levels.length) delete next.reasoning;
@@ -2458,6 +2478,7 @@ async function loadStt() {
   try { sttData = await app.call('sttProviders'); }
   catch (error) { notice(error.message || String(error), true); return; }
   renderStt();
+  renderRoles();
 }
 function renderSttSelect() {
   const select = $('sttSelect');
@@ -2782,6 +2803,7 @@ function renderPanel() {
     renderTrace();
     renderProviders();
     renderStt();
+    renderRoles();
     renderVoiceLanguages();
     if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
     else if (state.sttProvider && state.sttProvider !== 'whisper') setText('voiceNote','A speech server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
@@ -2826,6 +2848,7 @@ function showSection(id, focus) {
   }
   $('settingsPages').scrollTop = 0;
   if (id === 'voice') { void loadVoiceLanguages(); void loadStt(); }
+  if (id === 'roles') void loadStt();
   if (id === 'models') void loadProviders();
   if (focus === 'panel') $('sec-' + id).focus({preventScroll:true});
   else if (focus === 'tab') $('tab-' + id).focus();
@@ -2879,7 +2902,9 @@ $('settingsNav').onkeydown = event => {
   event.preventDefault();
   showSection(tabs[next].dataset.section, 'tab');
 };
-$('chooseModel').onclick = () => { panel.close(); openPanel('models'); };
+// Use models for ↔ Voice: the speech servers stay on the Voice page (Phase 2 merges them into Models & servers).
+$('sttServersLink').onclick = () => { showSection('voice', ''); $('sttProvider').focus(); };
+$('voiceRolesLink').onclick = () => showSection('roles', 'tab');
 panel.onclose = () => {
   if (!panel.open) {
     if (modelsDialog.open) modelsDialog.close();
@@ -2983,10 +3008,15 @@ function renderLive() {
   const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
-  const select = $('liveProvider');
-  select.replaceChildren(new Option(options.length ? 'Choose a provider' : 'No Live provider (add an OpenAI, Google Gemini or Azure key)',''));
-  for (const option of options) select.append(new Option(option.label,option.id));
-  select.value = chosen?.id || '';
+  // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model; Other… names a model of the chosen server.
+  const select = $('liveModelSelect'), duplex = format => format === 'gpt-live' ? 'full-duplex' : 'turn-based';
+  const items = options.flatMap(option => option.models.map(m => [option.id + '\n' + m.name, m.name + ' · ' + option.label + ' (' + duplex(m.format) + ')']));
+  const current = chosen ? chosen.id + '\n' + chosen.model : '', otherModel = Boolean(chosen) && (liveOther.model || !items.some(([value]) => value === current));
+  select.replaceChildren(...(chosen ? [] : [new Option(options.length ? 'Choose a Live voice model' : 'No Live voice model (add an OpenAI, Google Gemini or Azure key under Models & servers)','')]),
+    ...items.map(([value, text]) => new Option(text,value)),...(chosen ? [new Option('Other model on ' + chosen.label + '…','\u0000other')] : []));
+  select.value = otherModel ? '\u0000other' : current;
+  $('liveModelOther').value = otherModel ? chosen.model || '' : '';
+  show('liveModelOther',otherModel);
   // gpt-live listens while it talks, so the engine always uses Headset for it; the saved choice stays for the other formats.
   const fullDuplex = chosen?.format === 'gpt-live';
   $('liveEcho').value = fullDuplex || state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
@@ -2994,7 +3024,6 @@ function renderLive() {
   $('liveLimit').value = String(state.livePrefs?.limitMin ?? 10);
   show('liveChoices',Boolean(chosen));
   if (chosen) {
-    liveChoice('model',chosen.models.map(m => m.name),chosen.model);
     liveChoice('voice',chosen.voices,chosen.voice);
     const realtime = chosen.format === 'realtime';
     // The server default: an added model on the same server whose name has "transcribe" (Azure deployment), else gpt-4o-mini-transcribe.
@@ -3004,11 +3033,11 @@ function renderLive() {
     show('liveBackendRow',chosen.format === 'gpt-live');
     $('liveBackend').replaceChildren(new Option('None — talk only (no tools)',''),...(chosen.backends || []).map(name => new Option(name,name)));
     $('liveBackend').value = chosen.backend || '';
-    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + transcribe : '') + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tools through ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + transcribe : '') + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tool model: ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
   if (fullDuplex) $('liveEcho').disabled = true;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
@@ -3036,16 +3065,45 @@ function liveText(kind) {
   liveOther[kind] = false;
   return saveLive({[kind]: value});
 }
-$('liveModelSelect').onchange = () => liveSelect('model');
+// The combined list sets the server and its model in one setLive call; the empty choice clears the server.
+$('liveModelSelect').onchange = () => {
+  const value = $('liveModelSelect').value;
+  if (value === '\u0000other') return liveSelect('model');
+  liveOther.model = false;
+  if (!value) return saveLive({provider: null});
+  const at = value.indexOf('\n');
+  return saveLive({provider: value.slice(0, at), model: value.slice(at + 1)});
+};
 $('liveVoice').onchange = () => liveSelect('voice');
 $('liveModelOther').onchange = () => liveText('model');
 $('liveVoiceOther').onchange = () => liveText('voice');
 $('liveTranscribe').onchange = () => liveSelect('transcribe');
 $('liveTranscribeOther').onchange = () => liveText('transcribe');
 $('liveBackend').onchange = () => saveLive({backend: $('liveBackend').value || null});
-$('liveProvider').onchange = () => saveLive({provider:$('liveProvider').value || null});
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
 $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});
+// Preferences → Use models for: status chips and the Chat list (the same `model` request as the model button; only chat models are in state.models).
+// Speech-to-text (#sttSelect), spoken replies and the Live controls on this page keep their own code above.
+let rolesSignature = '';
+function renderRoles() {
+  const chatReady = state.connected && state.models.length > 0, stt = state.sttProvider || 'whisper', server = sttData.providers.find(p => p.id === stt), live = liveProvider();
+  const chips = [chatReady ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: not ready', 'warn'],
+    stt === 'whisper' ? ['✓ Speech-to-text: on this PC', 'ok'] : server?.enabled ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: server not available', 'warn'],
+    !live ? ['Live: not set up', ''] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
+  const items = state.models.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
+  const signature = JSON.stringify([chips, items, state.model]);
+  if (signature !== rolesSignature) {
+    rolesSignature = signature;
+    $('roleChips').replaceChildren(...chips.map(([text, tone]) => node('span', text, 'providerPill ' + tone)));
+    $('roleChat').replaceChildren(...(items.length ? items : [['', state.connected ? 'No chat model' : 'Sign in or add a server first']]).map(([id, text]) => new Option(text, id)));
+  }
+  $('roleChat').value = items.some(([id]) => id === state.model) ? state.model : items[0]?.[0] ?? '';
+  $('roleChat').disabled = !chatReady || pending.has('model') || pending.has('refresh') || state.authBusy;
+}
+$('roleChat').onchange = async () => {
+  const id = $('roleChat').value;
+  if (id && id !== state.model && !(await call('model', {id}))) $('roleChat').value = state.model;
+};
 $('cancelHandsfree').onclick = () => panel.close();
 $('stopHotkey').onchange = async () => {
   await call('setStopHotkey',{accelerator:$('stopHotkey').value},result => {

@@ -78,8 +78,9 @@ function counts(input,ok,max){
 }
 const wireType=/^[A-Za-z][\w.-]{0,63}$/;
 // #19 one Live session start, end or refused start: provider kind, phase, counts and the duration only. The end row adds debug counts:
-// audio frames and bytes sent, mic level, echo-guard time, server event type names and non-fatal error codes. Never audio, transcript, key or address.
-function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns,framesSent,bytesSent,levelMax,levelFrames,mutedMs,events,softErrors}){
+// audio frames and bytes sent, mic level, echo-guard time, server event type names, non-fatal error codes, and the server's error code/type names
+// (`errorName` for the error that ended the session, `errorNames` counts all of them). Never audio, transcript, key, address or error message.
+function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns,framesSent,bytesSent,levelMax,levelFrames,mutedMs,events,softErrors,errorName,errorNames}){
   const safe={};
   if(['openai','gemini','gpt-live'].includes(provider))safe.provider=provider;
   if(['start','end','refused'].includes(phase))safe.phase=phase;
@@ -90,6 +91,9 @@ function liveStat({provider,phase,durationSec,turns,toolCalls,bargeIns,framesSen
   const seen=counts(events,key=>wireType.test(key),30),soft=counts(softErrors,key=>codes.has(key),10);
   if(seen)safe.events=seen;
   if(soft)safe.softErrors=soft;
+  const names=counts(errorNames,key=>wireType.test(key),10);
+  if(names)safe.errorNames=names;
+  if(typeof errorName==='string'&&wireType.test(errorName))safe.errorName=errorName;
   return safe;
 }
 // Check: counts only.

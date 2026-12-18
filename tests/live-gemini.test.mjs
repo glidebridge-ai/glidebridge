@@ -111,7 +111,7 @@ test('cancellation, interrupted, goAway and unknown messages',async()=>{
 test('errors after ready carry only our text; close is reported once; no reconnect',async()=>{
   const {ws,conn,events}=await ready();
   ws.say({error:{code:429,status:'RESOURCE_EXHAUSTED',message:'AIza-secret'}});
-  const e=events.at(-1);assert.deepEqual([e.type,e.code,e.fatal],['error','rate_limit',true]);assert.doesNotMatch(e.message,/AIza|secret/);
+  const e=events.at(-1);assert.deepEqual([e.type,e.code,e.fatal,e.name],['error','rate_limit',true,'RESOURCE_EXHAUSTED']);assert.doesNotMatch(e.message,/AIza|secret/);
   ws.close(1006);conn.close();
   assert.equal(events.filter(x=>x.type==='closed').length,1);assert.equal(FakeSocket.last,ws);
 });

@@ -32,6 +32,20 @@ export const PRESETS={
   litellm:{label:'LiteLLM / company gateway',base:'http://127.0.0.1:4000/v1',editable:true,formats:['chat','responses','anthropic','realtime'],header:FREE_HEADER,help:'A gateway can forward to many vendors. Set the key header it expects.'},
   other:{label:'Other',base:null,editable:true,formats:['chat','responses','anthropic','realtime'],header:FREE_HEADER,help:'Any server with one of these API formats.'}
 };
+// Model kinds: the job a model can do. `chat`, `live` (a Live API format), `stt` (speech to text) or `tts` (text to speech: not supported yet, shown only in Models & servers).
+// Pure: from the API format and the name. A saved `kind` (Model settings → Type) wins when it fits the format: `live` needs a Live format, `chat` and `stt` a chat format.
+export const KINDS=['chat','live','stt','tts'],KIND_CHOICES=['chat','live','stt'];
+const STT_NAME=/transcri|whisper|speech[-_ ]?to[-_ ]?text|(?:^|[^a-z0-9])(?:stt|asr)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])nova-?\d/i;
+const TTS_NAME=/(?:^|[^a-z0-9])tts(?:[^a-z0-9]|$)|text[-_ ]?to[-_ ]?speech|mai-voice/i;
+export const kindFits=(kind,format)=>kind==='live'?Boolean(FORMATS[format]?.live):KIND_CHOICES.includes(kind)&&!FORMATS[format]?.live;
+export function modelKind(name,format,kind){
+  if(kind!==undefined&&kindFits(kind,format))return kind;
+  if(FORMATS[format]?.live)return 'live';
+  const text=String(name??'');
+  return TTS_NAME.test(text)?'tts':STT_NAME.test(text)?'stt':'chat';
+}
+// The kind of every saved model entry, per server ({serverId:{remoteId:kind}}). Listed models that are not saved are chat (the router lists only chat models).
+export const kindsOf=providers=>Object.fromEntries(providers.map(p=>[p.id,Object.fromEntries(Object.entries(p.models??{}).map(([name,m])=>[name,modelKind(name,m.format??p.defaultFormat,m.kind)]))]));
 export const isFixed=preset=>Boolean(preset.base)&&!preset.editable;
 export const hasChat=preset=>preset.formats.some(f=>CHAT_FORMATS.has(f));
 export const hasLive=preset=>preset.formats.some(f=>FORMATS[f].live);

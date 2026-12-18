@@ -13,7 +13,7 @@ Microphone capture, speech detection, on-device Whisper, optional speech servers
 
 ## Overview
 - Default speech engine: on-device whisper.cpp with a Silero voice detector (id `WHISPER_ID` in `app/stt.mjs`).
-- Optional: a speech server (`stt-openai` or `stt-deepgram`) picked in Preferences → Voice.
+- Optional: a speech server (`stt-openai` or `stt-deepgram`), added in Preferences → Voice → Speech servers and picked in Preferences → Use models for → Speech-to-text (`#sttSelect`).
 - Optional: spoken replies in hands-free mode (Windows SAPI).
 - Out of scope: C# loading ([native-helpers](native-helpers.instructions.md)), Live voice ([live-mode](live-mode.instructions.md)), hands-free logic in `Assistant` ([agent-loop](agent-loop.instructions.md)), fixtures and tests ([testing-demo](testing-demo.instructions.md)), payload restore tools ([release-packaging](release-packaging.instructions.md)).
 

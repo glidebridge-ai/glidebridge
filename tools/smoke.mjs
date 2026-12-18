@@ -149,13 +149,14 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>run('document.getElementById("allowCapture").checked&&!document.getElementById("allowCapture").disabled'),'toggle shows the saved value');
   await queryClick('#allowCapture');
   await until(()=>agent.state.allowCapture===false&&!('allowCapture' in JSON.parse(readFileSync(agent.settingsPath,'utf8'))),'screenshots of Glidebridge blocked again');
-  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.getAttribute("aria-selected")+t.tabIndex).join()'),'true0,false-1,false-1,false-1,false-1');
+  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.getAttribute("aria-selected")+t.tabIndex).join()'),'true0,false-1,false-1,false-1,false-1,false-1');
+  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.textContent).join("|")'),'General|Use models for|Models & servers|Voice|Desktop|Privacy & diagnostics');
   await screen('prefs-general');
   await run('(()=>{const k=document.querySelector("#stopHotkey");k.value="F9";k.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.stopHotkey.effective==='F9','configured stop shortcut');
   await run('document.getElementById("tab-general").focus()');
   await navKey('ArrowDown');
-  assert.equal(await run('document.activeElement.id+":"+document.querySelector("#settingsPages [role=tabpanel]:not([hidden])").id'),'tab-models:sec-models');
+  assert.equal(await run('document.activeElement.id+":"+document.querySelector("#settingsPages [role=tabpanel]:not([hidden])").id'),'tab-roles:sec-roles');
   await navKey('End');
   assert.equal(await sections(),'sec-privacy');
   await navKey('ArrowDown');
@@ -196,7 +197,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.equal(await run('document.activeElement.dataset.key'),'menu:demo-server','focus goes back to the server menu button');
   // One column (C+): ChatGPT first, then the servers; no second pane. ChatGPT has no menu and no Model settings.
   assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group),!!document.getElementById("serverPane"),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["chatgpt","demo-server","demo-catalog"],false,true]');
-  assert.equal(await run('(()=>{const g=document.querySelector("#providerList [data-group=chatgpt]");return JSON.stringify([!!g.querySelector(".modelEditButton"),!!g.querySelector("[data-menu]"),g.querySelector(".groupHead").textContent.includes("from your ChatGPT plan"),document.querySelectorAll("#providerList [data-group=demo-server] .modelRow").length])})()'),'[false,false,true,1]');
+  assert.equal(await run('(()=>{const g=document.querySelector("#providerList [data-group=chatgpt]");return JSON.stringify([!!g.querySelector(".modelEditButton"),!!g.querySelector("[data-menu]"),g.querySelector(".groupHead").textContent.includes("from your ChatGPT plan"),document.querySelectorAll("#providerList [data-group=demo-server] .modelRow").length])})()'),'[false,false,true,2]');
+  // Type badges: demo-transcribe is a saved speech-to-text name on a chat format. It is shown here with its badge, its picker switch is off, and it never reaches the chat model list.
+  assert.equal(await run('(()=>{const r=m=>document.querySelector("#providerList [data-model=\'demo-server/"+m+"\']");return JSON.stringify([r("demo-chat").querySelector(".kindPill").textContent,r("demo-transcribe").querySelector(".kindPill").textContent,r("demo-transcribe").querySelector(".kindPill").className,r("demo-transcribe").querySelector(".pickSwitch").disabled,r("demo-chat").querySelector(".pickSwitch").disabled,document.querySelector("#providerList [data-group=chatgpt] .kindPill").textContent])})()'),
+    '["Chat","Speech-to-text","kindPill stt",true,false,"Chat"]');
+  assert.equal(agent.state.models.some(m=>m.id==='demo-server/demo-transcribe'),false,'a speech model is not a chat model');
   // Model settings (P1) in the popup: only a changed value is saved; the new name shows in the picker after the refresh.
   await queryClick('#providerList [data-group=demo-server] .modelEditButton');
   await until(()=>run('document.getElementById("modelsDialog").open&&!document.getElementById("modelForm").hidden&&document.getElementById("modelLabel").value==="Demo Chat"&&document.getElementById("modelContext").value==="32768"'),'model settings popup with the saved values');
@@ -336,10 +341,22 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await run('(()=>{const t=document.querySelector("#threshold");t.value='+JSON.stringify(threshold)+';})()');
   await click('save');
   await until(()=>agent.state.threshold===Number(threshold),'threshold restored');
-  await queryClick('#chooseModel');
-  await until(()=>run('document.querySelector("#panel").open&&document.querySelector("#panel").dataset.view==="models"&&!document.querySelector("#modelsPanel").hidden'),'Choose active model opens the model panel');
-  await click('close');
-  await click('preferences');
+  // Use models for (Phase 1): one page to choose a model per job. The moved controls keep their ids; the old places are gone.
+  await tab('roles');
+  assert.equal(await sections(),'sec-roles');
+  assert.equal(await run('JSON.stringify([["roleChat","roleChips","sttSelect","spokenReplies","liveModelSelect","liveVoice","liveTranscribe","liveBackend","liveEcho","liveLimit"].filter(id=>!document.querySelector("#sec-roles #"+id)),["liveProvider","chooseModel","modelSettings"].filter(id=>document.getElementById(id))])'),'[[],[]]');
+  assert.equal(await run('["sttSelect","liveModelSelect","liveBackend","liveEcho"].map(id=>document.querySelector("label[for="+id+"]").textContent).join("|")'),'Speech-to-text|Live voice model|Tool model|Microphone during replies');
+  assert.equal(await run('[...document.querySelectorAll("#liveEcho option")].map(o=>o.textContent).join("|")'),'Muted while it speaks (speakers)|Always open (headset)');
+  await until(()=>run('(()=>{const c=document.getElementById("roleChips").textContent;return c.includes("Chat: ready")&&c.includes("Speech-to-text: on this PC")&&c.includes("Live: ready")})()'),'status chips');
+  await until(async()=>await run('JSON.stringify([...document.getElementById("roleChat").options].map(o=>o.value))')===JSON.stringify(agent.state.models.map(m=>m.id)),'the Chat list has the chat models only');
+  assert.equal(await run('[...document.getElementById("roleChat").options].some(o=>o.value.includes("demo-transcribe"))'),false);
+  assert.equal(await run('document.getElementById("roleChat").value'),agent.state.model);
+  const chatBefore=agent.state.model;
+  await run('(()=>{const s=document.getElementById("roleChat");s.value="demo-server/demo-chat";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.model==='demo-server/demo-chat','Chat model chosen in Use models for');
+  await run('(()=>{const s=document.getElementById("roleChat");s.value='+JSON.stringify(chatBefore)+';s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>agent.state.model===chatBefore,'Chat model restored');
+  await screen('prefs-roles');
   await tab('voice');
   assert.equal(await sections(),'sec-voice');
   await until(()=>run('Array.from(document.querySelector("#voiceLanguage").options).some(o=>o.value==="en")'),'bundled local languages in settings');
@@ -347,7 +364,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>agent.state.voiceLanguage==='en','pinned voice language');
   // Speech servers (#25): the select lists Whisper and the demo server; picking it is saved; Test needs no microphone.
   await until(()=>run('[...document.getElementById("sttSelect").options].map(o=>o.value).join()==="whisper,demo-speech"'),'speech select lists the demo server');
-  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("Audio is sent")&&document.getElementById("sttForm").hidden'),true);
+  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttForm").hidden'),true);
   await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.sttProvider==='demo-speech','speech server chosen');
   await queryClick('#sttList .sttTest');
@@ -534,8 +551,9 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   assert.deepEqual(agent.state.liveOptions.map(o=>o.id),['demo-live']);
   // The reason line shows only while the Live button is off; a ready button needs no hint.
   assert.equal(await run('document.querySelector("#liveHint").hidden'),true);
-  // P6: the Live model and voice are chosen in Preferences → Voice and saved with the provider.
-  assert.equal(await run('document.querySelector("#liveModelSelect").value+"|"+document.querySelector("#liveVoice").value'),'gpt-realtime-2.1|marin');
+  // P6: the Live model and voice are chosen in Preferences → Use models for and saved with the provider. One list over all Live servers: "model · server (turn-based)".
+  assert.equal(await run('document.querySelector("#liveModelSelect").value+"|"+document.querySelector("#liveVoice").value'),'demo-live\ngpt-realtime-2.1|marin');
+  assert.equal(await run('[...document.querySelectorAll("#liveModelSelect option")].map(o=>o.textContent).join("|")'),'gpt-realtime-2.1 · Demo Live (offline) (turn-based)|Other model on Demo Live (offline)…');
   assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
   // The transcription model shows for OpenAI Realtime only (the demo has no gpt-live or Gemini server, so the hidden case is a unit test).
   assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
