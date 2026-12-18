@@ -537,8 +537,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await ask('Ask me a sample question.');
   await until(()=>run('!document.querySelector("#askCard").hidden&&document.querySelectorAll("#askOptions input[type=radio]").length===3'),'question card');
   await screen('question');
-  await queryClick('#askOptions input[value="1"]');
-  await click('askSend');
+  assert.equal(await run('[...document.querySelectorAll("#askOptions .askNum")].map(b=>b.textContent).join()'),'1,2,3');
+  // Number keys pick an option inside the main window; Enter sends it.
+  await run('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"2",code:"Digit2",bubbles:true}))');
+  assert.equal(await run('document.querySelector("#askOptions input[value=\\"1\\"]").checked&&!document.querySelector("#askSend").disabled'),true);
+  await run('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}))');
   await until(()=>!agent.main&&!agent.state.ask,'answered question');
   assert.ok(seen('"choices":["Green"]'));assert.match(agent.messages.at(-1).text,/simulated answer/);
   await until(()=>run('document.querySelector("#askCard").hidden&&[...document.querySelectorAll(".message.tool summary")].some(s=>s.textContent.includes("your answer: Green"))'),'answer shown in chat');
@@ -622,6 +625,26 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&agent.state.voice==='off','local voice Stop restores main');
   assert.equal(userTexts().length,turns);
   assert.equal(captureCount,prior);
+  // A hands-free question: numbered widget buttons, a number key in the widget, and a spoken number matched on this PC.
+  const beforeAsk=scripted;
+  await click('handsfreeEntry');
+  await until(()=>!!widget()&&scripted!==beforeAsk&&agent.state.voice==='handsfree','hands-free question ready');
+  const sampleAnswer=color=>new RegExp('^Answer to q\\d+ \\("Which sample color should I use\\?"\\): '+color+'$');
+  // The first hands-free phrase carries a screenshot (the demo then clicks); the question comes on the next phrase.
+  scripted.onText('Glide, hello.');
+  await until(()=>!agent.main&&userTexts().includes('Glide, hello.'),'first hands-free phrase done');
+  scripted.onText('Glide, ask me a sample question.');
+  await until(()=>agent.state.ask&&!agent.main,'hands-free question shown');
+  await until(()=>widgetRun('[...document.querySelectorAll("#widgetOptions button b")].map(b=>b.textContent).join()==="1,2,3"'),'numbered widget options');
+  await widgetRun('document.dispatchEvent(new KeyboardEvent("keydown",{key:"2",code:"Digit2"}))');
+  await until(()=>!agent.main&&!agent.state.ask&&sampleAnswer('Green').test(userTexts().at(-1)??''),'widget number key answer');
+  scripted.onText('Glide, ask me a sample question.');
+  await until(()=>agent.state.ask&&!agent.main,'second hands-free question shown');
+  scripted.onText('three');
+  await until(()=>!agent.main&&!agent.state.ask&&sampleAnswer('Orange').test(userTexts().at(-1)??''),'spoken number answer');
+  assert.equal(agent.history.recent().filter(e=>e.role==='user').at(-1).via,'voice');
+  await widgetRun('document.querySelector("#widgetRestore").click()');
+  await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&agent.state.voice==='off','question widget restore');
   agent.windows.capture=capture;
   // #19 Live in the demo: the offline Live provider is the only choice, so the button is ready. No real audio, key or network.
   await until(()=>run('!document.querySelector("#liveEntry").disabled'),'Live button ready');

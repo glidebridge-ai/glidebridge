@@ -502,7 +502,8 @@ function renderAsk() {
   if (!key) return;
   setText('askQuestion', ask.question);
   $('askOptions').setAttribute('role', ask.multi === true ? 'group' : 'radiogroup');
-  setText('askHint', ask.multi === true ? 'Choose one or more, or type your answer' : 'Choose one, or type your answer');
+  const range = ask.options.length > 1 ? '1–' + ask.options.length : '1';
+  setText('askHint', 'Choose or press ' + range + (ask.multi === true ? ', then Send' : ', then Enter') + ', or type your answer');
   ask.options.forEach((option, index) => {
     const label = node('label', null, 'askOption');
     const input = node('input');
@@ -510,13 +511,39 @@ function renderAsk() {
     input.name = 'askChoice';
     input.value = String(index);
     input.onchange = controls;
+    if (index < 9) input.setAttribute('aria-keyshortcuts', String(index + 1));
     const caption = node('span', option);
     caption.dir = 'auto';
-    label.append(input, caption);
+    label.append(input, node('b', String(index + 1), 'askNum'), caption);
     $('askOptions').append(label);
   });
 }
 function askChoices() { return [...$('askOptions').querySelectorAll('input:checked')].map(input => Number(input.value)); }
+// Keys 1-9 pick an option of the open question and Enter sends it. Only in this window, and not while
+// the user types in a text field (the option inputs themselves are allowed). Returns true when handled.
+function askKeydown(event) {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.repeat || panel.open || previewDialog.open) return false;
+  const target = event.target;
+  const typing = target instanceof HTMLTextAreaElement || target?.isContentEditable ||
+    target instanceof HTMLSelectElement || target instanceof HTMLInputElement && !target.closest('#askOptions');
+  if (typing) return false;
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code || '');
+  if (digit) {
+    const input = $('askOptions').querySelector('input[value="' + (Number(digit[1]) - 1) + '"]');
+    if (!input || input.disabled) return false;
+    event.preventDefault();
+    input.checked = input.type === 'checkbox' ? !input.checked : true;
+    input.focus();
+    controls();
+    return true;
+  }
+  if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && !$('askSend').disabled) {
+    event.preventDefault();
+    $('askSend').click();
+    return true;
+  }
+  return false;
+}
 $('askSend').onclick = () => {
   const id = state?.ask?.id, choices = askChoices();
   if (id && choices.length) call('answerAsk', {id, choices});
@@ -3296,6 +3323,7 @@ document.addEventListener('keydown', event => {
       return;
     }
   }
+  if (askKey && !$('askCard').hidden && askKeydown(event)) return;
   const escape = event.key === 'Escape' && !event.isComposing && !panel.open && !previewDialog.open;
   const shortcut = hotkeyMatch(event);
   if ((escape || shortcut) && canStop()) {
