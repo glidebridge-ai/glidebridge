@@ -67,13 +67,13 @@ test('happy path: steps run before the response completes and the result equals 
     const {agent,log,w}=await setup(async(o,n,w)=>{
       if(n>0)return {text:'done'};
       const call=cmd('desktop_batch',{frame:frameOf(o.input),steps:[click,click2]},'s1');
-      if(o.onToolDelta){await deltas(o,call);await until(()=>w.acts.length===2);}
+      if(stream){await deltas(o,call);await until(()=>w.acts.length===2);}
       actsAtCompletion=w.acts.length;
       return {text:'I will click twice.',calls:[call]};
     },{stream,diagnostics,dir});
     agent.send('click two things');await agent.pending;
     assert.equal(agent.messages.at(-1).text,'done');
-    assert.equal('onToolDelta' in log[0],stream,'the listener is passed only with the setting on');
+    assert.equal(typeof log[0].onToolDelta,'function','the main chat always gets the listener (tool rows); steps start early only with the setting on');
     runs[stream]={batch:batchOf(log[1]),acts:w.acts,actsAtCompletion,steps:hiddenSteps(agent),restores:w.restores,dir};
   }
   const [off,on]=[runs[false],runs[true]];
@@ -204,11 +204,14 @@ test('a provider error after a sent step is never retried (web search and thinki
   }
 });
 
-test('toggle off: no listener, and deltas from a provider never start a step before completion',async()=>{
+test('toggle off: deltas from a provider never start a step before completion',async()=>{
   const {agent,log,w}=await setup(async(o,n,w)=>{
     if(n>0)return {text:'done'};
-    assert.equal(o.onToolDelta,undefined);
-    return {calls:[cmd('desktop_batch',{frame:frameOf(o.input),steps:[click]},'s1')]};
+    const call=cmd('desktop_batch',{frame:frameOf(o.input),steps:[click]},'s1');
+    assert.equal(typeof o.onToolDelta,'function','the listener is there for tool rows only');
+    await deltas(o,call);await sleep(20);
+    assert.equal(w.acts.length,0,'no step ran while the call was written');
+    return {calls:[call]};
   },{stream:false});
   agent.send('click');await agent.pending;
   assert.deepEqual(w.acts,[click]);assert.equal(batchOf(log[1]).status,'complete');
