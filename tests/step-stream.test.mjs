@@ -219,7 +219,9 @@ test('streamed run: an invalid later step stops the run; steps already sent stay
   assert.equal(r.status,'failed');assert.match(r.sourceError,/outside/);
   assert.deepEqual(w.acts.map(a=>a.x),[1],'the bad step never ran and the first one ran once');
   assert.equal(r.results.length,1);assert.equal(r.results[0].dispatch,'sent');assert.equal(r.completed,1);assert.equal(r.unstarted,0);
-  assert.equal(seen.length,1);assert.equal(r.shot,null);assert.equal(r.autoView,undefined,'a failed batch gets no automatic view');
+  assert.equal(seen.length,1);assert.equal(r.autoView,undefined,'a failed batch gets no automatic view');
+  assert.equal(r.shot.frame,'fresh-1','a failed batch that sent input gets one passive view');assert.equal(w.views[0][4],null,'never compared');
+  assert.match(r.afterStop.message,/Steps marked sent did happen; never send them again\. Replan from this image\./);
   assert.deepEqual(w.calls,['watch','unwatch']);
 });
 test('streamed run: a call that ends early or a broken stream stops with the sent steps reported',async()=>{

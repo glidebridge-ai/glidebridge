@@ -182,6 +182,17 @@ static class WindowsNativeCheck
             image.SetPixel(36,4,Color.White);
             Equal(pixelHash.Invoke(null,new object[]{image}).Equals(before),false);
         }
+        // A small cursor bump (up to 16 physical px on each axis) keeps the anchor; a bigger move does not.
+        MethodInfo near = cls.GetMethod("Near",StaticPrivate), windowPart = cls.GetMethod("WindowPart",StaticPrivate);
+        Equal(near.Invoke(null,new object[]{new Point(100,100),100,100}),true);
+        Equal(near.Invoke(null,new object[]{new Point(116,84),100,100}),true);
+        Equal(near.Invoke(null,new object[]{new Point(117,100),100,100}),false);
+        Equal(near.Invoke(null,new object[]{new Point(100,-17),100,0}),false);
+        // Pointer steps compare only the window part of the foreground stamp.
+        Equal(windowPart.Invoke(null,new object[]{"w1:0,0,10,10:96:0:0/f9"}),"w1:0,0,10,10:96:0:0");
+        Equal(windowPart.Invoke(null,new object[]{"no-focus-part"}),"no-focus-part");
+        Equal(windowPart.Invoke(null,new object[]{""}),"");
+        Console.WriteLine("PASS: cursor slack and window part of the foreground stamp");
         Console.WriteLine("PASS: sampling deadlines, FPS cap, and bounds (no Win32 calls)");
         Console.WriteLine("PASS: image format check, JPEG/PNG encoding and format-independent pixel hash");
         Console.WriteLine("PASS: virtual coordinates, crop geometry, INPUT layout, privacy clips/drag paths and dispatch-state errors (no Win32 calls)");

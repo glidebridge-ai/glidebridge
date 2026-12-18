@@ -77,7 +77,7 @@ test('2048 mock: cursor guard stops input, supplies one current view, continues 
     const output=o.input.filter(x=>x.type==='function_call_output').at(-1).output;
     if(sequence===4){
       assert.notEqual(frame.frame,last);assert.equal(frame.unchangedPixels,true);
-      assert.match(output,/cursor-stale.*unstarted.*Fresh read-only view/);
+      assert.match(output,/cursor-stale.*unstarted.*Fresh view of the same display and front window/);
       assert.match(output,/do not replay/);
       assert.ok(names(o).includes('desktop_batch'));
       return {calls:[call('desktop_batch',3,{frame:frame.frame,steps:[{kind:'click',x:401,y:221},{kind:'key',keys:'RIGHT'}]})]};
@@ -91,14 +91,17 @@ test('2048 mock: cursor guard stops input, supplies one current view, continues 
   assert.deepEqual(moves,['click:12','key:UP','cursor-drift','click:401','key:RIGHT']);
   assert.match(a.messages.at(-1).text,/latest board view/);
 });
-test('unexpected foreground prevents input and does not automatically capture another window',async()=>{
+test('unexpected foreground prevents input and does not share a capture of another window',async()=>{
   const fake=demoAdapter();let count=0,act=0,n=0;
   const rawCapture=fake.windows.capture;
-  fake.windows.capture=async o=>{count++;return rawCapture(o);};
-  fake.windows.act=async()=>{act++;throw Object.assign(Error('Foreground or focused control changed. Capture again.'),{code:'focus-stale',effect:'none'});};
+  // The one recovery capture finds another front window: its pixels are discarded.
+  fake.windows.capture=async o=>{count++;const f=await rawCapture(o);
+    return {...f,region:{x:0,y:0,width:f.display.width,height:f.display.height},displayState:'same-monitor',desktopState:'same-topology',
+      foreground:count===1?'intended-game/3':'another-window/7'};};
+  fake.windows.act=async()=>{act++;throw Object.assign(Error('The front window changed. Capture again.'),{code:'focus-stale',effect:'none'});};
   fake.provider.run=async o=>{
     const frame=shot(o.input);
-    if(n++===0)return {calls:[call('capture',1)]};
+    if(n++===0)return {calls:[call('capture',1,{displayId:'sample-2'})]};
     if(n===2)return {calls:[call('desktop_batch',2,{frame:frame.frame,steps:[click,key]})]};
     assert.equal(frame,null);
     const output=o.input.filter(x=>x.type==='function_call_output').at(-1).output;
@@ -107,7 +110,7 @@ test('unexpected foreground prevents input and does not automatically capture an
     return {text:'Please put the game back in front before we continue.'};
   };
   const a=await run('Play the board while it remains in focus.',fake);
-  assert.equal(count,1);assert.equal(act,1);assert.match(a.messages.at(-1).text,/game back in front/);
+  assert.equal(count,2);assert.equal(act,1);assert.match(a.messages.at(-1).text,/game back in front/);
 });
 test('provider logs only canonical cache receipt shape and actual route variant',async()=>{
   const root=await folder(),diagnostics=new Diagnostics({dir:root}),fake=demoAdapter();

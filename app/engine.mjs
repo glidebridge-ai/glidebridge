@@ -78,9 +78,23 @@ const canSee=model=>Boolean(model?.images);
 function sameRegion(a,b){
   return !!a&&!!b&&['x','y','width','height'].every(k=>Number.isInteger(a[k])&&a[k]===b[k]);
 }
+// The foreground stamp is "window/focused control"; a recovery view needs only the same front window.
+const windowPart=s=>typeof s==='string'?s.split('/')[0]:s;
 function sameView(anchor,image){
   return !!anchor&&!!image&&sameRegion(anchor.region,image.region)&&
-    ['displayId','displayState','desktopState','foreground'].every(k=>typeof anchor[k]==='string'&&anchor[k].length>0&&anchor[k]===image[k]);
+    ['displayId','displayState','desktopState','foreground'].every(k=>typeof anchor[k]==='string'&&anchor[k].length>0&&
+      (k==='foreground'?windowPart(anchor[k])===windowPart(image[k]):anchor[k]===image[k]));
+}
+// Diagnostics code of a finished desktop batch.
+const batchCode=status=>status==='complete'?undefined:status==='paused-by-user'?'user-active':status==='failed'?'failed':'interrupted';
+// A batch (or its first step) refused as stale sent no input: one fresh capture of the same display. Pixels are shared only
+// when the display, region and front window still match the anchor (sameView).
+const staleCodes=new Set(['frame-stale','cursor-stale','focus-stale']);
+async function staleView({observe,anchor,signal,logError}){
+  const refused='\nNo refreshed pixels were shared: the display, region or front window changed. Capture again, or ask the user to refocus the intended app.';
+  if(!anchor?.displayId)return refused;
+  try{return '\nFresh view of the same display and front window for replan: '+JSON.stringify(await observe(anchoredCrop(anchor),anchor.displayId,false,anchor));}
+  catch(err){signal.throwIfAborted();logError('desktop-capture',err);return refused;}
 }
 function anchoredCrop(anchor){
   const {region,display}=anchor;
@@ -142,7 +156,7 @@ function createObserver({assistant,view,signal,worker,model,wantInitial,live=fal
     view.observedAt=Date.now();
     view.activeDisplay=image.displayId??requested??null;
     const id=randomUUID().slice(0,12);
-    view.frame={...image,id};
+    view.frame=view.lastFrame={...image,id};
     const footprint=JSON.stringify([view.activeDisplay,image.width,image.height,image.region??null,image.display?.left??null,image.display?.top??null]);
     const unchangedPixels=Boolean(typeof image.hash==='string'&&view.priorImage?.hash===image.hash&&view.priorImage?.footprint===footprint);
     view.priorImage={hash:image.hash,footprint};
@@ -697,7 +711,7 @@ export class Assistant {
     const {name}=call,{view,cwd}=ctx,history=this.history;
     const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',ask:'Question',ask_close:'Close question'})[name]??name;
     const observe=createObserver({assistant:this,view,signal,model:{images:true},wantInitial:()=>false,live:true});
-    let value='',failed=false;
+    let value='',failed=false,kept=false,stale=null;
     const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call)}));
     try{
       if(name==='powershell'){
@@ -714,13 +728,20 @@ export class Assistant {
           }});
         }finally{this.restoreCursor();}
         const {blockedAnchor,...batch}=outcome,paused=batch.status==='paused-by-user';
-        this.log('desktop-batch',batch.status==='complete'?undefined:paused?'user-active':'interrupted');
-        if(!batch.shot)view.frame=null;
+        this.log('desktop-batch',batchCode(batch.status));
+        // A failed batch that sent input returns a fresh passive view (afterStop); that frame stays usable.
+        kept=Boolean(batch.shot)&&(batch.status!=='failed'||Boolean(batch.afterStop));
+        if(!kept)view.frame=null;
         value=JSON.stringify(batch);
         if(paused){
           value+='\n'+(batch.takeover?.message??takeoverText.busy);
           this.note('Paused: you used the mouse or keyboard. Glidebridge sent no more input.','info','Steps already sent are never repeated.');
-        }else if(batch.status!=='complete')failed=true;
+        }else if(batch.status!=='complete'){
+          failed=true;
+          if(batch.afterStop)value+='\n'+batch.afterStop.message;
+          const last=batch.results.at(-1);
+          if(!kept&&canReobserveAbsentEffect(last)&&staleCodes.has(last.code))stale={anchor:blockedAnchor??view.lastFrame};
+        }
       }else if(name==='ask')value=JSON.stringify(await this.ask(args,{signal,handsFree:true,spoken:null}));
       else if(name==='ask_close'){
         const open=this.asking,closed=this.closeAsk(args.id);
@@ -734,9 +755,13 @@ export class Assistant {
       }
       failed=true;
       this.logError(name==='capture'?'desktop-capture':visual.has(name)?'desktop-batch':'powershell',err);
+      if(name==='desktop_batch'&&canReobserveAbsentEffect(err)&&staleCodes.has(err.code))stale={anchor:view.frame??view.lastFrame};
       value='Action stopped: '+errorText(err);
     }
-    if(failed&&visual.has(name)){view.frame=null;this.state.desktop=false;value+='\nStart with a fresh view. No input is authorized from a stale frame.';}
+    if(failed&&visual.has(name)&&!kept){
+      view.frame=null;this.state.desktop=false;value+='\nStart with a fresh view. No input is authorized from a stale frame.';
+      if(stale)value+=await staleView({observe,anchor:stale.anchor,signal,logError:(...a)=>this.logError(...a)});
+    }
     saveResult(value);
     // The newest screenshot goes to the voice model once and is not kept here.
     let image;
@@ -950,7 +975,7 @@ export class Assistant {
       return timing?.mark(phase);
     };
     mark('accepted');
-    let proactiveRecovered=false;
+    let recoveries=0; // Fresh views after a stale refusal, at most 3 per turn.
     // Tools stay offered after a desktop failure; a fresh frame is still required for more input.
     const allowed=()=>toolset({worker,model});
     const report=()=>{};
@@ -1197,7 +1222,7 @@ export class Assistant {
         const {name}=call;
         const preview=({powershell:'PowerShell',desktop_batch:'Desktop batch',desktop_displays:'Display information',capture:'Screenshot',history:'Read chat history',ask:'Question',ask_close:'Close question'})[name]??name;
         report(preview);
-        let value='',failed=false,recoverable=false,staleCode,recoveryAnchor;
+        let value='',failed=false,recoverable=false,kept=false,staleCode,recoveryAnchor;
         const saveResult=output=>this.record(history,event('tool',preview+'\n'+safeText(output).slice(0,32000),{call:cleanCall(call),...carryOf(call)}));
         try {
           if(discarded)value='Not run: a desktop batch of this response already ran while it was streaming, and a desktop call must run on its own. Send this call again if it is still needed.';
@@ -1224,8 +1249,11 @@ export class Assistant {
             }finally{this.restoreCursor();}
             const {blockedAnchor,...batch}=outcome;
             const paused=batch.status==='paused-by-user';
-            this.log('desktop-batch',batch.status==='complete'?undefined:paused?'user-active':'interrupted');
-            if(batch.shot)mark('first-final-view');else frame=null;
+            this.log('desktop-batch',batchCode(batch.status));
+            // A failed batch that sent input returns a fresh passive view (afterStop); that frame stays usable.
+            kept=Boolean(batch.shot)&&(batch.status!=='failed'||Boolean(batch.afterStop));
+            if(batch.shot)mark('first-final-view');
+            if(!kept)frame=null;
             value=JSON.stringify(batch);
             if(streamed&&!streamed.same)value+='\nThe finished tool call did not match the steps that ran while it was streaming, so the batch stopped. Steps marked sent did happen: never send them again. Other steps did not run.';
             if(paused){
@@ -1235,10 +1263,11 @@ export class Assistant {
                 'Paused: you are using the mouse or keyboard. Glidebridge sent no more input.','info','Steps already sent are never repeated. Expand the latest tool result to see which steps ran.');
             } else if(batch.status!=='complete'){
               failed=true;
+              if(batch.afterStop)value+='\n'+batch.afterStop.message;
               const last=batch.results.at(-1);
               recoverable=last?.ok===false&&last.effect==='none';
               staleCode=canReobserveAbsentEffect(last)?last.code:undefined;
-              recoveryAnchor=blockedAnchor;
+              recoveryAnchor=blockedAnchor??view.lastFrame;
             }
           } else if(name==='ask'){
             // Hands-free only when this turn is a hands-free message and hands-free is still on.
@@ -1259,26 +1288,21 @@ export class Assistant {
           }
           failed=true;
           this.logError(name==='capture'?'desktop-capture':visual.has(name)?'desktop-batch':'powershell',err);
-          if(name==='desktop_batch'&&canReobserveAbsentEffect(err)){recoverable=true;staleCode=err.code;}
+          if(name==='desktop_batch'&&canReobserveAbsentEffect(err)){recoverable=true;staleCode=err.code;recoveryAnchor=frame??view.lastFrame;}
           value='Action stopped: '+errorText(err);
         }
         if(signal.aborted){saveResult(value);signal.throwIfAborted();}
-        if(failed&&visual.has(name)){
+        if(failed&&visual.has(name)&&kept)
+          this.note('A desktop step stopped the batch. Glidebridge took a fresh look.','error','Steps already sent are never repeated. Expand the latest tool result to see which steps ran.');
+        else if(failed&&visual.has(name)){
           frame=null;this.state.desktop=false;
           // Tell the model exactly where the batch stopped. Tools stay available,
           // but no stale frame can authorize another gesture.
           if(staleCode&&recoverable){
             value+='\nThe blocked step did not send input. Prior completed steps still count; do not replay them. The connection is still available. Verify the intended foreground/window and current board before continuing.';
-            if(staleCode==='cursor-stale'&&!proactiveRecovered&&recoveryAnchor?.displayId){
-              proactiveRecovered=true;
-              try{
-                const fresh=await observe(anchoredCrop(recoveryAnchor),recoveryAnchor.displayId,false,recoveryAnchor);
-                value+='\nFresh read-only view from the same display, region and foreground for replan: '+JSON.stringify(fresh);
-              }catch(err){
-                signal.throwIfAborted();
-                this.logError('desktop-capture',err);
-                value+='\nNo refreshed pixels were shared. Ask to restore the intended target or use a new explicitly requested view.';
-              }
+            if(staleCodes.has(staleCode)&&recoveries<3){
+              recoveries++;
+              value+=await staleView({observe,anchor:recoveryAnchor,signal,logError:(...a)=>this.logError(...a)});
             }else value+='\nStart with a fresh view or ask the user to refocus the intended app. No keyboard input is authorized from the stale frame.';
           }
           this.note('A desktop check paused the batch. More input requires a fresh view.','error','Expand the latest tool result to see which steps ran and where it stopped.');

@@ -29,6 +29,14 @@ test('rotates twice and cannot serialize unrecognized or extra values',t=>{
   assert.equal(JSON.parse(readFileSync(diag.path,'utf8').trim().split('\n').at(-1)).stage,'unknown');
   assert.doesNotThrow(()=>diag.record({get code(){throw Error('untrusted');}}));
 });
+test('a failed desktop batch keeps its allowlisted code',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-diag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const diag=new Diagnostics({dir});
+  for(const code of ['failed','user-active','interrupted'])diag.record({stage:'desktop-batch',code});
+  const lines=readFileSync(diag.path,'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(lines.map(l=>[l.stage,l.code]),[['desktop-batch','failed'],['desktop-batch','user-active'],['desktop-batch','interrupted']]);
+});
 test('blocked or redirected diagnostic storage never alters app state',t=>{
   const dir=mkdtempSync(join(tmpdir(),'gb-diag-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
