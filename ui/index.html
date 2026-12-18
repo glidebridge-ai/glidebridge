@@ -100,7 +100,13 @@
       <span id="hint" class="sr-only">Enter sends or steers the current task. Shift + Enter adds a line. Escape stops work and the microphone. Escape closes an open dialog first. Ctrl + K finds chats. Ctrl + L focuses the message box.</span>
       <div class="actions">
         <button id="model" aria-haspopup="dialog" title="Choose a model"><svg><use href="#stack"/></svg><span id="modelName">Model</span><svg class="chevron"><use href="#down"/></svg></button>
-        <select id="thinking" aria-label="Thinking level" title="Thinking level: how much the model thinks before it answers" hidden></select>
+        <div id="thinkingWrap" hidden>
+          <button id="thinking" class="icon" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="thinkingPop" aria-label="Thinking level" title="Thinking level: how much the model thinks before it answers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="dialRing" cx="12" cy="12" r="9"/><path id="thinkingNeedle" d="M12 12V6.2"/><circle class="dialHub" cx="12" cy="12" r="1.5"/></svg></button>
+          <div id="thinkingPop" role="dialog" aria-label="Thinking level" hidden>
+            <div id="thinkingSlide"><div id="thinkingTicks"></div><input id="thinkingRange" type="range" min="0" max="0" step="1" value="0" aria-label="Thinking level"></div>
+            <div id="thinkingButtons"><button id="thinkingOne" type="button" aria-pressed="false" hidden></button><button id="thinkingAuto" type="button" aria-pressed="false" title="Use the model's default">Auto</button></div>
+          </div>
+        </div>
         <div class="spacer"></div>
         <button id="skills" class="icon" aria-haspopup="dialog" aria-label="Skills" title="Choose a local skill"><svg><use href="#slashIcon"/></svg><span id="skillCount" hidden></span></button>
         <button id="attachFiles" class="icon" title="Attach files" aria-label="Attach files"><svg><use href="#paperclip"/></svg></button>

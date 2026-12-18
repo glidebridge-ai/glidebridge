@@ -138,9 +138,31 @@ textarea {display:block; field-sizing:content; min-height:40px; max-height:min(1
 textarea::placeholder {color:var(--muted)}
 .actions {gap:5px; margin-top:10px}
 .actions button {padding:8px 10px; height:35px}
-#thinking {height:35px; min-width:0; max-width:34%; padding:0 6px; border:0; border-radius:8px; background:var(--subtle); color:var(--ink); font-size:.85em; text-overflow:ellipsis}
-#thinking[hidden] {display:none}
-#thinking:hover:not(:disabled) {background:var(--hover)}
+#thinkingWrap {position:relative; flex:none}
+#thinkingWrap[hidden], #thinkingPop[hidden], #thinkingButtons button[hidden], #thinkingSlide[hidden] {display:none}
+#thinking {width:35px; height:35px; padding:0; border-radius:50%; background:var(--subtle); color:var(--bright); touch-action:none}
+#thinking:hover:not(:disabled), #thinking[aria-expanded=true] {background:var(--hover); color:var(--bright)}
+#thinking svg {width:22px; height:22px}
+#thinking .dialHub {fill:currentColor; stroke:none}
+#thinking #thinkingNeedle {stroke-width:2.2}
+#thinking.auto .dialRing {stroke-dasharray:2.4 2.6; opacity:.8}
+#thinkingPop {position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); z-index:20; width:200px; padding:12px 12px 10px; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow)}
+#thinkingSlide {position:relative; height:24px}
+#thinkingTicks {position:absolute; inset:0 9px; display:flex; align-items:center; justify-content:space-between; pointer-events:none;
+  background:linear-gradient(var(--accent),var(--accent)) 0 50%/var(--fill,0%) 2px no-repeat, linear-gradient(var(--line),var(--line)) 0 50%/100% 2px no-repeat}
+#thinkingTicks span {width:6px; height:6px; margin:0 -3px; border-radius:50%; background:var(--line)}
+#thinkingTicks span.on {background:var(--accent)}
+#thinkingRange {position:relative; display:block; width:100%; height:24px; margin:0; padding:0; border:0; border-radius:0; background:transparent; appearance:none; cursor:grab}
+#thinkingRange:active {cursor:grabbing}
+#thinkingRange:focus-visible {outline:none}
+#thinkingRange::-webkit-slider-runnable-track {height:24px; background:transparent}
+#thinkingRange::-webkit-slider-thumb {appearance:none; width:18px; height:18px; margin-top:3px; border-radius:50%; background:var(--bright); box-shadow:0 0 0 4px color-mix(in srgb,var(--bright) 20%,transparent); transition:box-shadow .14s}
+#thinkingRange:active::-webkit-slider-thumb {box-shadow:0 0 0 7px color-mix(in srgb,var(--bright) 22%,transparent)}
+#thinkingRange:focus-visible::-webkit-slider-thumb {outline:2px solid var(--bright); outline-offset:3px}
+#thinkingPop.auto #thinkingRange::-webkit-slider-thumb {opacity:.55}
+#thinkingButtons {display:flex; justify-content:center; gap:6px; margin-top:8px}
+.actions #thinkingButtons button {height:24px; padding:0 10px; border:1px solid var(--line); border-radius:12px; background:none; color:var(--muted); font-size:11px}
+.actions #thinkingButtons button[aria-pressed=true] {background:var(--blue); border-color:var(--accent); color:var(--ink)}
 #model {font-weight:600; color:var(--ink); background-color:var(--subtle)}
 #model:hover:not(:disabled) {background:var(--hover)}
 #modelName {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
