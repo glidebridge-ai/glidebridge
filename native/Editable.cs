@@ -18,8 +18,11 @@ public static class GlideEditable
     static string Probe(int x, int y, uint pid) {
         try {
             AutomationElement edit = AutomationElement.FromPoint(new Point(x,y));
+            // An editable ComboBox (e.g. a browser recipient box) counts too; a
+            // drop-down list fails the writable ValuePattern check below.
             if (edit == null || !Is(edit,AutomationElement.ProcessIdProperty,(int)pid) ||
-                !Is(edit,AutomationElement.ControlTypeProperty,ControlType.Edit) ||
+                !(Is(edit,AutomationElement.ControlTypeProperty,ControlType.Edit) ||
+                  Is(edit,AutomationElement.ControlTypeProperty,ControlType.ComboBox)) ||
                 !Is(edit,AutomationElement.IsPasswordProperty,false) ||
                 !Is(edit,AutomationElement.IsOffscreenProperty,false) ||
                 !Is(edit,AutomationElement.IsEnabledProperty,true) ||

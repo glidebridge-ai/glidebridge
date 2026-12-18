@@ -605,7 +605,10 @@ export class Assistant {
     refuse(this.liveReady(),'no-provider','Choose a provider for Live voice with a saved key first.');
     refuse(!this.state.authBusy&&!this.voiceControl&&!this.live,'busy','Turn off the current microphone mode first.');
     refuse(!this.main,'busy','Wait for the current task to finish, or press Stop.');
-    const {provider:id,echo,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id),info=chosen.info;
+    const {provider:id,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id),info=chosen.info;
+    // gpt-live listens while it talks and streams audio all the time, so the speakers guard would keep the microphone muted: always headset there.
+    // The saved choice is not changed, so Realtime and Gemini keep it.
+    const echo=info.format==='gpt-live'?'headset':this.state.livePrefs.echo;
     const cwd=this.state.workspace,control=new AbortController();
     const ctx={cwd,view:{frame:null,observedAt:0,activeDisplay:null,priorImage:null,initialMedia:null,media:[],live:true},messageId:null};
     const earlier=this.messages.slice(-12).map(m=>(m.role==='user'?'User: ':m.role==='assistant'?'Assistant: ':'')+String(m.text??'')).join('\n');

@@ -98,7 +98,7 @@ The active decoder and two additional finalized phrases can coexist. A fourth pe
 
 ## What is verified
 
-The optional `editableFocused` check applies to a plain click. A local, read-only Windows UI Automation query checks for a visible, enabled, focused, non-password, writable Edit control under the clicked point. It does not read the field value. Its identity stays local and is rechecked before guarded keyboard input. Unknown or changed targets end the batch. Custom controls, rich editors and browser boundaries may fail this conservative check. Only batches requesting it obtain this stronger guard.
+The optional `editableFocused` check applies to a plain click. A local, read-only Windows UI Automation query checks for a visible, enabled, focused, non-password, writable Edit control, or an editable ComboBox (for example a browser's recipient box, such as the Gmail To field), under the clicked point. A drop-down list without a writable value fails. It does not read the field value. Its identity stays local and is rechecked before guarded keyboard input. Unknown or changed targets end the batch. Custom controls, rich editors and browser boundaries may fail this conservative check. Only batches requesting it obtain this stronger guard.
 
 A terminal screenshot can set `delayMs` (0–2500) or sample locally with `waitForChangeMs` (100–2500). Comparisons require the original physical region and compatible masks. A single final view, not intermediate samples, goes into the next request. A changed image may reflect only the caret. A successful input dispatch is not a verified task outcome. Look for the specific result in the final view. Never retry a possibly completed input blindly.
 

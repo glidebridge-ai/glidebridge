@@ -16,7 +16,7 @@ namespace System.Windows {
 }
 namespace System.Windows.Automation {
     public sealed class AutomationProperty {}
-    public static class ControlType { public static readonly object Edit = new object(); }
+    public static class ControlType { public static readonly object Edit = new object(), ComboBox = new object(); }
     public static class ValuePattern { public static readonly AutomationProperty IsReadOnlyProperty = new AutomationProperty(); }
     public sealed class AutomationElement {
         public static readonly AutomationProperty ProcessIdProperty = new AutomationProperty(),
@@ -56,6 +56,15 @@ static class EditableTests {
             Assert(probe(-40,17,17) == null);
             control.Fields[item.Key] = item.Value;
         }
+        // An editable ComboBox passes with the same checks; without a writable ValuePattern it fails.
+        control.Fields[AutomationElement.ControlTypeProperty] = ControlType.ComboBox;
+        Assert(probe(-40,17,17) == stamp);
+        control.Fields.Remove(ValuePattern.IsReadOnlyProperty);
+        Assert(probe(-40,17,17) == null);
+        control.Fields[ValuePattern.IsReadOnlyProperty] = true;
+        Assert(probe(-40,17,17) == null);
+        control.Fields[ValuePattern.IsReadOnlyProperty] = false;
+        control.Fields[AutomationElement.ControlTypeProperty] = ControlType.Edit;
         control.Runtime[2]++;
         string next = probe(-40,17,17);
         Assert(next != stamp && next != null);

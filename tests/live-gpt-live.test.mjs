@@ -9,7 +9,8 @@ import {viewFor} from '../app/providers/formats.mjs';
 import {createGptLive,ROUTE,TALK_ONLY} from '../app/providers/azure-gpt-live.mjs';
 import {LiveSession,createLive,LIVE_FORMATS} from '../app/live.mjs';
 import {ProviderSettings} from '../app/providers/settings.mjs';
-import {demoSafeStorage} from '../app/demo.mjs';
+import {demoSafeStorage,demoAdapter} from '../app/demo.mjs';
+import {Assistant} from '../app/engine.mjs';
 import {decode,toolset} from '../app/tools.mjs';
 import {Diagnostics} from '../app/diag.mjs';
 
@@ -80,26 +81,49 @@ test('audio: the microphone goes out as 24 kHz session.input_audio.append, model
   conn.close();r.conn.close();
   const n=ws.sent.length;conn.sendAudio(Buffer.alloc(3200));assert.equal(ws.sent.length,n);
 });
-test('transcripts: user fragments are joined and flushed on reply, delegation or a quiet pause; reply text is passed on',async()=>{
+const audioDelta=()=>({type:'session.output_audio.delta',delta:Buffer.alloc(48).toString('base64')});
+test('transcripts: user fragments make one line, flushed after a quiet pause, on delegation or on a close; model audio and reply text never cut it',async()=>{
   const events=[],{ws}=await ready({},{},events);
-  ws.say({type:'session.input_transcript.delta',delta:'show me '});ws.say({type:'session.input_transcript.delta',delta:'the files'});
-  ws.say({type:'session.output_transcript.delta',delta:'Sure.'});
-  assert.deepEqual(events.filter(e=>e.type==='user-text').map(e=>[e.text,e.final]),[['show me ',false],['the files',false],['show me the files',true]]);
-  assert.deepEqual(events.find(e=>e.type==='reply-text'),{type:'reply-text',delta:'Sure.'});
+  const finals=()=>events.filter(e=>e.type==='user-text'&&e.final).map(e=>e.text);
+  // gpt-live streams audio all the time and may answer ("mm-hmm") while the user talks
+  ws.say({type:'session.input_transcript.delta',delta:'show me '});ws.say(audioDelta());
+  ws.say({type:'session.output_transcript.delta',delta:'Mm-hmm.'});
+  ws.say({type:'session.input_transcript.delta',delta:'the files'});ws.say(audioDelta());
+  assert.deepEqual(finals(),[]);
+  assert.deepEqual(events.filter(e=>e.type==='user-text').map(e=>e.text),['show me ','the files']);
+  assert.deepEqual(events.find(e=>e.type==='reply-text'),{type:'reply-text',delta:'Mm-hmm.'});
+  await sleep(60);
+  assert.deepEqual(finals(),['show me the files']);
   ws.say({type:'session.input_transcript.delta',delta:'and more'});
   ws.say({type:'session.delegation.created',delegation:{id:'d9',type:'delegation',target:'responses',response_id:'r'}});
-  assert.equal(events.filter(e=>e.final===true).at(-1).text,'and more');
-  ws.say({type:'session.input_transcript.delta',delta:'alone'});
-  await sleep(60);
-  assert.equal(events.filter(e=>e.final===true).at(-1).text,'alone');
+  assert.deepEqual(finals(),['show me the files','and more']);
+  ws.say({type:'session.input_transcript.delta',delta:'last words'});
+  ws.say({type:'session.closed',reason:'expired'});
+  assert.equal(finals().at(-1),'last words');
+  assert.ok(events.findIndex(e=>e.final&&e.text==='last words')<events.findIndex(e=>e.type==='closing'),'the line comes before closing');
+  const more=[],b=await ready({},{},more);
+  b.ws.say({type:'session.input_transcript.delta',delta:'bye'});b.ws.close(1006);
+  assert.deepEqual(more.filter(e=>e.type==='user-text'&&e.final||e.type==='closed').map(e=>e.type),['user-text','closed']);
+});
+test('a reply that ends while the user still talks waits for the user line, so the chat order is the user, then the reply',async()=>{
+  const events=[],{ws}=await ready({heardMs:80},{},events);
+  ws.say({type:'session.input_transcript.delta',delta:'tell me'});
+  ws.say({type:'session.output_transcript.delta',delta:'Sure.'});
+  await sleep(40);assert.equal(events.filter(e=>e.type==='turn-done').length,0,'the quiet time passed, but the user line is open');
+  await sleep(120);
+  const order=events.filter(e=>e.type==='turn-done'||e.type==='user-text'&&e.final).map(e=>e.type);
+  assert.deepEqual(order,['user-text','turn-done']);
 });
 test('a spoken reply ends after the quiet time with a synthetic turn-done; nothing spoken means no turn; a running backend response holds it back',async()=>{
   const events=[],{ws}=await ready({},{backend:'resp'},events);
   await sleep(50);assert.equal(events.filter(e=>e.type==='turn-done').length,0);
-  ws.say({type:'session.output_audio.delta',delta:Buffer.alloc(48).toString('base64')});
+  // audio alone (gpt-live sends it all the time, also silence) neither starts nor holds a reply
+  for(let i=0;i<3;i++)ws.say(audioDelta());
+  await sleep(50);assert.equal(events.filter(e=>e.type==='turn-done').length,0);
   ws.say({type:'session.output_transcript.delta',delta:'Hi'});
   assert.equal(events.filter(e=>e.type==='turn-done').length,0);
-  await sleep(60);
+  const keep=setInterval(()=>ws.say(audioDelta()),5);
+  await sleep(60);clearInterval(keep);
   assert.deepEqual(events.filter(e=>e.type==='turn-done'),[{type:'turn-done',status:'completed'}]);
   await sleep(50);assert.equal(events.filter(e=>e.type==='turn-done').length,1);
   ws.say({type:'session.delegation.created',delegation:{id:'d2',type:'delegation',target:'responses',response_id:'r'}});
@@ -235,6 +259,21 @@ test('createLive.check: a gpt-live model opens a session and closes it; a bad ke
   assert.equal(ws.sent[0].session.model,'live-dep');
   const q=live.check('az','live-dep','gpt-live');FakeSocket.last.open();FakeSocket.last.say({type:'error',error:{type:'authentication_error'}});
   assert.deepEqual(await q,{code:'auth'});
+});
+test('engine: gpt-live always uses Headset (the microphone stays open); the saved echo choice is kept for Realtime',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-gptlive-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {live}=rig(t);live.setOptions('az',{model:'live-dep'});
+  const adapter=demoAdapter();
+  const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,live});
+  await a.connect();t.after(()=>a.stop({quiet:true}));
+  a.setLive({provider:'az',echo:'speakers'});
+  a.microphone('live');
+  assert.deepEqual([a.state.live.echo,a.live.echo,a.state.livePrefs.echo],['headset','headset','speakers']);
+  a.stop({quiet:true});assert.equal(a.live,null);
+  live.setOptions('az',{model:'rt-dep'});
+  a.microphone('live');
+  assert.deepEqual([a.state.live.echo,a.live.echo],['speakers','speakers']);
+  a.stop({quiet:true});
 });
 
 function session(t,{backend}={}){

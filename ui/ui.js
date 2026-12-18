@@ -2977,6 +2977,7 @@ $('liveEntry').onclick = () => {
 $('confirmLive').onclick = startLive;
 $('cancelLive').onclick = () => panel.close();
 // Live choices in Preferences → Voice. Changes are only allowed while the microphone is off (the engine checks too).
+const LIVE_ECHO_HELP = $('liveEchoHelp').textContent;
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
   const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
@@ -2986,7 +2987,10 @@ function renderLive() {
   select.replaceChildren(new Option(options.length ? 'Choose a provider' : 'No Live provider (add an OpenAI, Google Gemini or Azure key)',''));
   for (const option of options) select.append(new Option(option.label,option.id));
   select.value = chosen?.id || '';
-  $('liveEcho').value = state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
+  // gpt-live listens while it talks, so the engine always uses Headset for it; the saved choice stays for the other formats.
+  const fullDuplex = chosen?.format === 'gpt-live';
+  $('liveEcho').value = fullDuplex || state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
+  setText('liveEchoHelp',fullDuplex ? 'gpt-live listens while it talks, so the microphone stays open. Use headphones.' : LIVE_ECHO_HELP);
   $('liveLimit').value = String(state.livePrefs?.limitMin ?? 10);
   show('liveChoices',Boolean(chosen));
   if (chosen) {
@@ -3005,6 +3009,7 @@ function renderLive() {
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
   for (const id of ['liveProvider','liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
+  if (fullDuplex) $('liveEcho').disabled = true;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
 // A model, voice or transcription list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.

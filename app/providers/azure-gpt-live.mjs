@@ -12,7 +12,8 @@ const OPEN=1,MAX_OUTPUT=32000,MAX_NOTE=1500;
 export const TALK_ONLY='This app cannot run tasks in this mode.';
 const str=v=>typeof v==='string'&&v?v:undefined;
 
-// `quietMs`: silence after the last spoken output that ends one spoken reply (the API has no end-of-reply event; 1.2 s is unverified). `heardMs`: the same for the user's transcript.
+// `quietMs`: time after the last output transcript delta that ends one spoken reply (the API has no end-of-reply event; 1.2 s is unverified). Output audio does not count:
+// gpt-live streams audio all the time (also silence), so it never goes quiet. `heardMs`: the same for the user's transcript (its only end besides a delegation or a close).
 export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.WebSocket,fetch=globalThis.fetch,setupTimeout=15000,quietMs=1200,heardMs=1500,closeWait=2000}){
   const label=config.label||config.id;
   const auth=()=>{
@@ -51,7 +52,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
         if(closedSent)return;
         stopTimers();
         if(!ready){reject(new ProviderError('network_error','Could not reach '+label+'.',{retryable:true}));closedSent=true;return;}
-        emit({type:'closed',code});closedSent=true;
+        flushHeard();emit({type:'closed',code});closedSent=true;
       };
       // What the user said so far becomes one final transcript line.
       const flushHeard=()=>{
@@ -59,15 +60,14 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
         const text=heard.trim();heard='';
         if(text)emit({type:'user-text',text,final:true});
       };
-      // A spoken reply ends when output stops for `quietMs` and no backend response is running (a finished backend response ends its own turn).
-      const armQuiet=()=>{
-        spoke=true;clearTimeout(quiet);
-        quiet=setTimeout(()=>{
-          if(closing||closedSent||backendActive||!spoke)return;
-          spoke=false;emit({type:'turn-done',status:'completed'});
-        },quietMs);
-        quiet.unref?.();
+      // A spoken reply ends when its transcript stops for `quietMs` and no backend response is running (a finished backend response ends its own turn).
+      // While the user's line is still open the reply waits for it, so the chat keeps the order (user, then reply) without cutting the user's words.
+      const replyDone=()=>{
+        if(closing||closedSent||backendActive||!spoke)return;
+        if(heard.trim()){quiet=setTimeout(replyDone,quietMs);quiet.unref?.();return;}
+        spoke=false;emit({type:'turn-done',status:'completed'});
       };
+      const armQuiet=()=>{spoke=true;clearTimeout(quiet);quiet=setTimeout(replyDone,quietMs);quiet.unref?.();};
       // Graceful close: session.close, then the socket after session.closed or `closeWait`. A server that already closed needs no message.
       const finish=code=>{stopTimers();shut(code);closed(code);};
       const conn={
@@ -130,10 +130,11 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             if(ready)break;
             ready=true;clearTimeout(timer);emit({type:'ready'});resolve(conn);break;
           case 'session.output_audio.delta':
-            if(typeof msg.delta==='string'&&msg.delta){flushHeard();emit({type:'audio',pcm:Buffer.from(msg.delta,'base64')});armQuiet();}
+            if(typeof msg.delta==='string'&&msg.delta)emit({type:'audio',pcm:Buffer.from(msg.delta,'base64')});
             break;
           case 'session.output_transcript.delta':
-            if(typeof msg.delta==='string'&&msg.delta){flushHeard();emit({type:'reply-text',delta:msg.delta});armQuiet();}
+            // User and model fragments interleave (the model may answer while the user talks), so a reply does not end the user's line.
+            if(typeof msg.delta==='string'&&msg.delta){emit({type:'reply-text',delta:msg.delta});armQuiet();}
             break;
           case 'session.input_transcript.delta':
             if(typeof msg.delta==='string'&&msg.delta){
@@ -157,7 +158,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             break;
           case 'session.closed':
             serverClosed=true;
-            if(msg.reason!=='close_requested'&&!closing)emit({type:'closing'});
+            if(msg.reason!=='close_requested'&&!closing){flushHeard();emit({type:'closing'});}
             if(closing||msg.reason==='close_requested')finish(1000);
             break;
           case 'error':{
