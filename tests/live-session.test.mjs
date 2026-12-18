@@ -162,7 +162,7 @@ test('end: input and microphone, then speaker, then socket, then cursor; idempot
   assert.deepEqual(r.order,['mic','speaker','socket','cursor']);
   assert.equal(r.closedWith,1000);assert.equal(r.params.signal.aborted,true);assert.equal(r.muted.at(-1),false);
   const end=r.diag.at(-1);
-  assert.deepEqual(Object.keys(end).sort(),['bargeIns','bytesSent','code','durationSec','events','framesSent','levelFrames','levelMax','mutedMs','phase','provider','softErrors','stage','toolCalls','turns']);
+  assert.deepEqual(Object.keys(end).sort(),['bargeIns','bytesSent','code','durationSec','errorNames','events','framesSent','levelFrames','levelMax','mutedMs','phase','provider','softErrors','stage','toolCalls','turns']);
   assert.equal(end.code,'aborted');assert.doesNotMatch(JSON.stringify(r.diag),/secret|words/);
   assert.match(r.records.at(-1).text,/^Live session ended: stopped, \d+:\d\d\.$/);
   assert.equal(r.records.filter(e=>/ended/.test(e.text)).length,1);
@@ -174,7 +174,8 @@ test('end row debug counts: frames and bytes sent, mic level, echo-guard mute ti
   for(const level of [0,12.4,87,140,NaN])r.mic.onStatus({level});r.mic.onStatus({});
   for(const type of ['session.created','response.output_audio.delta','response.output_audio.delta',42,'bad type!'])r.params.onWire(type);
   for(let i=0;i<40;i++)r.params.onWire('kind.'+i);
-  r.emit({type:'error',fatal:false,code:'rate_limit',message:'my secret words'});r.emit({type:'error',fatal:false,code:'what?'});
+  r.emit({type:'error',fatal:false,code:'rate_limit',name:'rate_limit_exceeded',message:'my secret words'});r.emit({type:'error',fatal:false,code:'what?',name:'my secret words'});
+  r.emit({type:'turn-done',status:'failed',errorName:'server_error'});for(let i=0;i<20;i++)r.emit({type:'error',fatal:false,code:'x',name:'n'+i});
   r.emit({type:'audio',pcm:Buffer.alloc(480),itemId:'it1'});await sleep(15);r.speaker.idle[0]();
   r.emit({type:'audio',pcm:Buffer.alloc(480),itemId:'it2'});await sleep(15);
   r.s.end('stopped');
@@ -183,7 +184,9 @@ test('end row debug counts: frames and bytes sent, mic level, echo-guard mute ti
   assert.ok(end.mutedMs>=25&&end.mutedMs<5000,'both muted stretches, the last one closed by end');
   assert.equal(Object.keys(end.events).length,30);
   assert.deepEqual([end.events['session.created'],end.events['response.output_audio.delta'],end.events.invalid,end.events.other],[1,2,2,14]);
-  assert.deepEqual(end.softErrors,{'rate-limit':1,unexpected:1});
+  assert.equal(end.softErrors['rate-limit'],1);
+  assert.equal(end.errorNames.rate_limit_exceeded,1);assert.equal(end.errorNames.server_error,1);assert.equal(end.errorName,undefined,'no fatal error');
+  assert.equal(Object.keys(end.errorNames).length,10,'capped');
   assert.equal(r.s.ended,true,'a soft error does not end the session');
   assert.doesNotMatch(JSON.stringify(r.diag),/secret|words|what\?/);
 });
@@ -194,8 +197,9 @@ test('idle and time limit end the session; a dropped socket and a fatal error en
   await until(()=>b.endedWith.length===1,'limit');assert.equal(b.endedWith[0].reason,'limit');assert.equal(b.endedWith[0].code,'expired');
   const c=await started();c.emit({type:'closed',code:1006});
   assert.equal(c.endedWith[0].reason,'dropped');assert.equal(c.params.signal.aborted,true);
-  const d=await started();d.emit({type:'error',code:'rate_limit',fatal:true});
+  const d=await started();d.emit({type:'error',code:'rate_limit',name:'context_length_exceeded',fatal:true});
   assert.deepEqual([d.endedWith[0].reason,d.endedWith[0].code],['error','rate-limit']);
+  assert.equal(d.diag.at(-1).errorName,'context_length_exceeded');assert.deepEqual(d.diag.at(-1).errorNames,{context_length_exceeded:1});
   const e=await started();e.emit({type:'error',code:'invalid_request',fatal:false});assert.equal(e.endedWith.length,0);e.s.end();
 });
 test('speaking keeps a session from going idle; sendText and note reach the socket',async()=>{

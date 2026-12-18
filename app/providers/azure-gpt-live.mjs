@@ -2,7 +2,7 @@
 // Everything outside (the socket class, the key reader, fetch) is injected, so tests never touch the network.
 // Tools: the live model cannot name a tool call itself, so with a `backend` (a Responses deployment on the same server) the session delegates to it and only
 // finished function calls from that backend reach Live. With no backend the session is talk only. Never retries and never reconnects. Our own error texts only.
-import {ProviderError,endpoint,keyHeaders,liveCheck,responsesUsage,send} from './common.mjs';
+import {ProviderError,endpoint,errorName,keyHeaders,liveCheck,responsesUsage,send} from './common.mjs';
 import {toTools} from './openai-responses.mjs';
 import {failure} from './openai-realtime.mjs';
 import {toBase64Chunks,upsample16to24,upsampleState} from '../live-audio.mjs';
@@ -46,7 +46,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
       const fail=err=>{
         clearTimeout(timer);
         if(!ready){reject(err);shut(1000);return;}
-        emit({type:'error',code:err.code,message:err.message,fatal:true});
+        emit({type:'error',code:err.code,message:err.message,fatal:true,...(err.errorName?{name:err.errorName}:{})});
       };
       const closed=code=>{
         if(closedSent)return;
@@ -117,10 +117,13 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             emit({type:'turn-done',status:'completed',...(usage?{usage}:{})});
             break;
           }
-          case 'response.failed':case 'response.incomplete':case 'error':
+          case 'response.failed':case 'response.incomplete':case 'error':{
             backendActive=false;clearTimeout(quiet);spoke=false;
-            emit({type:'turn-done',status:'failed'});
+            // The backend's error code or type name (or why it stopped) for the end row only.
+            const error=ev.error??ev.response?.error,name=errorName(error?.code,error?.type,ev.response?.incomplete_details?.reason);
+            emit({type:'turn-done',status:'failed',...(name?{errorName:name}:{})});
             break;
+          }
           default:break; // delegated text is also spoken and appears in the output transcript, so it is not used twice
         }
       };
@@ -165,7 +168,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             const err=failure(label,msg.error?.code,msg.error?.type);
             if(!ready)return fail(err);
             // One command that failed carries our event id; the session goes on.
-            emit({type:'error',code:err.code,message:err.message,fatal:!str(msg.error?.client_event_id)});
+            emit({type:'error',code:err.code,message:err.message,fatal:!str(msg.error?.client_event_id),...(err.errorName?{name:err.errorName}:{})});
             break;
           }
           default:break; // *.appended, *.muted, session.updated, session.usage.updated: nothing to do

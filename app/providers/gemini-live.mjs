@@ -1,7 +1,7 @@
 // Google Gemini Live (BidiGenerateContent) over a WebSocket (#19 Live mode): wire mapping only. The key goes only in the upgrade header
 // `x-goog-api-key`, never in the address (L7: a real key must confirm that Gemini accepts the header). Everything outside (socket class, key reader, fetch) is injected.
 // Never retries and never reconnects: a lost socket is reported once as `closed`. Our own error texts only; a server message is dropped.
-import {ProviderError,endpoint,keyHeaders,liveCheck,send} from './common.mjs';
+import {ProviderError,endpoint,errorName,keyHeaders,liveCheck,send} from './common.mjs';
 import {toTools} from './openai-responses.mjs';
 import {toBase64Chunks} from '../live-audio.mjs';
 
@@ -27,7 +27,13 @@ export function toDeclarations(tools){
   return toTools(tools).map(t=>({name:t.name,description:t.description,...(t.parameters?{parameters:schema(t.parameters)}:{})}));
 }
 // An error message or close becomes one of our own errors; the server text is never passed on.
+// `errorName` keeps the server's status name (for example INVALID_ARGUMENT) for the diagnostics end row; the message stays our own text.
 function failure(label,code='',status=''){
+  const err=failureOf(label,code,status),name=errorName(status,code);
+  if(name)err.errorName=name;
+  return err;
+}
+function failureOf(label,code,status){
   const c=String(code)+' '+String(status);
   if(/UNAUTHENTICATED|PERMISSION_DENIED|API_KEY|\b40[13]\b/i.test(c))return new ProviderError('auth',label+' refused the request. Check the key and access rights.');
   if(/RESOURCE_EXHAUSTED|\b429\b|quota/i.test(c))return new ProviderError('rate_limit',label+' is rate limiting requests. Try again later.',{retryable:true});
@@ -67,7 +73,7 @@ export function createGeminiLive({config,getKey=()=>undefined,WebSocket=globalTh
       const fail=err=>{
         clearTimeout(timer);
         if(!ready){reject(err);shut(1000);return;}
-        emit({type:'error',code:err.code,message:err.message,fatal:true});
+        emit({type:'error',code:err.code,message:err.message,fatal:true,...(err.errorName?{name:err.errorName}:{})});
       };
       const closed=code=>{
         if(closedSent)return;
@@ -112,7 +118,7 @@ export function createGeminiLive({config,getKey=()=>undefined,WebSocket=globalTh
         if(msg.error&&typeof msg.error==='object'){
           const err=failure(label,msg.error.code,msg.error.status);
           if(!ready)return fail(err);
-          emit({type:'error',code:err.code,message:err.message,fatal:true});return;
+          emit({type:'error',code:err.code,message:err.message,fatal:true,...(err.errorName?{name:err.errorName}:{})});return;
         }
         if(!ready)return;
         if(msg.usageMetadata)usage=geminiUsage(msg.usageMetadata)??usage;

@@ -135,7 +135,8 @@
         <div id="settingsLayout">
           <nav id="settingsNav" role="tablist" aria-orientation="vertical" aria-label="Preferences sections">
             <button role="tab" id="tab-general" aria-controls="sec-general" data-section="general" data-jump="login" aria-selected="true" tabindex="0">General</button>
-            <button role="tab" id="tab-models" aria-controls="sec-models" data-section="models" data-jump="settingsForm" aria-selected="false" tabindex="-1">Models</button>
+            <button role="tab" id="tab-roles" aria-controls="sec-roles" data-section="roles" data-jump="rolesSetup" aria-selected="false" tabindex="-1">Use models for</button>
+            <button role="tab" id="tab-models" aria-controls="sec-models" data-section="models" data-jump="settingsForm" aria-selected="false" tabindex="-1">Models &amp; servers</button>
             <button role="tab" id="tab-voice" aria-controls="sec-voice" data-section="voice" data-jump="voiceSetup" aria-selected="false" tabindex="-1">Voice</button>
             <button role="tab" id="tab-desktop" aria-controls="sec-desktop" data-section="desktop" data-jump="toolSafety" aria-selected="false" tabindex="-1">Desktop</button>
             <button role="tab" id="tab-privacy" aria-controls="sec-privacy" data-section="privacy" data-jump="diagnostics" aria-selected="false" tabindex="-1">Privacy &amp; diagnostics</button>
@@ -164,12 +165,76 @@
               <p id="allowCaptureHelp">Off by default. When on, screenshot tools, screen recording and screen sharing can see Glidebridge, and the screenshots Glidebridge sends to the model can show its own window.</p>
             </div>
             </section>
-            <section role="tabpanel" id="sec-models" aria-labelledby="tab-models" tabindex="-1" hidden>
-              <h3 class="secTitle">Models</h3>
-              <div class="setting" id="modelSettings">
-                <div class="row"><span>Active model</span><button id="chooseModel" type="button" aria-haspopup="dialog">Choose active model</button></div>
-                <p>Pick the model used for new messages. Capabilities are listed in the model panel.</p>
+            <section role="tabpanel" id="sec-roles" aria-labelledby="tab-roles" tabindex="-1" hidden>
+              <h3 class="secTitle">Use models for</h3>
+              <p>Pick one model for each job. Each list shows only models that can do that job. Add servers and models under Models &amp; servers.</p>
+              <div id="roleChips" class="roleChips" role="status"></div>
+              <div class="setting" id="rolesSetup" tabindex="-1">
+                <h3>Text</h3>
+                <div class="field">
+                  <label for="roleChat">Chat</label>
+                  <select id="roleChat" aria-describedby="roleChatHelp"></select>
+                  <p id="roleChatHelp">Used in this chat and in new chats. You can also switch in the chat with the model button. Only chat models are listed.</p>
+                </div>
+                <p class="roleInfo"><strong>Workers:</strong> the chat model chooses a chat model for each worker.</p>
+                <p class="roleInfo"><strong>Summaries:</strong> same as chat.</p>
               </div>
+              <div class="setting" id="rolesDictation">
+                <h3>Voice – Dictation and Hands-free</h3>
+                <div class="field">
+                  <label for="sttSelect">Speech-to-text</label>
+                  <select id="sttSelect" aria-describedby="sttNote"><option value="whisper">On-device Whisper (default)</option></select>
+                  <p id="sttNote">Turns your voice into text for the mic button and Hands-free. Whisper runs on this computer. A speech server gets your microphone audio.</p>
+                  <p><button id="sttServersLink" class="linkButton" type="button">Add or edit speech servers (Voice page)</button></p>
+                </div>
+                <div id="spokenReplySettings">
+                  <label class="row" for="spokenReplies">Read hands-free replies aloud <input type="checkbox" id="spokenReplies" aria-describedby="spokenRepliesHelp"></label>
+                  <p id="spokenRepliesHelp">Off by default. Uses an English Windows voice on this PC; nothing is sent online. Reads up to about 250 characters of the final reply; other languages stay silent. The microphone ignores sound while it speaks. Stop or a new message cuts it. Headphones work best.</p>
+                </div>
+              </div>
+              <div class="setting" id="liveSettings">
+                <h3>Voice – Live conversation</h3>
+                <p id="liveHelp">Live sends your microphone audio and the screenshots it asks for to the server of the model you choose, while Live is on. Nothing is sent when Live is off.</p>
+                <div class="field">
+                  <label for="liveModelSelect">Live voice model</label>
+                  <select id="liveModelSelect" aria-describedby="liveModelHelp"></select>
+                  <input id="liveModelOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other Live model name" autocomplete="off" spellcheck="false" hidden>
+                  <p id="liveModelHelp">Talks with you. Full-duplex models listen while they talk; turn-based models wait for you to finish.</p>
+                </div>
+                <div id="liveChoices" hidden>
+                  <div class="field">
+                    <label for="liveVoice">Voice</label>
+                    <select id="liveVoice"></select>
+                    <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
+                  </div>
+                  <div id="liveTranscribeRow" class="field" hidden>
+                    <label for="liveTranscribe">Transcription model</label>
+                    <select id="liveTranscribe" aria-describedby="liveTranscribeHelp"></select>
+                    <input id="liveTranscribeOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other transcription model name" aria-describedby="liveTranscribeHelp" autocomplete="off" spellcheck="false" hidden>
+                    <p id="liveTranscribeHelp">Writes what you say as text in the chat. The default is gpt-4o-mini-transcribe. For Azure, type the deployment name of your transcription model.</p>
+                  </div>
+                  <div id="liveBackendRow" class="field" hidden>
+                    <label for="liveBackend">Tool model</label>
+                    <select id="liveBackend" aria-describedby="liveBackendHelp"></select>
+                    <p id="liveBackendHelp">Only for gpt-live: tools (PowerShell, screenshots, desktop actions) run through this Responses model on the same server, and its tokens are charged as usual. With none, Live only talks and cannot run tasks.</p>
+                  </div>
+                </div>
+                <p id="liveModel" hidden></p>
+                <div class="field">
+                  <label for="liveEcho">Microphone during replies</label>
+                  <select id="liveEcho" aria-describedby="liveEchoHelp"><option value="speakers">Muted while it speaks (speakers)</option><option value="headset">Always open (headset)</option></select>
+                  <p id="liveEchoHelp">With speakers, the microphone waits while the voice speaks, so you cannot interrupt by voice. With a headset, you can.</p>
+                </div>
+                <div class="field">
+                  <label for="liveLimit">Time limit</label>
+                  <select id="liveLimit"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select>
+                </div>
+                <p id="liveStatus" role="status"></p>
+              </div>
+            </section>
+            <section role="tabpanel" id="sec-models" aria-labelledby="tab-models" tabindex="-1" hidden>
+              <h3 class="secTitle">Models &amp; servers</h3>
+              <p>Add a server once (address and key). Then choose which of its models you want. Each model gets a type badge: Chat, Live voice, Speech-to-text or Not supported yet. Choose which model does which job under Use models for.</p>
               <div class="setting" id="providerSettings">
                 <div class="row modelsHead">
                   <h3 id="providerTitle">Your models</h3>
@@ -225,61 +290,14 @@
               <p id="voiceLanguageHint" role="status"></p>
               <p id="voiceLanguageHelp">Automatic, English, or Persian. No Windows Speech language pack is required.</p>
             </div>
-            <div id="spokenReplySettings">
-              <label class="row" for="spokenReplies">Read hands-free replies aloud <input type="checkbox" id="spokenReplies" aria-describedby="spokenRepliesHelp"></label>
-              <p id="spokenRepliesHelp">Off by default. Uses an English Windows voice on this PC; nothing is sent online. Reads up to about 250 characters of the final reply; other languages stay silent. The microphone ignores sound while it speaks. Stop or a new message cuts it. Headphones work best.</p>
-            </div>
-            <div id="liveSettings">
-              <div class="row"><h3>Live voice</h3></div>
-              <p id="liveHelp">Live sends your microphone audio and the screenshots it asks for to the provider you choose, while Live is on. Nothing is sent when Live is off.</p>
-              <div class="field">
-                <label for="liveProvider">Provider</label>
-                <select id="liveProvider"></select>
-              </div>
-              <div id="liveChoices" hidden>
-                <div class="field">
-                  <label for="liveModelSelect">Model</label>
-                  <select id="liveModelSelect"></select>
-                  <input id="liveModelOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other Live model name" autocomplete="off" spellcheck="false" hidden>
-                </div>
-                <div class="field">
-                  <label for="liveVoice">Voice</label>
-                  <select id="liveVoice"></select>
-                  <input id="liveVoiceOther" type="text" maxlength="32" placeholder="Voice name" aria-label="Other Live voice name" autocomplete="off" spellcheck="false" hidden>
-                </div>
-                <div id="liveTranscribeRow" class="field" hidden>
-                  <label for="liveTranscribe">Transcription model</label>
-                  <select id="liveTranscribe" aria-describedby="liveTranscribeHelp"></select>
-                  <input id="liveTranscribeOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other transcription model name" aria-describedby="liveTranscribeHelp" autocomplete="off" spellcheck="false" hidden>
-                  <p id="liveTranscribeHelp">Writes what you say as text in the chat. The default is gpt-4o-mini-transcribe. For Azure, type the deployment name of your transcription model.</p>
-                </div>
-                <div id="liveBackendRow" class="field" hidden>
-                  <label for="liveBackend">Backend for tools</label>
-                  <select id="liveBackend" aria-describedby="liveBackendHelp"></select>
-                  <p id="liveBackendHelp">Tools (PowerShell, screenshots, desktop actions) run through this Responses model on the same server, and its tokens are charged as usual. With none, Live only talks and cannot run tasks.</p>
-                </div>
-              </div>
-              <p id="liveModel" hidden></p>
-              <div class="field">
-                <label for="liveEcho">Echo guard</label>
-                <select id="liveEcho" aria-describedby="liveEchoHelp"><option value="speakers">Speakers</option><option value="headset">Headset</option></select>
-                <p id="liveEchoHelp">With speakers, the microphone waits while the voice speaks, so you cannot interrupt by voice. With a headset, you can.</p>
-              </div>
-              <div class="field">
-                <label for="liveLimit">Time limit</label>
-                <select id="liveLimit"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select>
-              </div>
-              <p id="liveStatus" role="status"></p>
-            </div>
+            <p id="voiceRolesHint">Choose the speech-to-text engine, spoken replies and the Live voice model under <button id="voiceRolesLink" class="linkButton" type="button">Use models for</button>.</p>
             <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
             <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
             <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes.</p>
             </div>
-            <div class="setting" id="sttProvider">
-              <h3>Speech engine</h3>
-              <select id="sttSelect" aria-describedby="sttNote"><option value="whisper">On-device Whisper (default)</option></select>
-              <p id="sttNote">Whisper runs on this computer. A speech server gets your microphone audio. Audio is sent to the server you choose.</p>
+            <div class="setting" id="sttProvider" tabindex="-1">
               <div class="row"><h3>Speech servers</h3><button id="addStt" type="button">Add server</button></div>
+              <p>A speech server turns your voice into text instead of Whisper. Choose which one is used under Use models for → Speech-to-text. Audio is sent to the server you choose.</p>
               <p id="sttStatus" role="status"></p>
               <div id="sttList"></div>
               <div id="sttForm" hidden></div>

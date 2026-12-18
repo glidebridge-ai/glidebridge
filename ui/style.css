@@ -176,7 +176,6 @@ input[type=number] {width:112px; padding:6px 8px; font-variant-numeric:tabular-n
 #settingsPages .field select {align-self:flex-start}
 #settingsPages .field>p {margin-top:0}
 #save {margin-top:16px; padding:9px 15px}
-#modelSettings .row button {flex:none}
 #models {margin-top:13px}
 #models button {width:100%; text-align:left; gap:11px; padding:10px 12px; margin-top:5px; overflow-wrap:anywhere; border-color:transparent; font-size:14px}
 #models button[aria-pressed=true] {background:var(--blue); color:var(--bright)}
@@ -338,6 +337,15 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 .providerPill {flex:none; font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; background:var(--subtle); color:var(--muted)}
 .providerPill.ok {color:var(--ok)}
 .providerPill.warn,.providerPill.bad {background:var(--caution); color:var(--alert)}
+/* Model type badges (Models & servers rows, the Choose-models list) and the status chips of Use models for. */
+.kindPill {flex:none; font-size:11px; font-weight:600; padding:1px 8px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--text); white-space:nowrap}
+.kindPill.chat {background:var(--blue); border-color:transparent; color:var(--bright)}
+.kindPill.live {border-color:var(--ok); color:var(--ok)}
+.kindPill.stt {background:var(--subtle); color:var(--text)}
+.kindPill.tts {background:var(--caution); border-color:transparent; color:var(--alert)}
+.check .kindPill {margin-left:auto}
+.roleChips {display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
+.roleInfo {margin:6px 0 0; color:var(--muted)}
 #panelBody p.error,.providerError {color:var(--alert)}
 .providerActions {display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
 #sttForm {margin-top:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}

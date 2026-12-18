@@ -3,7 +3,7 @@ import {dirname} from 'node:path';
 import {atomic} from '../history.mjs';
 import {loopbackHost} from './common.mjs';
 import {EFFORTS} from '../reasoning.mjs';
-import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,tidyAddress,MODEL_NAME,parseModelURL} from './formats.mjs';
+import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,KIND_CHOICES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,kindFits,tidyAddress,MODEL_NAME,parseModelURL} from './formats.mjs';
 
 // Server settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
 // File version 2: a server has a preset (see formats.mjs) and each model entry may have its own API format. A version 1 file (Phase 3 kinds) is migrated in memory by migrateV1 and written as version 2 at the next save, after a one-time copy to providers.v1.json.
@@ -50,6 +50,12 @@ function validateModel(key,m,preset,defaultFormat){
   if(m.tools!==undefined)out.tools=bool(m.tools);
   if(m.hidden!==undefined)out.hidden=bool(m.hidden);
   if(m.added!==undefined)out.added=bool(m.added);
+  // Type (Model settings): optional; no field means Auto (formats.mjs modelKind).
+  if(m.kind!==undefined){
+    KIND_CHOICES.includes(m.kind)||fail('The model type is chat, live or stt.');
+    kindFits(m.kind,out.format??defaultFormat)||fail(m.kind==='live'?'A Live voice model needs a Live API format.':'This type needs a chat API format, not a Live one.');
+    out.kind=m.kind;
+  }
   if(m.maxOutput!==undefined){
     Number.isInteger(m.maxOutput)&&m.maxOutput>=256&&m.maxOutput<=1000000||fail('The reply limit must be a whole number from 256 to 1,000,000.');
     out.maxOutput=m.maxOutput;
@@ -181,7 +187,7 @@ export class ProviderSettings {
     if(found){
       id=found.id;
       given&&found.auth!=='key'&&fail('This server is saved without a key. Edit the server to use a key.');
-      const old=found.models[model]??{},{format:_f,...rest}=old;
+      const old=found.models[model]??{},{format:_f,kind:_k,...rest}=old;
       this.save({...found,models:{...found.models,[model]:{...rest,added:true,...(parsed.format!==found.defaultFormat?{format:parsed.format}:{})}}});
     }else{
       id=this.newId(parsed.host);

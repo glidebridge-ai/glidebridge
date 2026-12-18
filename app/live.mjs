@@ -6,7 +6,7 @@ import {createGptLive,ROUTE as GPT_LIVE_ROUTE} from './providers/azure-gpt-live.
 import {createGeminiLive,ROUTE as GEMINI_ROUTE} from './providers/gemini-live.mjs';
 import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
-import {PRESETS,viewFor} from './providers/formats.mjs';
+import {PRESETS,modelKind,viewFor} from './providers/formats.mjs';
 
 // Live formats (OpenAI Realtime, Azure gpt-live and Gemini Live). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
 export const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
@@ -42,8 +42,9 @@ export class LiveSession{
     this.hard=new AbortController();this.soft=null;this.mic=new AbortController();
     this.conn=null;this.began=false;this.ended=false;this.startedAt=0;this.last=0;
     this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;this.overLimit=false;
-    // Debug counts for the end row only (never audio, text or addresses): frames sent, mic level, echo-guard time, server event types, non-fatal error codes.
-    this.wire={frames:0,bytes:0,levelMax:0,levelFrames:0,mutedMs:0,events:new Map(),soft:new Map()};this.mutedAt=0;
+    // Debug counts for the end row only (never audio, text or addresses): frames sent, mic level, echo-guard time, server event types, non-fatal error codes,
+    // the server's error code/type names (`names`, fatal or not) and the name of the error that ended the session (`errorName`).
+    this.wire={frames:0,bytes:0,levelMax:0,levelFrames:0,mutedMs:0,events:new Map(),soft:new Map(),names:new Map(),errorName:undefined};this.mutedAt=0;
     this.reply='';this.pending=[];this.cut=new Set();this.itemId=null;this.responding=false;this.working=false;this.chain=Promise.resolve();
     this.startEventId=undefined;this.idleTimer=null;this.capTimer=null;this.unsubIdle=null;
   }
@@ -58,6 +59,7 @@ export class LiveSession{
     if(linked.status==='fulfilled')this.conn=linked.value;
     if(played.status==='rejected'||linked.status==='rejected'){
       const err=linked.status==='rejected'?linked.reason:played.reason;
+      this.countName(err?.errorName,true);
       this.teardown();this.diagEnd('error',CODES[err?.code]??'unexpected');
       throw err;
     }
@@ -104,7 +106,7 @@ export class LiveSession{
     if(this.ended&&e.type!=='closed')return;
     switch(e.type){
       case 'closed':if(!this.ended)this.end('dropped');break;
-      case 'error':if(e.fatal!==false)this.end('error',e.code);else this.countSoft(e.code);break;
+      case 'error':this.countName(e.name,e.fatal!==false);if(e.fatal!==false)this.end('error',e.code);else this.countSoft(e.code);break;
       case 'speech-start':this.touch();if(this.began)this.bargeIn();break;
       // Gemini reports a barge-in as `interrupted`, a cancelled call as `tool-cancel`, and a coming close as `closing`.
       case 'interrupted':this.touch();if(this.began)this.bargeIn();break;
@@ -117,7 +119,7 @@ export class LiveSession{
       case 'audio':this.onAudio(e);break;
       case 'reply-text':this.responding=true;this.touch();if(this.reply.length<MAX_REPLY)this.reply+=e.delta;break;
       case 'tool-call':this.touch();if(this.pending.length<50)this.pending.push(e.call);break;
-      case 'turn-done':this.responding=false;this.touch();this.chain=this.chain.then(()=>this.onTurn(e)).catch(()=>this.end('error','unexpected'));break;
+      case 'turn-done':this.countName(e.errorName);this.responding=false;this.touch();this.chain=this.chain.then(()=>this.onTurn(e)).catch(()=>this.end('error','unexpected'));break;
       default:break;
     }
   }
@@ -263,9 +265,17 @@ export class LiveSession{
     const key=CODES[code]??'unexpected',m=this.wire.soft;
     if(m.has(key)||m.size<SOFT_CODES)m.set(key,(m.get(key)??0)+1);
   }
+  // A server error code/type name (the adapters check it with errorName): counted, at most SOFT_CODES names; `fatal` also keeps it as the reason of the end.
+  countName(name,fatal=false){
+    if(typeof name!=='string'||!WIRE_TYPE.test(name))return;
+    if(fatal&&!this.wire.errorName)this.wire.errorName=name;
+    const m=this.wire.names;
+    if(m.has(name)||m.size<SOFT_CODES)m.set(name,(m.get(name)??0)+1);
+  }
   wireStats(){
     const w=this.wire;
-    return {framesSent:w.frames,bytesSent:w.bytes,levelMax:w.levelMax,levelFrames:w.levelFrames,mutedMs:w.mutedMs,events:Object.fromEntries(w.events),softErrors:Object.fromEntries(w.soft)};
+    return {framesSent:w.frames,bytesSent:w.bytes,levelMax:w.levelMax,levelFrames:w.levelFrames,mutedMs:w.mutedMs,events:Object.fromEntries(w.events),softErrors:Object.fromEntries(w.soft),
+      errorNames:Object.fromEntries(w.names),...(w.errorName?{errorName:w.errorName}:{})};
   }
 }
 
@@ -285,7 +295,7 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
     return {model:first?.name,format:first?.format};
   };
   // The tools backend of an Azure gpt-live server: a Responses model of the same server. A name that is no longer one means talk only.
-  const backendsOf=c=>Object.entries(c.models??{}).filter(([,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden).map(([name])=>name);
+  const backendsOf=c=>Object.entries(c.models??{}).filter(([name,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden&&modelKind(name,'responses',m.kind)==='chat').map(([name])=>name);
   // The default transcription model of a realtime server: an added model whose name contains `transcribe` (an Azure deployment name), else the format default.
   const transcribeOf=(c,format)=>format==='realtime'?Object.entries(c.models??{}).find(([name,m])=>/transcribe/i.test(name)&&!m.hidden)?.[0]??LIVE_FORMATS.realtime.transcribe:undefined;
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});

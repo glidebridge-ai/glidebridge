@@ -154,7 +154,7 @@ try {
   assert(await q('login').isVisible());
   assert(await q('voiceSetup').isHidden());
   await nav('ArrowDown');
-  assert.equal(await visible(),'sec-models');
+  assert.equal(await visible(),'sec-roles');
   await nav('End');
   assert.equal(await visible(),'sec-privacy');
   await nav('ArrowDown');

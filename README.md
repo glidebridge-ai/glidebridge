@@ -11,7 +11,7 @@ Not an OpenAI product or a port of Skydive. Windows hardware and account testing
 ## What you need
 
 - **Windows 11 x64.** No Node.js and no administrator access are needed to install a release.
-- **A ChatGPT account that can share plan usage, or another model.** By default you sign in with ChatGPT and the work uses your plan allowance. Glidebridge never switches to paid API billing by itself. Which plans and regions can connect is decided by OpenAI, so check [OpenAI's page on the preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Instead, or as well, you can add a model server under **Preferences → Models**: one on your PC (for example Ollama or LM Studio), another Chat Completions server, or an OpenAI or Anthropic API key.
+- **A ChatGPT account that can share plan usage, or another model.** By default you sign in with ChatGPT and the work uses your plan allowance. Glidebridge never switches to paid API billing by itself. Which plans and regions can connect is decided by OpenAI, so check [OpenAI's page on the preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Instead, or as well, you can add a model server under **Preferences → Models & servers**: one on your PC (for example Ollama or LM Studio), another Chat Completions server, or an OpenAI or Anthropic API key.
 - **Speech needs nothing extra.** The speech model is in the installer and runs on your PC. There is no download later. It needs an x64 CPU with AVX2/FMA/F16C ([details](docs/GUIDE.md)). Speech goes online only if you add a speech server or turn on Live voice.
 - **Live voice (optional)** needs an OpenAI or Google Gemini API key.
 - **A model with image support** for screen tasks and Hands-free.
@@ -69,13 +69,14 @@ flowchart LR
 
 ## Add models
 
-Glidebridge works with ChatGPT sign-in alone. You can also add models from other places. All of it is in **Preferences → Models**: one list, **Your models**, grouped by server (ChatGPT first). Every form opens in a popup above Preferences. **Esc** closes only the popup.
+Glidebridge works with ChatGPT sign-in alone. You can also add models from other places. All of it is in **Preferences → Models & servers**: one list, **Your models**, grouped by server (ChatGPT first). Every form opens in a popup above Preferences. **Esc** closes only the popup. Which model does which job (chat, speech-to-text, Live) is chosen under **Preferences → Use models for**.
 
 Three ideas are enough:
 
 - A **server** is an **address plus a key**. You add it once with **＋ Add → New server…**.
 - Each **model** has an **API format**: Chat Completions, Responses, Anthropic Messages, OpenAI Realtime (Live) or Azure gpt-live (Live). The format says how Glidebridge talks to that model. Most servers use Chat Completions. Presets pick the format for you.
 - **Only the models you choose show** in the model picker. You can show all of a server's models, or only a few. The switch at the start of a model row hides or shows that one model in the picker only.
+- Each model has a **type badge**: **Chat**, **Live voice**, **Speech-to-text** or **Not supported yet**. Only Chat models go to the model picker; only Live voice models go to Live. If the guess is wrong, change **Type** in **Model settings**. See [Model types](docs/MODELS.md).
 
 Your messages and screenshots go to a server only when you pick one of its models. Use a model that accepts images for screen tasks.
 
@@ -124,7 +125,7 @@ For chat models and realtime, Glidebridge uses `https://<resource>.openai.azure.
 
 You can also add one deployment from its URL (recipe 7). The older form `.../openai/deployments/<name>/chat/completions?api-version=...` is turned into the new `v1` address, and no `api-version` is needed.
 
-`gpt-live-1` talks and listens, but it cannot run our tools by itself. For tasks, pick a **Backend for tools** in Live settings (recipe 9). It must be a **Responses** deployment on the same Azure server. With no backend, Live only talks.
+`gpt-live-1` talks and listens, but it cannot run our tools by itself. For tasks, pick a **Tool model** in the Live settings (recipe 9). It must be a **Responses** deployment on the same Azure server. With no tool model, Live only talks.
 
 ### 5. OpenRouter or Groq
 
@@ -160,14 +161,14 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 - **Server settings…**: name, type (fixed), address or Azure resource name, key (**Set key** or **Replace key**, **Clear key**), **Show this server's models in the chat model picker**, **Advanced** (Model list, Default API format, Key header, the "another computer" tick, **Use this server**), **Test connection**, **Save**, and **Remove server** (then **Confirm remove**).
 - **Check models** sends **one very small request to each chosen model**. It can cost a few tokens. Live models open a session for about one second and send no audio. It tells you **Works**, **Not found on this server (not deployed?)** or **Works without tools only. Turn off tools for this model.** Results are kept in memory only, and only the first 50 models are checked. If a real request fails later, the model shows a warning, for example "The last request failed: not found. Press Check."
 - **The model picker:** type in **Search models, servers, images, tools, thinking, live**. Models are grouped by server, with a **Manage** link. Use the tick on a server to hide or show it in the picker only (the same setting as **Show this server's models in the chat model picker** in **Server settings…**; **Use this server** stays as it is). **Recent** shows your last 5 models. **Show more** opens a long group. You can use the keyboard.
-- **Settings for one model** (**⚙** → **Model settings**): label, API format, images, tools, context size, reply limit (with the parameter name: **Server default**, `max_tokens` or `max_completion_tokens`) and thinking levels. Choose **Save** to save and keep the popup open, so you can press **Check model** with the new settings. **Save and close** (or Enter) saves and closes it. **Check model** checks only this model. **Remove from list** (then **Confirm remove**) takes it off the server's list. To hide a model from the picker, use the switch on its row.
+- **Settings for one model** (**⚙** → **Model settings**): label, API format, **Type** (Auto, Chat, Speech-to-text or Live voice), images, tools, context size, reply limit (with the parameter name: **Server default**, `max_tokens` or `max_completion_tokens`) and thinking levels. Choose **Save** to save and keep the popup open, so you can press **Check model** with the new settings. **Save and close** (or Enter) saves and closes it. **Check model** checks only this model. **Remove from list** (then **Confirm remove**) takes it off the server's list. To hide a model from the picker, use the switch on its row.
 
 ### 9. Live model and voice
 
 1. Add an OpenAI, Google Gemini or Azure key (recipes 2 and 4). Gemini is **Google Gemini (Live)** with `https://generativelanguage.googleapis.com/v1beta`.
-2. **Preferences → Voice → Live voice**: choose the **Provider**, then the **Model** and the **Voice**. Each list has **Other…** if yours is not there.
+2. **Preferences → Use models for → Voice – Live conversation**: choose the **Live voice model** (model and server in one list) and the **Voice**. Each list has **Other…** if yours is not there. Set **Microphone during replies** (**Muted while it speaks (speakers)** or **Always open (headset)**) and the **Time limit**.
 3. Voices for OpenAI and Azure: marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse. Voices for Gemini: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. The default models are `gpt-realtime-2.1` and `gemini-live-1`.
-4. For Azure `gpt-live-1`, choose **Backend for tools** (a Responses model on the same server). Its tokens are charged as usual. With **None - talk only (no tools)**, Live only talks.
+4. For Azure `gpt-live-1`, choose the **Tool model** (a Responses model on the same server). Its tokens are charged as usual. With **None - talk only (no tools)**, Live only talks.
 5. For OpenAI Realtime (OpenAI, and Azure realtime deployments), choose the **Transcription model**. It writes what you say as text in the chat. The default (marked **(default)**) is a model on the same server whose name contains `transcribe`, for example your Azure transcription deployment; with none, it is `gpt-4o-mini-transcribe`. `gpt-4o-transcribe` is also listed. On Azure it must be a deployment name: if yours is not listed, choose **Other…** and type it.
 7. If the **Live** button is gray, a short line under the message box says why (for example the microphone is on). See [Model types](docs/MODELS.md) for more help.
 6. The line under the lists shows the model, the voice, the transcription model (OpenAI Realtime), how tools run, and where the audio goes. There is no voice preview, because it would cost money.
@@ -202,7 +203,7 @@ More details are in the [Guide](docs/GUIDE.md). Which model does what (chat, spe
 
 - **Models:** see [Add models](#add-models). Messages and screenshots go to the server you add.
 - **Thinking level:** a list next to the model button, for models that offer it ([Guide](docs/GUIDE.md)).
-- **Speech servers:** **Preferences → Voice → Speech engine**. On-device Whisper stays the default and Glidebridge never falls back to it by itself.
+- **Speech servers:** add them under **Preferences → Voice → Speech servers**, then choose one under **Preferences → Use models for → Speech-to-text**. On-device Whisper stays the default and Glidebridge never falls back to it by itself.
 - **Start desktop steps early:** off by default. **Preferences → Desktop**. The model's first desktop batch starts while it is still being written; each step is checked first. See the [Guide](docs/GUIDE.md) for the risk.
 - **Live voice:** click **Live**, read the notice and talk. Needs an OpenAI or Google Gemini key. It ends at the time limit, after 2 minutes of no activity, or on Stop. It does not reconnect.
 - Still future: more on-device speech models and an overlay companion.
