@@ -18,6 +18,10 @@ public static class GlideDesktop
 {
     // dwExtraInfo of every SendInput event ("GLID"), so GlideHooks can ignore our own input.
     public const uint InputTag = 0x474C4944;
+    // Every pointer step moves to absolute coordinates, so a small bump of the mouse does not change aim.
+    const int CursorSlack = 16;
+    // After a step the front window may take this long to settle (activation, focus): poll until the same stamp twice.
+    const int SettleMs = 300, SettlePollMs = 30;
     [StructLayout(LayoutKind.Sequential)] struct Rect {
         public int Left, Top, Right, Bottom;
         public int Width { get { return Right - Left; } }
@@ -222,7 +226,8 @@ public static class GlideDesktop
     }
 
     sealed class WindowState {
-        public string Id, Stamp;
+        // Stamp = Window + "/" + focused control. Window: top-level id, mouse capture, menu owner, rect and DPI.
+        public string Id, Window, Stamp;
         public IntPtr Hwnd;
         public Rect Bounds;
         public bool FocusOutsideAssistant, AssistantForeground, AssistantPointerRoute;
@@ -235,6 +240,14 @@ public static class GlideDesktop
     }
 
     static object CursorObject(Point p) { return new { x = p.X, y = p.Y }; }
+
+    static bool Near(Point p, int x, int y) { return Math.Abs(p.X-x) <= CursorSlack && Math.Abs(p.Y-y) <= CursorSlack; }
+
+    // The front-window part of a foreground stamp (see WindowState).
+    static string WindowPart(string stamp) {
+        int slash = stamp == null ? -1 : stamp.IndexOf('/');
+        return slash < 0 ? stamp : stamp.Substring(0,slash);
+    }
 
     static void InitDpi() {
         var aware = new IntPtr(-4);
@@ -420,10 +433,11 @@ public static class GlideDesktop
         bool routed = IsAssistantWindow(info.Capture,ownPid) || IsAssistantWindow(info.MenuOwner,ownPid);
         bool outside = !owned && !routed && info.Focus != IntPtr.Zero &&
             GetWindowThreadProcessId(info.Focus,out focusPid) != 0 && !IsAssistantWindow(info.Focus,ownPid);
+        string window = StampOf(id, info.Capture.ToInt64(), info.MenuOwner.ToInt64(),
+            rect.Left, rect.Top, rect.Right, rect.Bottom, GetDpiForWindow(hwnd));
         return new WindowState { Id = id, Hwnd = hwnd, Bounds = rect, FocusOutsideAssistant = outside,
             AssistantForeground = owned, AssistantPointerRoute = routed,
-            Stamp = StampOf(id, info.Focus.ToInt64(), info.Capture.ToInt64(), info.MenuOwner.ToInt64(),
-                rect.Left, rect.Top, rect.Right, rect.Bottom, GetDpiForWindow(hwnd)) };
+            Window = window, Stamp = window + "/" + StampOf(info.Focus.ToInt64()) };
     }
 
     static Point Cursor() {
@@ -730,7 +744,7 @@ public static class GlideDesktop
         }
         WindowState f = Foreground(c.OwnPid);
         return new { editableFocused = stamp != null, editableStamp = stamp, desktopStable = layout.Stamp == c.DesktopState, displayStable = d != null && d.Stamp == c.DisplayState,
-            windowStable = f.Stamp == c.WindowState, cursorStable = Cursor() == new Point(c.CursorX,c.CursorY),
+            windowStable = f.Window == WindowPart(c.WindowState), cursorStable = Near(Cursor(),c.CursorX,c.CursorY),
             focusOutsideAssistant = f.FocusOutsideAssistant };
     }
 
@@ -739,8 +753,13 @@ public static class GlideDesktop
         RequireIdleUser(c);
         RequireInputDesktop();
         WindowState f = Foreground(c.OwnPid);
-        RequireFresh(f.Stamp == c.WindowState, "focus-stale", "Foreground or focused control changed. Capture again.");
-        RequireFresh(Cursor() == new Point(c.CursorX,c.CursorY), "cursor-stale", "Cursor moved after capture. Capture again.");
+        // Pointer steps aim at absolute points: only the front window must be the same. A batch keyboard step
+        // may follow a focus change inside the window its own click or drag anchored; other keyboard input
+        // needs the same focused control.
+        RequireFresh(f.Window == WindowPart(c.WindowState), "focus-stale", "The front window changed. Capture again.");
+        if (keyboard && !(batch && !String.IsNullOrEmpty(c.PointedTarget) && c.PointedTarget == f.Id))
+            RequireFresh(f.Stamp == c.WindowState, "focus-stale", "Keyboard focus moved to another control. Capture again.");
+        RequireFresh(Near(Cursor(),c.CursorX,c.CursorY), "cursor-stale", "Cursor moved after capture. Capture again.");
         if (keyboard) {
             Require(f.FocusOutsideAssistant && f.Bounds.Overlaps(d.Bounds),
                 "Focus the intended application on the selected display.");
@@ -777,11 +796,15 @@ public static class GlideDesktop
         return stamp;
     }
 
+    // Only after a positive field check in this batch. Accessibility may lose a (web) field for a moment; that
+    // alone does not stop typing. Another field at the point, or focus on another control, does.
     static void VerifyEditable(Context c, Display d) {
         if (c.EditableReader == null && String.IsNullOrEmpty(c.EditableStamp)) return;
-        RequireFresh(c.EditableReader != null && !String.IsNullOrEmpty(c.EditableStamp) &&
-            ReadEditable(c,d) == c.EditableStamp,"focus-stale",
-            "The clicked field is no longer a verified editable control. Inspect the target before continuing.");
+        RequireFresh(c.EditableReader != null && !String.IsNullOrEmpty(c.EditableStamp),"focus-stale",
+            "The checked field could not be read again. Inspect the target before continuing.");
+        string now = ReadEditable(c,d);
+        RequireFresh(now == c.EditableStamp || now == null && Foreground(c.OwnPid).Stamp == c.WindowState,"focus-stale",
+            "Another control took the place of the checked field. Inspect the target before continuing.");
     }
 
     static void Send(Context c, List<Input> inputs, DispatchState dispatch) {
@@ -841,29 +864,35 @@ public static class GlideDesktop
         return i;
     }
 
-    static object After(Context c, bool batch, string kind, WindowState before, string clickTarget, Point intended) {
+    static object After(Context c, bool batch, string kind, WindowState before, string target, Point intended) {
         if (!batch) return new { sent = true };
-        // Never accept an unsolicited foreground or control change. Only a plain
-        // click may re-anchor, and only to the window verified under that point.
+        // Never accept an unsolicited change of the front window. A click, or a drag that starts and ends in one
+        // window (target), may re-anchor to that window; any other step must leave the same front window (focus may
+        // move inside it). The window gets up to SettleMs to settle: the same stamp on two polls in a row.
         try {
-            bool click = kind == "click";
-            WindowState after = null;
-            for (int j = 0; j < (click ? 12 : 1); ++j) {
-                Thread.Sleep(click ? 25 : 35);
+            bool keyboard = kind == "key" || kind == "type";
+            WindowState after = null, previous = null;
+            Stopwatch clock = Stopwatch.StartNew();
+            for (;;) {
+                Thread.Sleep(SettlePollMs);
                 CheckAge(c);
-                if (Cursor() != intended) break;
-                after = Foreground(c.OwnPid);
-                if (click && after.Id == clickTarget && after.FocusOutsideAssistant) {
-                    Thread.Sleep(45);
-                    if (Cursor() == intended && Foreground(c.OwnPid).Stamp == after.Stamp) break;
-                } else if (!click && after.Stamp == before.Stamp) break;
-                after = null;
+                if (!Near(Cursor(),intended.X,intended.Y)) break;
+                WindowState now = Foreground(c.OwnPid);
+                bool late = clock.ElapsedMilliseconds >= SettleMs;
+                bool onTarget = target != null && now.Id == target && now.FocusOutsideAssistant;
+                // A click or drag whose window did not come to the front keeps the old one only after the settle time.
+                bool same = now.Window == before.Window && (target == null || late);
+                if ((onTarget || same) && previous != null && previous.Stamp == now.Stamp) { after = now; break; }
+                if (late) break;
+                previous = now;
             }
-            if (after != null && ReadLayout().Stamp == c.DesktopState && Cursor() == intended &&
-                Foreground(c.OwnPid).Stamp == after.Stamp)
+            if (after != null && ReadLayout().Stamp == c.DesktopState && Near(Cursor(),intended.X,intended.Y) &&
+                Foreground(c.OwnPid).Stamp == after.Stamp) {
+                bool anchored = target != null && after.Id == target && after.FocusOutsideAssistant;
                 return new { sent = true, reanchored = true, foreground = after.Stamp,
-                    pointedTarget = click ? clickTarget : kind == "key" || kind == "type" ? c.PointedTarget : String.Empty, focusOutsideAssistant = after.FocusOutsideAssistant,
+                    pointedTarget = anchored ? target : keyboard ? c.PointedTarget : String.Empty, focusOutsideAssistant = after.FocusOutsideAssistant,
                     cursor = CursorObject(intended) };
+            }
         } catch (InvalidOperationException) { /* Act already happened; require a fresh capture. */ }
         return new { sent = true, reanchored = false };
     }
@@ -892,7 +921,7 @@ public static class GlideDesktop
         WindowState before = Check(c,d,keyboard,batch);
         Point intended = new Point(c.CursorX,c.CursorY);
         List<Input> events = new List<Input>();
-        string hit = null;
+        string hit = null, anchor = null;
         if (kind == "type") {
             Require(!String.IsNullOrEmpty(text) && text.Length <= 2000,"Invalid text.");
             // Unicode packets, not SendKeys syntax, shortcuts or clipboard.
@@ -900,14 +929,15 @@ public static class GlideDesktop
                 char unit = text[j];
                 events.Add(Keyboard(0,unit,4)); events.Add(Keyboard(0,unit,6));
                 if ((events.Count >= 32 && !Char.IsHighSurrogate(unit)) || j == text.Length-1) {
-                    Check(c,d,keyboard,batch);
+                    WindowState now = Check(c,d,keyboard,batch);
+                    RequireFresh(now.Stamp == before.Stamp,"focus-stale","Keyboard focus moved while typing. Capture again.");
                     RequireFresh(ReadLayout().Stamp == c.DesktopState,"frame-stale","Displays changed while typing. Capture again.");
                     VerifyEditable(c,d);
                     Send(c,events,dispatch); events.Clear();
                     if (j < text.Length-1) Thread.Sleep(12);
                 }
             }
-            return After(c,batch,kind,before,hit,intended);
+            return After(c,batch,kind,before,null,intended);
         }
         if (kind == "key") {
             Require(keys != null && keys.Length > 0 && keys.Length <= 5,"Invalid chord.");
@@ -923,6 +953,7 @@ public static class GlideDesktop
             events.Add(Move(x,y,layout.Virtual));
             switch (kind) {
                 case "click": case "doubleClick":
+                    if (kind == "click") anchor = hit;
                     events.Add(Pointer(2,0)); events.Add(Pointer(4,0));
                     if (kind == "doubleClick") { events.Add(Pointer(2,0)); events.Add(Pointer(4,0)); }
                     break;
@@ -940,6 +971,8 @@ public static class GlideDesktop
                         events.Add(Move(dx,dy,layout.Virtual));
                     }
                     intended = new Point(toX,toY);
+                    // A drag that starts and ends in one window may anchor keys and typing to that window.
+                    if (Hit(c,area,toX,toY) == hit) anchor = hit;
                     events.Add(Pointer(4,0)); break;
                 default: throw new InvalidOperationException("Unsupported desktop action.");
             }
@@ -954,6 +987,6 @@ public static class GlideDesktop
         }
         if (keyboard) VerifyEditable(c,d);
         Send(c,events,dispatch);
-        return After(c,batch,kind,before,hit,intended);
+        return After(c,batch,kind,before,anchor,intended);
     }
 }

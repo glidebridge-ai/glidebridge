@@ -247,14 +247,17 @@ test('a completed batch without a screenshot gets one automatic view that is not
   assert.equal(broken.status,'complete');assert.equal(broken.completed,1);assert.equal(broken.shot,null);
   assert.match(broken.autoView.message,/Automatic view failed: capture failed/);
 });
-test('failed, stopped or input-free batches get no automatic view',async()=>{
-  let captures=0;const observe=async()=>{captures++;return {frame:'x'};};
-  const failed=await runBatch(options([click,{kind:'check',guard:'cursorStable'},type],{observe,
+test('failed batches that sent input get one passive view; stopped or input-free batches get none',async()=>{
+  let captures=0;const observe=async(...a)=>{captures++;assert.equal(a[4],null,'never compared with the old frame');return {frame:'x'};};
+  const failed=await runBatch(options([click,{kind:'check',guard:'cursorStable'},type],{observe,delay:async()=>{},
     windows:{async act({frame}){return {message:'done',frame};},async inspect(){return {};}}}));
   assert.equal(failed.status,'failed');assert.equal(failed.completed,1);assert.equal(failed.unstarted,1);
-  assert.equal(failed.shot,null);assert.equal(failed.autoView,undefined);
-  const lost=await runBatch(options([click,type],{observe,windows:{async act(){return {message:'sent',frame:null};}}}));
-  assert.equal(lost.status,'failed');assert.equal(lost.autoView,undefined);
+  assert.match(failed.results[1].message,/Guard unknown: cursorStable/);
+  assert.equal(failed.shot.frame,'x');assert.equal(failed.autoView,undefined);assert.match(failed.afterStop.message,/^Steps marked sent did happen/);
+  const lost=await runBatch(options([click,type],{observe,delay:async()=>{},windows:{async act(){return {message:'sent',frame:null};}}}));
+  assert.equal(lost.status,'failed');assert.equal(lost.autoView,undefined);assert.equal(lost.shot.frame,'x');
+  assert.match(lost.afterStop.message,/focus changed after step 1, so the later input steps were not sent\. Steps marked sent/);
+  assert.equal(captures,2);captures=0;
   const stop=new AbortController();
   const stopped=await runBatch(options([click,click],{observe,signal:stop.signal,
     windows:{async act({frame}){stop.abort();return {message:'sent',frame};}}}));
@@ -276,7 +279,7 @@ test('failed desktop checks and unknown effect reach the model without authorizi
           arguments:JSON.stringify({frame:info.frame,steps:ambiguous?[click,type]:[{kind:'check',guard:'focusOutsideAssistant'},click]})}]};
       }
       const output=input.find(i=>i.type==='function_call_output');
-      assert.match(output.output,ambiguous?/focus unverified/:/Guard false or unknown/);
+      assert.match(output.output,ambiguous?/focus unverified.*Replan from this image/s:/Guard false: focusOutsideAssistant is false/);
       assert.equal(tools.length,1); // tools stay offered; only the stale frame is dropped
       return {text:'Explained after the batch stopped.'};
     };

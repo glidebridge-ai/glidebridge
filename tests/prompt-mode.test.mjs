@@ -52,10 +52,11 @@ test('capture offers a short motion series; batches describe the automatic final
   const {frames,intervalMs}=tool('capture').parameters.properties;
   assert.deepEqual([frames.minimum,frames.maximum,intervalMs.minimum,intervalMs.maximum],[2,6,250,2000]);
   assert.ok(frames.description&&intervalMs.description);assert.deepEqual(tool('capture').parameters.required,[]);
-  assert.match(tool('capture').description,/pass frames \(2-6\) and intervalMs.*Only the final frame can be used for desktop_batch/);
+  assert.match(tool('capture').description,/pass frames \(2-6\) and intervalMs.*only the final one can be used for desktop_batch/);
   const screenshot=tool('desktop_batch').parameters.properties.steps.items.anyOf.find(s=>s.properties.kind.enum[0]==='screenshot');
   assert.equal(screenshot.properties.frames,undefined,'only the capture tool takes a series');
-  assert.match(tool('desktop_batch').description,/Glidebridge takes one after a short pause and reports whether the view changed\. Add your own screenshot only to choose a region, a delay or png\./);
+  assert.match(tool('desktop_batch').description,/Every batch that sends input returns a view, also when it stops early; add a screenshot step \(last only\) just for a region, a delay or png\./);
+  assert.match(tool('desktop_batch').description,/editableFocused is only a hint and never stops the batch/);
   assert.doesNotMatch(tool('desktop_batch').description,/frame is used up/);
   assert.doesNotMatch(instructions(false),/end the batch with a screenshot/);
 });

@@ -26,6 +26,8 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Screenshots are JPEG by default, a view is taken after desktop steps, and the model can ask you short multiple-choice questions.
 - Optional: start desktop steps while the model is still writing them.
 - An editable combo box now counts as a text field.
+- Fewer stopped desktop batches: a small mouse bump, a focus change inside the same window after a click, or a text field that Windows cannot report no longer stops the steps. The safety checks stay (no input into Glidebridge, Stop, the front window, your mouse or keyboard).
+- When a batch stops after sending input, or is refused before any input, Glidebridge takes one fresh look so the model continues from the screen.
 
 **Chat and display**
 - Diagrams (Mermaid) are drawn in replies. Tables and links in replies look better.

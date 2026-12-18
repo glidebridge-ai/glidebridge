@@ -11,7 +11,7 @@ const tag=k=>enumValue(k);
 const delay=integer(0,2500,'Pause before the screenshot, in milliseconds (default 0).');
 const truth={type:'boolean',description:'Expected guard value (default true).'};
 const guard={...enumValue('desktopStable','displayStable','windowStable','cursorStable','focusOutsideAssistant','editableFocused'),
-  description:'Local check against the frame. desktopStable and displayStable: the monitor layout and this display are unchanged. windowStable: the same window is still in front. cursorStable: the pointer is where the last step left it. focusOutsideAssistant: keyboard focus is not in Glidebridge. editableFocused: the plain click before it landed in an editable text field.'};
+  description:'Local check against the frame; a false or unreadable value stops the batch. desktopStable, displayStable: monitors unchanged. windowStable: same front window. cursorStable: pointer near where the last step left it. focusOutsideAssistant: keyboard focus is not in Glidebridge. editableFocused is only a hint and never stops: true when Windows reports a writable text field at the plain click before it.'};
 export const formatSchema={...enumValue('jpeg','png'),description:'Image encoding. Default jpeg. Use png with a region to read small text.'};
 export const regionSchema=object({x:integer(0,16384,'Left edge in physical display pixels.'),y:integer(0,16384,'Top edge in physical display pixels.'),
   width:integer(1,1440,'Width in physical display pixels.'),height:integer(1,1440,'Height in physical display pixels.')});
@@ -68,9 +68,6 @@ export function batchChecker(frame,{deferWait=false}={}) {
       if(step.kind==='screenshot'){
         shot=true;
         waiting+=(step.delayMs??0)+(step.waitForChangeMs??0);
-        if(step.waitForChangeMs&&step.region&&
-          Object.keys(step.region).some(k=>step.region[k]!==frame.region?.[k]))
-          throw Error('Wait for change needs the original crop. Omit region or request a different view without waiting. No steps started.');
         if(step.region&&frame.display&&(step.region.x+step.region.width>frame.display.width||step.region.y+step.region.height>frame.display.height))
           throw Error('Screenshot crop exceeds the selected monitor.');
       }
@@ -204,7 +201,7 @@ export async function runSteps({source,arm,watching=false,frame,windows,signal,h
   const steps=toSource(source);
   const results=[];
   let fresh=frame,shot=null,blockedAnchor=null,status='complete',sourceError,idle=0,armedYet=!arm;
-  let keyboardAnchored=false,canCompare=true;
+  let keyboardAnchored=false,canCompare=true,stopNote='';
   const started=Date.now();
   const pauseFor=ms=>delay(ms,undefined,{signal});
   // Waiting for the model to write the next step is not execution time.
@@ -216,22 +213,34 @@ export async function runSteps({source,arm,watching=false,frame,windows,signal,h
   async function finalView({delayMs=0,waitForChangeMs=0,region:asked,format}={}){
     if(delayMs)await pauseFor(delayMs);
     signal.throwIfAborted();
-    if(!canCompare&&waitForChangeMs)
-      throw Error('Focus was not re-established. No timed observation. Inspect the intended window before continuing.');
+    // A change check needs the original crop and a kept anchor. Otherwise wait the same time and capture once.
+    const newCrop=asked&&Object.keys(asked).some(k=>asked[k]!==region?.[k]);
+    let note='';
+    if(waitForChangeMs&&(newCrop||!canCompare)){
+      await pauseFor(waitForChangeMs);signal.throwIfAborted();
+      note=(newCrop?'A new crop cannot be compared with the old view':'The anchor changed')+', so waitForChangeMs was a plain pause. ';
+      waitForChangeMs=0;
+    }
     const confirmation=canCompare?{nonce:fresh.nonce,waitForChangeMs}:null;
     const view=await observe(asked??(cropped?region:undefined),undefined,false,null,confirmation,format);
     signal.throwIfAborted();
     const change=view?.observation?.change??null;
-    return {view,change,message:({
+    return {view,change,message:note+(({
       changed:'Pixels changed. Verify the requested outcome in the final image.',
       unchanged:'No visible change detected. Do not assume the input succeeded or repeat it blindly.',
       'not-comparable':'View changed. Do not infer an outcome from the pixel difference.'
-    })[change]??(waitForChangeMs?'Captured the final view. Verify the requested outcome in the image.':'Captured once after the ordered steps.')};
+    })[change]??(waitForChangeMs?'Captured the final view. Verify the requested outcome in the image.':'Captured once after the ordered steps.'))};
   }
-  async function guardPass(name,expected=true){
-    const state=await windows.inspect({frame:fresh,signal,guard:name});
-    signal.throwIfAborted();
-    return typeof state?.[name]==='boolean' && state[name]===expected;
+  // editableFocused is a hint: an unreadable field is null, not a stop. The user taking over or Stop still ends the batch.
+  async function readGuard(name,limit=signal){
+    try{
+      const value=(await windows.inspect({frame:fresh,signal:limit,guard:name}))?.[name];
+      limit.throwIfAborted();
+      return typeof value==='boolean'?value:null;
+    }catch(err){
+      if(name!=='editableFocused'||limit.aborted||err?.code==='user-active')throw err;
+      return null;
+    }
   }
   for(let index=0;;index++){
     if(signal.aborted){status='interrupted';break;}
@@ -255,56 +264,68 @@ export async function runSteps({source,arm,watching=false,frame,windows,signal,h
       const held={index:index+1,kind,ok:false,message:'You are using the mouse or keyboard. Glidebridge paused and sent nothing for this step.',effect:'none',code:'user-active'};
       results.push(held);onStep(held);break;
     }
-    let done, lostAnchor=false, dispatched=false;
+    let done, lostAnchor=false, dispatched=false, attempted=false, hint;
     try{
       let message;
       if(kind==='wait'){
         await pauseFor(step.ms);message='Wait elapsed.';
       }else if(kind==='check'||kind==='wait_until'){
+        const expected=step.expected??true;
+        let value=null;
         if(kind==='wait_until'){
           const budget=AbortSignal.timeout(step.timeoutMs);
           const limit=AbortSignal.any([signal,budget]);
           try {
             for(;;){
-              const observation=await windows.inspect({frame:fresh,signal:limit,guard:step.guard});
-              limit.throwIfAborted();
-              const value=observation?.[step.guard];
-              if(typeof value!=='boolean')throw Error('Cannot read guard '+step.guard+'.');
-              if(value===(step.expected??true))break;
+              value=await readGuard(step.guard,limit);
+              if(value===null&&step.guard!=='editableFocused')throw Error('Guard unknown: '+step.guard+' could not be read.');
+              if(value===expected)break;
               await delay(100,undefined,{signal:limit});
             }
-          }catch(err){if(budget.aborted&&!signal.aborted)throw Error('Guard timed out: '+step.guard+'.');throw err;}
-        } else if(!await guardPass(step.guard,step.expected??true)) {
-          throw Error('Guard false or unknown: '+step.guard+'.');
+          }catch(err){
+            if(!budget.aborted||signal.aborted)throw err;
+            if(step.guard!=='editableFocused')throw Error('Guard timed out: '+step.guard+' stayed '+value+'.');
+          }
+        } else value=await readGuard(step.guard);
+        if(step.guard==='editableFocused'){
+          hint=value;
+          message=value===true?'Windows shows a writable text field.':value===false?
+            'Windows does not report a writable text field here (canvas or custom text boxes often do not). Check the image after typing.':'Could not read the field.';
+        }else{
+          if(value===null)throw Error('Guard unknown: '+step.guard+' could not be read.');
+          if(value!==expected)throw Error('Guard false: '+step.guard+' is '+value+'.');
+          message='Guard passed: '+step.guard+'.';
         }
-        message='Guard passed: '+step.guard+'.';
       }else if(kind==='screenshot'){
         ({view:shot,message}=await finalView(step));
       }else{
-        if((kind==='type'||kind==='key')&&!keyboardAnchored)throw Error('Click the intended field in this batch before entering keyboard input.');
+        if((kind==='type'||kind==='key')&&!keyboardAnchored)throw Error('Click or drag in the intended window in this batch before entering keyboard input.');
         hardSignal.throwIfAborted();signal.throwIfAborted();
         // A new message cancels at the next safe boundary. Only emergency Stop
         // terminates a native dispatch already in progress. Record its result first.
+        attempted=true;
         const outcome=await windows.act({frame:fresh,action:step,signal:hardSignal,batch:true});
         if(typeof outcome?.message!=='string')throw Error('Windows did not verify the step.');
         dispatched=true;
         lostAnchor=!outcome.frame;
         if(lostAnchor)canCompare=false;
         if(!lostAnchor)fresh={...outcome.frame,id:frame.id};
-        if(kind==='click')keyboardAnchored=true;
+        // A click, or a drag that ends in the window it started in, anchors keys and typing (the native side sends pointedTarget '' otherwise).
+        if(kind==='click'||kind==='drag')keyboardAnchored=!lostAnchor&&outcome.frame.pointedTarget!=='';
         else if(!['key','type'].includes(kind))keyboardAnchored=false;
         message=outcome.message;
       }
-      done={index:index+1,kind,ok:true,message,...(dispatched?{dispatch:'sent',effect:'unverified'}:{})};
+      done={index:index+1,kind,ok:true,message,...(hint!==undefined?{value:hint}:{}),...(dispatched?{dispatch:'sent',effect:'unverified'}:{})};
     }catch(err){
       status=signal.aborted||hardSignal.aborted?'interrupted':
         watching&&(err?.code==='user-active'||windows.userActive())?'paused-by-user':'failed';
       const stale=canReobserveAbsentEffect(err);
-      if(stale&&err.code==='cursor-stale'){
+      if(stale&&err.code!=='user-active'){
         const {displayId,display,region,foreground,displayState,desktopState}=fresh??{};
         blockedAnchor={displayId,display,region,foreground,displayState,desktopState};
       }
-      const effect=stale||['wait','check','wait_until','screenshot'].includes(kind)?'none':'unverified; check the visible result';
+      // Refused before windows.act was called: nothing of this step was sent.
+      const effect=stale||!attempted||['wait','check','wait_until','screenshot'].includes(kind)?'none':'unverified; check the visible result';
       done={index:index+1,kind,ok:false,message:resultError(err),effect,...(stale?{code:err.code}:{})};
     }
     results.push(done);onStep(done);
@@ -319,8 +340,8 @@ export async function runSteps({source,arm,watching=false,frame,windows,signal,h
         else{status='failed';sourceError=resultError(err);}
         break;
       }
-      if(remaining.length&&(remaining.at(-1)?.kind!=='screenshot'||remaining.some(x=>!['wait','screenshot'].includes(x.kind)))){
-        status='failed';break;
+      if(remaining.some(x=>!['wait','screenshot'].includes(x.kind))){
+        status='failed';stopNote='The front window or focus changed after step '+(index+1)+', so the later input steps were not sent. ';break;
       }
     }
     if(!done.ok)break;
@@ -349,8 +370,18 @@ export async function runSteps({source,arm,watching=false,frame,windows,signal,h
       takeover={resumed,message:(resumed?takeoverText.resumed:takeoverText.busy)+viewError};
     }
   }
+  // A failed batch that sent input gets one passive view, never compared with the old frame, so the model
+  // replans from what is on screen. A Stop or new message (interrupted) ends the turn instead.
+  let afterStop;
+  if(status==='failed'&&!signal.aborted&&!hardSignal.aborted&&results.some(r=>r.dispatch==='sent'||!r.ok&&r.effect!=='none')){
+    canCompare=false;shot=null;
+    let viewError='';
+    try{shot=(await finalView({delayMs:400})).view;}catch(err){if(!signal.aborted&&!hardSignal.aborted)viewError=' Fresh view failed: '+resultError(err)+' Capture before more input.';}
+    afterStop={message:stopNote+'Steps marked sent did happen; never send them again. Replan from this image.'+viewError};
+  }
   if(signal.aborted||hardSignal.aborted)status='interrupted';
-  const withShot=status==='complete'||status==='paused-by-user';
+  const withShot=status==='complete'||status==='paused-by-user'||status==='failed'&&Boolean(afterStop);
   return {status,results,completed:results.filter(r=>r.ok).length,unstarted:Math.max(0,(steps.total??results.length)-results.length),
-    shot:withShot?shot:null,...(autoView&&status==='complete'?{autoView}:{}),...(takeover&&status==='paused-by-user'?{takeover}:{}),blockedAnchor,...(sourceError?{sourceError}:{})};
+    shot:withShot?shot:null,...(autoView&&status==='complete'?{autoView}:{}),...(takeover&&status==='paused-by-user'?{takeover}:{}),
+    ...(afterStop&&status==='failed'?{afterStop}:{}),blockedAnchor,...(sourceError?{sourceError}:{})};
 }

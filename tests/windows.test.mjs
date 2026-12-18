@@ -554,10 +554,11 @@ test('batch preflights field scope, observation scope and combined wait budget b
   const validate = steps=>validateBatch({frame:'A',steps},frame)
   for (const steps of [[field],[click,{...field,expected:false}],[click,{...click,kind:'move'},field],
     [click,{kind:'wait_until',guard:'editableFocused',timeoutMs:3000},{...terminal,delayMs:2100}],
-    [click,{...terminal,region:{x:0,y:0,width:640,height:480}}],
     [click,{...terminal,waitForChangeMs:99}],[click,{...terminal,waitForChangeMs:2501}],
     [click,terminal,field]]) assert.throws(()=>validate(steps))
   assert.equal(validate([click,field,typeText,{...terminal,waitForChangeMs:2500}]).length,4)
+  // A new crop with waitForChangeMs is not refused: the batch runs it as a plain pause (see runSteps).
+  assert.equal(validate([click,{...terminal,region:{x:0,y:0,width:640,height:480}}]).length,2)
   assert.equal(validate([click,{...field,kind:'wait_until',timeoutMs:3000},{...terminal,delayMs:2000}]).length,3)
 })
 
@@ -598,7 +599,7 @@ test('editable guard requires clicked point and native identity; recheck binds s
   await assert.rejects(guard((await p).frame),/Click/)
 })
 
-test('no keyboard input or terminal screenshot after unknown, inaccessible or lost target', async()=>{
+test('editableFocused is a hint: a false or unreadable field still types (unbound); a lost target allows only the final view', async()=>{
   for (const decision of [false,'unavailable','lost']) {
     const {w,jobs} = setup({respond:q=>{
       if (q.op==='capture') return [fakeFrame(1750000000000)]
@@ -608,15 +609,22 @@ test('no keyboard input or terminal screenshot after unknown, inaccessible or lo
     }})
     const frame={...await w.capture(),id:'target'}
     const args={frame:frame.id,steps:decision==='lost'?[click,terminal]:[click,field,typeText,terminal]}
-    let attempts=0
-    const result=await runBatch({frame,args,signal:new AbortController().signal,windows:w,observe:()=>{attempts++}})
-    assert.equal(result.status,'failed')
-    assert.equal(result.completed,1)
+    let attempts=0,compared
+    const result=await runBatch({frame,args,signal:new AbortController().signal,windows:w,observe:(...a)=>{attempts++;compared=a[4];return {frame:'view'}},delay:async()=>{}})
+    assert.equal(result.status,'complete')
     assert.equal(result.results[0].dispatch,'sent')
-    assert.equal(result.results[0].effect,'unverified')
-    assert.equal(result.results.at(-1).effect,'none')
-    assert.equal(attempts,0)
-    assert.deepEqual(jobs.map(j=>JSON.parse(j.input).op),decision==='lost'?['capture','act']:['capture','act','inspect'])
+    assert.equal(attempts,1,'only the final view')
+    if (decision==='lost') {
+      assert.equal(compared,null,'never compared after a lost anchor')
+      assert.deepEqual(jobs.map(j=>JSON.parse(j.input).op),['capture','act'])
+      assert.match(result.results.at(-1).message,/anchor changed, so waitForChangeMs was a plain pause/)
+      continue
+    }
+    assert.equal(result.results[1].ok,true)
+    assert.equal(result.results[1].value,decision===false?false:null)
+    assert.match(result.results[1].message,decision===false?/does not report a writable text field.*Check the image after typing/:/Could not read the field/)
+    assert.deepEqual(jobs.map(j=>JSON.parse(j.input).op),['capture','act','inspect','act'])
+    assert.equal(JSON.parse(jobs[3].input).expectedEdit,undefined,'no field binding without a positive check')
   }
 })
 
