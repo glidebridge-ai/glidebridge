@@ -28,6 +28,7 @@ Rules for real keys, real input and real UI Automation are not tested here; the 
 | Fake model server (`/models`, `/chat/completions`, `/audio/transcriptions`) | `app/demo.mjs` (`demoFetch`) |
 | Demo model catalog for the Models page | `app/demo.mjs` (`demoCatalog`, `catalogList`) |
 | Fake key store, speech-to-text server, Live provider and socket | `app/demo.mjs` (`demoSafeStorage`, `demoStt`, `demoLive`, `DemoRealtimeSocket`) |
+| Fake Whisper large-v3-turbo download (8 MB file, own pin, fake `fetch` with one CDN redirect) | `app/demo.mjs` (`demoModel({delayMs})`), used by `app/main.mjs` for `ModelStore` in `--demo`; smoke runs download → choose → delete |
 | Old-profile seed for `--migrated` | `app/demo.mjs` (`demoProviderV1`), `app/main.mjs` (`migratedSmoke`) |
 | Smoke flow and UI assertions | `tools/smoke.mjs` (`verify`) |
 | Smoke flags and temp profile | `app/main.mjs` (`smoke`, `migratedSmoke`, `base`) |

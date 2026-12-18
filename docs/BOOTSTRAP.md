@@ -2,7 +2,7 @@
 
 For the pinned Windows toolchain, pull request checks, and trusted dev build artifacts, see [Windows CI](CI.md).
 
-The source ZIP does not duplicate the Whisper executable, DLLs or voice models. The app never downloads these at runtime. Use either verified local release assets or the explicit build-time procedure below.
+The source ZIP does not duplicate the Whisper executable, DLLs or voice models. The app never downloads these at runtime. (The only runtime download is the optional Whisper large-v3-turbo model, started by the user in Preferences → Models & servers → On this PC, checked against the SHA-256 in `app/whisper-models.mjs` and saved in the user profile, not in the package.) Use either verified local release assets or the explicit build-time procedure below.
 
 ## Restore from an installed or unpacked release (no network)
 

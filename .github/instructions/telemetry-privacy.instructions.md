@@ -18,7 +18,7 @@ Five small modules: three keep local records (`Diagnostics`, `RequestTrace`, `Us
 | Question / task | Start here |
 |---|---|
 | Which stages, codes and fields are allowed? | `app/diag.mjs` (`stages`, `codes`, `routes`, `requestKinds`) |
-| How is a stage's extra data filtered? | `app/diag.mjs` (`voiceStat`, `sttStat`, `captureStat`, `streamStat`, `liveStat`, `checkStat`, `voiceTurn`, `providerUsage`) |
+| How is a stage's extra data filtered? | `app/diag.mjs` (`voiceStat` (with `model` `base`/`large-v3-turbo`), `downloadStat` (stage `model-download`: `phase` and `code` only), `sttStat`, `captureStat`, `streamStat`, `liveStat`, `checkStat`, `voiceTurn`, `providerUsage`) |
 | Rotation and unsafe-path rules | `app/diag.mjs` (`Diagnostics`, `dirSafe`, `file`) |
 | Opt-in request trace | `app/trace.mjs` (`RequestTrace`, `endings`, `kinds`, `sensitive`) |
 | Trace start, stop, clear from the UI | `app/main.mjs` (`traceStart`, `traceStop`, `traceClear`, `traceOpen`) |
@@ -67,6 +67,7 @@ Diagnostics are written to diagnostics.jsonl in the profile folder (`new Diagnos
 
 ## Integration Points
 - Provider and Live stages: `provider-check` (counts `count`, `works`, `failed`, recorded in `app/main.mjs`), `live` (`provider` may be `openai`, `gemini` or `gpt-live`; start and end rows from `app/live.mjs`; `refused` rows with a code only from `startWidget` in `app/main.mjs` and `startLive` in `app/engine.mjs`; `liveStat` keeps the end-row debug counts `framesSent`, `bytesSent`, `levelMax`, `levelFrames`, `mutedMs` with upper bounds, `events` (at most 30 names matching `wireType`), `softErrors` (at most 10 names in `codes`) and `errorNames` (at most 10 server error names matching `wireType`) through `counts`, plus `errorName` (one name matching `wireType`, the error that ended the session); names only, never the server message), and `provider-usage` for Live (`requestKind:'live'`, recorded in `app/engine.mjs`).
+- `model-download` (the opt-in Whisper large-v3-turbo download, `app/whisper-models.mjs` and the engine fallback): `phase` `start`/`done`/`failed`/`cancelled`/`deleted`/`fallback` (`downloadStat`) plus a `code` (`host`, `http`, `too-big`, `size`, `hash`, `disk`, `damaged`, ...); never a URL, path, size or hash. `voice` rows may carry `model` (`base` or `large-v3-turbo`).
 - Route ids for Live (`openai-realtime-v1`, `azure-gpt-live-v1`, `gemini-live-v1`) exist in `routes` for usage rows only.
 - `app/provider.mjs` and `app/providers/router.mjs` pass `trace` into the adapters. The engine records `provider-usage`, `stt`, `voice`, `voice-turn`, `desktop-capture`, `desktop-stream` and `speech-out`. `DesktopHost` logs `desktop-helper`.
 - The `provider-usage` stage keeps `model` only for names in the `chatgpt-plan` catalog of `app/capabilities.json` (a date suffix is ignored). For other models the row is written without `model`.

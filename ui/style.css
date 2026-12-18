@@ -345,6 +345,11 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 .kindPill.tts {background:var(--caution); border-color:transparent; color:var(--alert)}
 .check .kindPill {margin-left:auto}
 .roleChips {display:flex; flex-wrap:wrap; gap:6px; margin-top:10px}
+/* Phase 3 On this PC: one row per local model; the download shows a bar and Cancel. */
+#localModelList {margin-top:8px}
+#localModelList .localBar {flex:0 1 160px; height:6px; appearance:none}
+#localModelList .localBar::-webkit-progress-bar {background:var(--line); border-radius:6px}
+#localModelList .localBar::-webkit-progress-value {background:var(--ok); border-radius:6px}
 .roleInfo {margin:6px 0 0; color:var(--muted)}
 #panelBody p.error,.providerError {color:var(--alert)}
 .providerActions {display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}

@@ -6,6 +6,7 @@ import { availableParallelism } from 'node:os'
 import { basename, dirname, join, win32 } from 'node:path'
 import { openDecoder, readTranscript } from './voice-worker.mjs'
 import { SpeechQueue } from './speech-queue.mjs'
+import { TURBO } from './whisper-models.mjs'
 
 const runtimeHashes = Object.freeze({
   'ggml-base.dll': '61c9c57f49f380896ed54ed3f71735e10a2d986f482c2b0a55e72b47f731b193',
@@ -187,7 +188,9 @@ export function transcribe({ launch = spawn, executable, model, vad, pcm, cwd, c
     // '-f -' defaults the output basename to '-' upstream, disabling its normal
     // stdout callback. Override that basename without enabling any file format.
     // Greedy is beam size 1 in whisper-cli, the same as whisper_full_default_params(0) in native/Decoder.cs.
-    const args = ['-m', cwd ? basename(model) : model, '-f', '-', '-l', culture, '-ng', '-t', String(threads), ...strategy === 'greedy' ? ['-bs', '1'] : [], '-np', '-nt',
+    // The bundled model is named relative to cwd; the downloaded turbo model keeps its full path and runs without flash attention (as Decoder.cs).
+    const bundled = cwd && dirname(model) === cwd, turbo = basename(model) === TURBO.file
+    const args = ['-m', bundled ? basename(model) : model, '-f', '-', '-l', culture, '-ng', '-t', String(threads), ...strategy === 'greedy' ? ['-bs', '1'] : [], ...turbo ? ['-nfa'] : [], '-np', '-nt',
       '-nf', '-of', 'no-output-files', '--vad', '-vm', cwd ? basename(vad) : vad, '-vt', '0.55', '-vspd', '300', '-nth', '0.5']
     let child
     try { child = launch(executable, args, { cwd, env: process.platform === 'win32' ? windowsEnv : undefined, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }) }
@@ -357,7 +360,8 @@ export class Voice {
     }
   }
   // `stt` (#25): an optional speech server {transcribe(pcm,{signal,language})}. With it the phrases are sent there instead of to local Whisper; there is no local fallback, and a failure stops the microphone with the server's error.
-  async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false, tuning, stt = null }) {
+  // `model` (Phase 3): the full path of the downloaded large-v3-turbo file that main verified (app/whisper-models.mjs resolve); else the bundled base.
+  async start({ signal, onReady = () => {}, onText = () => {}, onStatus = () => {}, culture = 'auto', handsFree=false, tuning, stt = null, model = null }) {
     if (signal.aborted) return
     if (!LANG.includes(culture)) throw failure('language')
     if (this.active && !this.active.aborted) throw Error('Microphone already active.')
@@ -374,8 +378,10 @@ export class Voice {
     // Only hands-free uses a shorter end of speech; dictation keeps END.
     const tune = { ...SPEECH_TUNING, ...speechTuning(tuning) }, end = handsFree ? tune.handsFreeEnd : END
     const strategy = tune.strategy, threads = speechThreads(tune.threads, this.cores), endpointMs = end*100
+    const turbo = !stt && typeof model === 'string' && basename(model) === TURBO.file, modelPath = turbo ? model : this.model
+    const modelName = stt ? undefined : turbo ? 'large-v3-turbo' : 'base'
     const status = event => {
-      if (!signal.aborted) onStatus({backend,expiresAt,warmupMs,endpointMs,strategy,threads,...event})
+      if (!signal.aborted) onStatus({backend,expiresAt,warmupMs,endpointMs,strategy,threads,model:modelName,...event})
     }
     try {
       onStatus({ status: 'starting' })
@@ -383,7 +389,7 @@ export class Voice {
         try {
           await this.verify(cwd,local.signal)
           if (signal.aborted) return
-          await Promise.all([this.executable, this.model, this.vad].map(path => this.check(path)))
+          await Promise.all([this.executable, modelPath, this.vad].map(path => this.check(path)))
         }
         catch { throw failure('model') }
       }
@@ -391,7 +397,7 @@ export class Voice {
       let worker, workerDied, rejectWorker
       if (this.resident && !stt) {
         try {
-          worker = await this.resident({launch:this.launch,host,source:this.decoder,cwd,culture,env,strategy,threads,
+          worker = await this.resident({launch:this.launch,host,source:this.decoder,cwd,culture,env,strategy,threads,model:turbo?model:'',
             signal:local.signal,onFailure:error=>{ workerDied=error; rejectWorker?.(error) }})
           backend='resident'
         } catch (err) {
@@ -408,7 +414,7 @@ export class Voice {
         const jobs=new SpeechQueue({signal:local.signal,onText,onStatus:status,onFailure:rejectWorker,endpointMs,
           onOverflow:()=>stop(null,'queue-full'),
           decode:pcm=>stt ? stt.transcribe(pcm,{signal:local.signal,language:culture}) : worker ? worker.decode(pcm) : this.recognize({launch:this.launch,executable:this.executable,
-            model:this.model,vad:this.vad,cwd,pcm,culture,strategy,threads,signal:local.signal})})
+            model:modelPath,vad:this.vad,cwd,pcm,culture,strategy,threads,signal:local.signal})})
         const consume = segmenter({
           end,
           onAudio: level => onStatus({ status: 'audio', level }),

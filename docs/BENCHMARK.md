@@ -218,6 +218,22 @@ Unknowns to settle with a real Azure key (from the Phase 4 design record): **U1*
 | `gpt-live-1` with a Responses deployment as **Tool model** | A desktop task runs through `decode` with the usual checks. The backend tokens appear in the usage. Stop works at once. |
 | `live` diagnostics rows | Counts and codes only, no audio or text. |
 
+## On this PC models: Whisper base vs large-v3-turbo (measured 2026-12-18)
+
+Windows 11, Xeon W-2295 (18 cores, 36 logical, so the decoder uses 8 threads), whisper.cpp 1.8.3 (bundled), `ggml-large-v3-turbo-q5_0.bin` (574,041,195 bytes, SHA-256 checked). Sample: a 4.02 s English sentence made with Windows SAPI (16 kHz mono WAV): "Please open the settings window and turn on dark mode for me." Every run below gave the correct text.
+
+| Run | Base | large-v3-turbo |
+| --- | --- | --- |
+| Resident decoder, start (model load) | about 1.0 s | longer (large file) |
+| Resident decoder, beam, flash attention on | about 1.6 s (greedy 1.5 s) | about 23.5 s |
+| Resident decoder, beam, flash attention off | not changed (on) | **about 15.9 s** (greedy 15.6 s) |
+| `whisper-cli` one phrase | 2.1 s | 17.0 s (`-nfa`) |
+| `whisper-cli` encode time only | - | flash on 23.0 s, `-nfa` 15.5 s, `-nfa -t 16` 13.3 s, `-ac 512` 4.4 s |
+
+Decisions: turbo runs with flash attention off (decoder `context.flash=0`, CLI `-nfa`); base is unchanged. Greedy was not clearly faster, so beam stays. `-ac 512` is fast but limits audio to about 10 s, and a phrase can be up to 20 s, so it is not used. On this PC turbo needs about 4 s per 1 s of speech: fine for dictation, too slow for normal Hands-free. The download itself took 9.4 s here (huggingface.co redirects to `us.aws.cdn.hf.co`).
+
+Still to check by hand: memory use with turbo (expected about 1 GB), a slower laptop CPU, a 20 s phrase, Persian with turbo.
+
 ## Compare builds fairly
 
 For a comparison, use the same PC, microphone distance, input, language setting, account, model, task, permissions, screen scale and initial window placement. Separate cold launches from warm turns. Alternate order and use at least ten repetitions per scenario for a useful first look. Record the build and test conditions. A missing feature or incompatible Windows version is **not comparable**, not a zero or a win.

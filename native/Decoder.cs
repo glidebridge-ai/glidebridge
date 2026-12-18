@@ -1,5 +1,7 @@
 // Dedicated process for one explicit microphone activation. No ports, audio
 // files, network access or model downloads. Whisper is the pinned CPU build.
+// The model is the bundled base file or the opt-in large-v3-turbo file that
+// main verified against its pinned SHA-256 just before (app/whisper-models.mjs).
 using System;
 using System.Globalization;
 using System.IO;
@@ -59,6 +61,9 @@ public static class GlideDecoder
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern ContextOptions whisper_context_default_params();
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern Options whisper_full_default_params(int strategy);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr whisper_init_from_file_with_params(string file, ContextOptions options);
+    // Same entry point with a NUL-terminated UTF-8 path, for a profile folder with non-ASCII letters.
+    [DllImport(Dll, EntryPoint="whisper_init_from_file_with_params", CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr whisper_init_from_utf8(byte[] file, ContextOptions options);
+    private const string Turbo = "ggml-large-v3-turbo-q5_0.bin";
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern int whisper_full(IntPtr ctx, Options options, [In] float[] audio, int count);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern int whisper_full_n_segments(IntPtr ctx);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern IntPtr whisper_full_get_segment_text(IntPtr ctx, int segment);
@@ -68,9 +73,14 @@ public static class GlideDecoder
     // dependencies only from that folder and System32, never a user's PATH.
     public static void Run(string culture) { Run(culture, "beam", "4"); }
 
-    // Allowlist: strategy "beam" (1, default) or "greedy" (0); 1 to 8 threads.
-    public static void Run(string culture, string strategy, string threads) {
+    public static void Run(string culture, string strategy, string threads) { Run(culture, strategy, threads, null); }
+
+    // Allowlist: strategy "beam" (1, default) or "greedy" (0); 1 to 8 threads;
+    // model empty (bundled base) or a full path to an existing large-v3-turbo file.
+    public static void Run(string culture, string strategy, string threads, string model) {
         int count;
+        if (String.IsNullOrEmpty(model)) model = null;
+        else if (!Path.IsPathRooted(model) || Path.GetFileName(model) != Turbo || !File.Exists(model)) throw new InvalidDataException();
         if (IntPtr.Size != 8 || (culture != "auto" && culture != "fa" && culture != "en") ||
             (strategy != "beam" && strategy != "greedy") || threads == null ||
             !int.TryParse(threads, NumberStyles.None, CultureInfo.InvariantCulture, out count) || count < 1 || count > 8 ||
@@ -79,13 +89,15 @@ public static class GlideDecoder
             (int)Marshal.OffsetOf(typeof(Options), "threshold") != 280) throw new InvalidDataException();
         if (Environment.OSVersion.Platform == PlatformID.Win32NT &&
             LoadLibraryExW(Path.GetFullPath(Dll), IntPtr.Zero, 0x100 | 0x800) == IntPtr.Zero) throw new DllNotFoundException();
-        Decode(culture, strategy == "greedy" ? 0 : 1, count);
+        Decode(culture, strategy == "greedy" ? 0 : 1, count, model);
     }
 
-    private static void Decode(string culture, int strategy, int threads) {
+    private static void Decode(string culture, int strategy, int threads, string model) {
         if (Marshal.PtrToStringAnsi(whisper_version()) != "1.8.3") throw new InvalidDataException();
         ContextOptions context = whisper_context_default_params();
         context.useGpu = 0;
+        // Flash attention made the turbo encoder slower on CPU (23.0 s vs 15.5 s, docs/MODELS.md); base keeps the measured default.
+        if (model != null) context.flash = 0;
         Options args = whisper_full_default_params(strategy); // 1 = beam search, 0 = greedy
         args.threads = threads;
         args.noContext = args.noTimestamps = 1;
@@ -96,7 +108,8 @@ public static class GlideDecoder
         args.vad = 1;
         args.threshold = 0.55f;
         args.speechMs = 300;
-        IntPtr ctx = whisper_init_from_file_with_params("ggml-base.bin", context);
+        IntPtr ctx = model == null ? whisper_init_from_file_with_params("ggml-base.bin", context) :
+            whisper_init_from_utf8(Encoding.UTF8.GetBytes(model + "\0"), context);
         if (ctx == IntPtr.Zero) throw new InvalidDataException();
         args.language = Marshal.StringToHGlobalAnsi(culture);
         args.vadFile = Marshal.StringToHGlobalAnsi("ggml-silero-v6.2.0.bin");

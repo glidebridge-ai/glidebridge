@@ -34,6 +34,8 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
   };
   // Servers with no chat format (Google Gemini, Live only) never appear in the model list and do not count as another chat provider.
   const enabled=()=>settings.list().filter(p=>p.enabled&&PRESETS[p.preset]&&hasChat(PRESETS[p.preset]));
+  // A server that can give a chat model: it lists all models, or one visible saved model is a chat model (not only speech-to-text, Live or tts).
+  const chatServer=p=>(p.modelMode??'all')==='all'||Object.entries(p.models??{}).some(([k,e])=>!e.hidden&&modelKind(k,e.format??p.defaultFormat,e.kind)==='chat');
   const failure=err=>safeText(err?.message||'The provider is not available.').slice(0,200);
   async function chatgptModels(){
     const status={id:'chatgpt',label:'ChatGPT',kind:'chatgpt'};
@@ -76,8 +78,8 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
     cancelSignIn:()=>chatgpt.cancelSignIn(),
     disconnect:()=>chatgpt.disconnect(),
     session:()=>chatgpt.session(),
-    // True when other providers exist, so the engine does not stop at a signed-out ChatGPT.
-    hasOthers:()=>enabled().length>0,
+    // True when other chat providers exist, so the engine does not stop at a signed-out ChatGPT. A speech-only server (for example a moved speech server) does not count.
+    hasOthers:()=>enabled().some(chatServer),
     statuses:()=>statuses,
     async models(){
       prune();

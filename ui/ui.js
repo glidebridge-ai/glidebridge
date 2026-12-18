@@ -1170,6 +1170,7 @@ function scrollAfterLayout() {
 }
 function onEvent(event) {
   if (event.type === 'device-check') { devices.accept(event.detail); return; }
+  if (event.type === 'local-models') { if (state) acceptLocalModels(event.detail); return; }
   if (event.type === 'voice' && state) {
     state.voiceDetail = event.detail;
     if (Number.isSafeInteger(event.detail?.rejections)) rejectedSpeech = event.detail.rejections;
@@ -2133,7 +2134,10 @@ function renderModelForm() {
   // Language (speech-to-text only, optional): a short code such as en. Main checks it.
   const language = providerInput('text', entry.language ?? '', 12); language.placeholder = 'Auto';
   const languageRow = providerField('Language code (optional, for example en)', language, 'modelLanguage');
-  const syncLanguage = () => { languageRow.hidden = !(sttFormats.includes(format.value) || type.value === 'stt' || (!type.value && !model && kindOf(provider, remoteId) === 'stt')); };
+  // Images, tools, context, reply limit and thinking are for chat models only: a speech-to-text or tts model shows Type, API format and Language. Hidden values stay saved.
+  const chatOnly = node('div', null, 'chatFields'); chatOnly.id = 'modelChatFields';
+  const kindNow = () => type.value || (sttFormats.includes(format.value) ? 'stt' : model ? 'chat' : kindOf(provider, remoteId));
+  const syncLanguage = () => { languageRow.hidden = kindNow() !== 'stt'; chatOnly.hidden = ['stt', 'tts'].includes(kindNow()); };
   type.onchange = () => { typeValue = type.value; syncLanguage(); };
   const typeRow = providerField('Type', type, 'modelKind');
   typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. Only Chat models are in the chat model picker.', 'providerNote'));
@@ -2195,11 +2199,12 @@ function renderModelForm() {
     }
   };
   buttons.append(stay, save, cancel, remove, sure, keep);
-  form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
-    providerField('Name in the list', label, 'modelLabel'), typeRow, languageRow, imagesRow, toolsRow,
+  chatOnly.append(imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
-    providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), formatRow, limitRow,
-    node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'),
+    providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), limitRow,
+    node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'));
+  form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
+    providerField('Name in the list', label, 'modelLabel'), typeRow, formatRow, languageRow, chatOnly,
     busyNote(), buttons);
   const store = async close => {
     const next = {...entry};
@@ -2491,9 +2496,12 @@ function sttMessage(text, error = false) {
   $('sttStatus').classList.toggle('error', error);
 }
 function renderSttSelect() {
-  const select = $('sttSelect');
-  const items = [['whisper', 'On-device Whisper (default)'], ...(providerData.sttModels ?? []).map(m => [m.id, m.label])];
+  const select = $('sttSelect'), turbo = turboModel(), ready = turbo?.state === 'installed';
+  // Phase 3: Whisper large-v3-turbo is listed once it is downloaded and verified (a saved choice stays listed, and base is used until it is back).
+  const items = [['whisper', 'Whisper base · on this PC'], ...(ready || state.sttProvider === TURBO_STT ? [[TURBO_STT, ready ? 'Whisper large-v3-turbo · on this PC' : 'Whisper large-v3-turbo · not downloaded (base is used)']] : []),
+    ...(providerData.sttModels ?? []).map(m => [m.id, m.label])];
   if (!items.some(([id]) => id === state.sttProvider)) items.push([state.sttProvider, 'Unavailable model']);
+  $('sttLocalHint').hidden = ready || !localModels;
   const signature = JSON.stringify(items);
   if (select.dataset.sig !== signature) {
     select.replaceChildren(...items.map(([id, name]) => new Option(name, id)));
@@ -2507,8 +2515,67 @@ $('sttSelect').onchange = async event => {
   if (!await call('setSttProvider', {id})) { renderSttSelect(); return; }
   state.sttProvider = id;
   renderSttSelect(); renderRoles();
-  sttMessage(id === 'whisper' ? 'Using Whisper on this computer.' : 'Microphone audio will be sent to the server of this model.');
+  sttMessage(localStt(id) ? 'Using Whisper on this computer.' : 'Microphone audio will be sent to the server of this model.');
 };
+// Phase 3 On this PC (Models & servers): Whisper base (built in), the one opt-in download (Whisper large-v3-turbo) and the Windows voices.
+// Main owns the download, the size and SHA-256 checks and the file (`localModels` request and `local-models` events); the page only shows the state.
+const TURBO_STT = 'whisper:large-v3-turbo', localStt = id => id === 'whisper' || id === TURBO_STT;
+let localModels = null, localSignature = '', localDeleteAsk = false;
+const turboModel = () => localModels?.models.find(m => m.id === TURBO_STT);
+const megabytes = bytes => formatNumber(Math.round((bytes || 0) / 1e6)) + ' MB';
+function acceptLocalModels(next) {
+  const before = turboModel()?.state;
+  localModels = next;
+  const after = turboModel()?.state;
+  if (before === 'downloading' && after !== before) setText('localModelStatus', after === 'installed' ? 'Downloaded and checked. Choose it under Use models for → Speech-to-text.' : after === 'error' ? turboModel().message || 'The download failed.' : 'Download cancelled. Nothing was kept.');
+  renderLocalModels(); renderSttSelect(); renderRoles();
+}
+async function loadLocalModels() {
+  try { acceptLocalModels(await app.call('localModels')); }
+  catch (error) { setText('localModelStatus', error.message || String(error)); }
+}
+async function localAction(name, done) {
+  localDeleteAsk = false;
+  if (await call(name, {}, acceptLocalModels) && done) setText('localModelStatus', done);
+  renderLocalModels();
+}
+function renderLocalModels() {
+  const list = $('localModelList'), signature = JSON.stringify([localModels, state.voice, localDeleteAsk]);
+  if (!localModels || signature === localSignature) return;
+  localSignature = signature;
+  const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const action = (text, name, key, cls) => { const b = node('button', text, cls); b.type = 'button'; b.dataset.key = key; b.onclick = name; return b; };
+  const rows = localModels.models.map(m => {
+    const row = node('div', null, 'modelRow'), name = node('span', m.label, 'modelName');
+    row.dataset.local = m.id;
+    const info = m.builtIn ? 'Built in · ' + megabytes(m.size) + ' · fast' : {
+      installed: 'Downloaded · ' + megabytes(m.size) + ' · more accurate, but much slower',
+      downloading: 'Downloading from Hugging Face… ' + megabytes(m.received) + ' of ' + megabytes(m.size),
+      checking: 'Checking the file…', missing: 'Optional download · ' + megabytes(m.size) + ' from Hugging Face · more accurate, but much slower',
+      error: (m.message || 'The download failed.') + ' You can try again.'}[m.state] ?? '';
+    name.append(node('small', info, m.state === 'error' ? 'modelWarn' : null));
+    row.append(name, kindPill('stt'));
+    if (m.builtIn) row.append(node('span', 'Installed', 'checkPill ok'));
+    else if (m.state === 'downloading') {
+      const bar = document.createElement('progress');
+      bar.className = 'localBar'; bar.max = m.size; bar.value = m.received || 0; bar.setAttribute('aria-label', 'Download progress');
+      row.append(bar, action('Cancel', () => void localAction('cancelModelDownload'), 'local:cancel'));
+    } else if (m.state === 'installed' && localDeleteAsk) {
+      row.append(action('Confirm delete', () => void localAction('deleteModel', 'Deleted. Whisper base is used.'), 'local:sure'),
+        action('Keep', () => { localDeleteAsk = false; renderLocalModels(); $('localModelList').querySelector('[data-key="local:delete"]')?.focus(); }, 'local:keep'));
+    } else if (m.state === 'installed') {
+      const remove = action('Delete', () => { localDeleteAsk = true; renderLocalModels(); $('localModelList').querySelector('[data-key="local:keep"]')?.focus(); }, 'local:delete');
+      remove.disabled = state.voice !== 'off'; remove.title = remove.disabled ? 'Stop the microphone first.' : 'Delete the downloaded file';
+      row.append(node('span', 'Installed', 'checkPill ok'), remove);
+    } else if (m.state !== 'checking') row.append(action('Download ' + megabytes(m.size), () => void localAction('downloadModel', 'Downloading…'), 'local:download', 'primary'));
+    return row;
+  });
+  const voices = node('div', null, 'modelRow'), voicesName = node('span', 'Windows voices', 'modelName');
+  voicesName.append(node('small', 'Used to read hands-free replies aloud. Nothing is sent online.'));
+  voices.append(voicesName, node('span', 'Read aloud', 'kindPill tts'));
+  list.replaceChildren(...rows, voices);
+  if (focusKey) list.querySelector('[data-key="' + CSS.escape(focusKey) + '"]')?.focus({preventScroll: true});
+}
 function renderSessions() {
   const signature = JSON.stringify([state.sessions, state.sessionId]);
   if (signature === sessionSignature) return;
@@ -2666,9 +2733,10 @@ function renderPanel() {
     renderProviders();
     renderSttSelect();
     renderRoles();
+    renderLocalModels();
     renderVoiceLanguages();
     if (state.demo) setText('voiceNote','Demo only. No microphone is accessed and no audio is sent.');
-    else if (state.sttProvider && state.sttProvider !== 'whisper') setText('voiceNote','A speech-to-text model on a server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
+    else if (state.sttProvider && !localStt(state.sttProvider)) setText('voiceNote','A speech-to-text model on a server transcribes your microphone audio. Audio is sent to that server. Glidebridge sends the transcript as your message.');
     else setText('voiceNote','Bundled Whisper transcribes on this computer. Glidebridge sends only the text you submit, not microphone audio. Live voice, if you turn it on, is separate and sends audio online.');
   } else if (activePanel === 'models') renderModels();
   else if (activePanel === 'skills') renderSkills();
@@ -2711,7 +2779,7 @@ function showSection(id, focus) {
   $('settingsPages').scrollTop = 0;
   if (id === 'voice') void loadVoiceLanguages();
   // Use models for needs the speech-to-text choices (providerData.sttModels).
-  if (id === 'models' || id === 'roles') void loadProviders();
+  if (id === 'models' || id === 'roles') { void loadProviders(); void loadLocalModels(); }
   if (focus === 'panel') $('sec-' + id).focus({preventScroll:true});
   else if (focus === 'tab') $('tab-' + id).focus();
 }
@@ -2950,7 +3018,7 @@ let rolesSignature = '';
 function renderRoles() {
   const chatReady = state.connected && state.models.length > 0, stt = state.sttProvider || 'whisper', server = (providerData.sttModels ?? []).find(m => m.id === stt), live = liveProvider();
   const chips = [chatReady ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: not ready', 'warn'],
-    stt === 'whisper' ? ['✓ Speech-to-text: on this PC', 'ok'] : server ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: model not available', 'warn'],
+    stt === 'whisper' ? ['✓ Speech-to-text: on this PC (base)', 'ok'] : stt === TURBO_STT ? (turboModel()?.state === 'installed' ? ['✓ Speech-to-text: on this PC (turbo)', 'ok'] : ['⚠ Speech-to-text: turbo not downloaded, base is used', 'warn']) : server ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: model not available', 'warn'],
     !live ? ['Live: not set up', ''] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
   const items = state.models.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
   const signature = JSON.stringify([chips, items, state.model]);

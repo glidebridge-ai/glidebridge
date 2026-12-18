@@ -24,7 +24,8 @@ import {createLive} from './live.mjs';
 import {Speaker} from './speaker.mjs';
 import {createRouter} from './providers/router.mjs';
 import {kindsOf,parseModelURL} from './providers/formats.mjs';
-import {demoAdapter,demoFetch,demoCatalog,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoSttDeepgram,demoLive,DemoRealtimeSocket} from './demo.mjs';
+import {demoAdapter,demoFetch,demoCatalog,demoProvider,demoProviderV1,demoSafeStorage,demoStt,demoSttDeepgram,demoLive,DemoRealtimeSocket,demoModel} from './demo.mjs';
+import {ModelStore,TURBO_ID} from './whisper-models.mjs';
 import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
@@ -54,7 +55,7 @@ app.setPath('userData',base);
 app.setAppUserModelId('app.glidebridge.desktop');
 let diagnostics,trace;
 let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normalBounds,quitting=false,store=null,adapters=null,sessionChange=false,sessionFatal=false;
-let providerBusy=false,checkControl=null,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttRouter=null,liveFactory=null;
+let providerBusy=false,checkControl=null,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttRouter=null,liveFactory=null,whisperModels=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
@@ -291,7 +292,7 @@ function newAssistant(){
   const mediaStore=new MediaStore({directory:mediaBase,chatId:id,safeStorage:smoke?{
     isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString('utf8')
   }:safeStorage});
-  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,live:liveFactory,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
+  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,live:liveFactory,whisperModels,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
     onVoiceStop:()=>{if(next===assistant)stop();},
     onAllowCapture:()=>{if(next===assistant)protectWindows();},
     onFirstMessage:line=>{
@@ -430,7 +431,7 @@ async function request(name,p={}) {
       if(name==='providers')return withKinds(providerSettings.publicView());
       if(assistant.main||assistant.activeWorkers()||assistant.state.authBusy||assistant.live)throw Error('Stop the current task before changing providers.');
       // A server speech-to-text model is in use while the microphone is on: its server and key stay as they are until the microphone is off.
-      if(assistant.state.voice!=='off'&&assistant.state.sttProvider!==WHISPER_ID&&['saveProvider','removeProvider','setProviderKey','clearProviderKey','addModelByURL'].includes(name))throw Error('Stop the microphone before changing servers.');
+      if(assistant.state.voice!=='off'&&![WHISPER_ID,TURBO_ID].includes(assistant.state.sttProvider)&&['saveProvider','removeProvider','setProviderKey','clearProviderKey','addModelByURL'].includes(name))throw Error('Stop the microphone before changing servers.');
       // Replies never contain a key; only hasKey. After a change the Live choices are read again, so the Live button is right at once.
       const changed=r=>{assistant.refreshLive();assistant.push();return withKinds(r);};
       // While a list, add or Check runs, the server and its key stay as they are (a Check must never send a new key to an old address).
@@ -467,6 +468,17 @@ async function request(name,p={}) {
     }
     // #25 Speech-to-text (Use models for): On-device Whisper or a speech-to-text model of a server (`serverId/model`). Never while the microphone is on.
     case 'setSttProvider':return assistant.setSttProvider(p.id);
+    // Phase 3 On this PC (Models & servers): the status and the one opt-in download of Whisper large-v3-turbo (app/whisper-models.mjs). Not allowed from the widget.
+    case 'localModels':return whisperModels.status();
+    case 'downloadModel':return whisperModels.download();
+    case 'cancelModelDownload':return whisperModels.cancel();
+    case 'deleteModel':{
+      // The decoder may have the file open while the microphone is on.
+      if(assistant.state.voice!=='off')throw Error('Stop the microphone before deleting the model.');
+      const view=await whisperModels.remove();
+      if(assistant.state.sttProvider===TURBO_ID)assistant.setSttProvider(WHISPER_ID);
+      return view;
+    }
     case 'send': {
       if(typeof p.text!=='string'||!p.text.trim()||p.text.length>32000)throw Error('Enter a message of up to 32,000 characters.');
       // Once a message is submitted, no old unstarted action should proceed while
@@ -596,6 +608,11 @@ async function boot(){
   if(cursorRepair)diagnostics.record({stage:'app-error'});
   store=new SessionStore({root:base});
   trace=new RequestTrace({dir:join(base,'temporary-trace')});
+  // Phase 3 On this PC: the opt-in Whisper large-v3-turbo file lives in this profile (demo and smoke profiles too). The demo uses an offline fake file with its own pin.
+  whisperModels=new ModelStore({dir:join(base,'models','whisper'),...(demo?demoModel():{}),
+    record:e=>diagnostics.record({stage:'model-download',...e}),
+    emit:detail=>{if(!quitting&&!w.isDestroyed()&&!w.webContents.isDestroyed())w.webContents.send('gb:event',{type:'local-models',detail});}});
+  void whisperModels.refresh();
   // Phase 2: the old speech servers (stt-providers.json) move once into providers.json as speech-to-text models (app/stt.mjs migrateSttServers); the old files are not changed.
   // If the move fails, nothing of it is kept, the old store keeps working as before, and a row without content goes to the diagnostics.
   const speechToText=({legacyKeys,safe,fetch})=>{

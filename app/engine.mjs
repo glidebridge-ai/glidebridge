@@ -13,6 +13,8 @@ import {TurnTiming} from './turn-timing.mjs';
 import {speechTuning} from './voice.mjs';
 import {LiveSession,liveInstructions,LIVE_LIMITS} from './live.mjs';
 import {WHISPER_ID} from './stt.mjs';
+import {TURBO_ID} from './whisper-models.mjs';
+const TURBO_FALLBACK='Whisper large-v3-turbo is missing or damaged, so Whisper base on this PC is used now. Download it again under Preferences → Models & servers → On this PC.';
 import {spokenText,speechLanguage} from './speech-out.mjs';
 
 const maxTurns=24, maxParallel=4, maxRequestImages=30*1024*1024;
@@ -168,8 +170,10 @@ function createObserver({assistant,view,signal,worker,model,wantInitial,live=fal
   };
 }
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,onAllowCapture=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout}) {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,onAllowCapture=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout,whisperModels=null}) {
     this.onVoiceStop=onVoiceStop;this.onAllowCapture=onAllowCapture;
+    // Phase 3 On this PC models (app/whisper-models.mjs ModelStore, shared by all chats): gives the verified large-v3-turbo path, or null.
+    this.whisperModels=whisperModels;
     // #19 Live mode: the provider factory (app/live.mjs createLive) and the speaker adapter; the running LiveSession is this.live.
     this.liveFactory=live;this.speaker=speaker;this.live=null;
     // #25 optional speech servers (app/stt.mjs createStt); null = on-device Whisper only.
@@ -241,9 +245,9 @@ export class Assistant {
     this.state.streamSteps=pref.streamSteps===true;
     // Screenshots of Glidebridge (General): off unless preferences.json says exactly true. Main applies it to its windows.
     this.state.allowCapture=pref.allowCapture===true;
-    // The chosen speech engine: 'whisper' (on this PC, the default) or a speech-to-text model of a server ('serverId/model').
+    // The chosen speech engine: 'whisper' (Whisper base on this PC, the default), 'whisper:large-v3-turbo' (the opt-in download) or a speech-to-text model of a server ('serverId/model').
     // An old speech server id (before Phase 2) is read through the one-time migration map (app/stt.mjs renamed); the new reference is saved at the next change.
-    const sttPref=typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}(\/[\x21-\x7e]{1,200})?$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
+    const sttPref=pref.sttProvider===TURBO_ID||typeof pref.sttProvider==='string'&&/^[a-z0-9-]{1,32}(\/[\x21-\x7e]{1,200})?$/.test(pref.sttProvider)?pref.sttProvider:WHISPER_ID;
     this.state.sttProvider=this.stt?.renamed?.(sttPref)??sttPref;
     // #19 Live choices: only known values from preferences.json, else today's defaults (speakers, 10 minutes, no provider).
     const livePref=pref.live&&typeof pref.live==='object'?pref.live:{};
@@ -416,10 +420,11 @@ export class Assistant {
       'Choose English, Persian, or Automatic.');
     this.state.voiceLanguage=culture||'auto';this.persist();this.push();
   }
-  // #25: pick on-device Whisper or a speech-to-text model of a server (Preferences → Use models for). Never changes while the microphone is on.
+  // #25: pick on-device Whisper (base, or large-v3-turbo once downloaded and verified) or a speech-to-text model of a server (Preferences → Use models for). Never changes while the microphone is on.
   setSttProvider(id){
     requireThat(this.state.voice==='off','Stop the microphone before changing the speech engine.');
-    requireThat(id===WHISPER_ID||typeof id==='string'&&!!this.stt?.transcriber(id),'Choose on-device Whisper or one of your speech-to-text models.');
+    requireThat(id!==TURBO_ID||this.whisperModels?.installed,'Download Whisper large-v3-turbo under Models & servers → On this PC first.');
+    requireThat(id===WHISPER_ID||id===TURBO_ID||typeof id==='string'&&!!this.stt?.transcriber(id),'Choose on-device Whisper or one of your speech-to-text models.');
     this.state.sttProvider=id;this.persist();this.push();
   }
   // Wraps one speech server for Voice: records only the kind, the duration and the class of the result (never audio, text or keys).
@@ -505,7 +510,8 @@ export class Assistant {
     if(this.voiceControl)throw Error('Turn off the current microphone mode first.');
     // A selected speech server is used for every phrase. If it is gone or fails there is no switch to Whisper; the user picks the engine.
     let stt=null;
-    if(this.state.sttProvider!==WHISPER_ID){
+    const turbo=this.state.sttProvider===TURBO_ID;
+    if(this.state.sttProvider!==WHISPER_ID&&!turbo){
       const server=this.stt?.transcriber(this.state.sttProvider);
       requireThat(server,'The selected speech-to-text model is not available. Choose another one in Preferences → Use models for.');
       stt=this.measuredStt(server);
@@ -540,7 +546,13 @@ export class Assistant {
       }
       this.emit({type:'voice',detail:{...this.state.voiceDetail}});
     };
-    void Promise.resolve().then(()=>this.voice.start({signal:control.signal,handsFree:mode==='handsfree',tuning:this.speechTuning,stt,culture:this.state.voiceLanguage||undefined,onReady:culture=>{
+    // Turbo: the file is checked again (stamp or full SHA-256) before it is loaded. Missing or damaged: Whisper base on this PC, with a notice (a local fallback, never a cloud one).
+    void Promise.resolve().then(async()=>{
+      if(!turbo)return null;
+      const path=await this.whisperModels?.resolve(control.signal).catch(()=>null)??null;
+      if(!path&&this.voiceControl===control&&!control.signal.aborted){this.diagnostics?.record({stage:'model-download',phase:'fallback'});this.note(TURBO_FALLBACK,'error');}
+      return path;
+    }).then(model=>this.voice.start({signal:control.signal,handsFree:mode==='handsfree',tuning:this.speechTuning,stt,model,culture:this.state.voiceLanguage||undefined,onReady:culture=>{
       if(this.voiceControl===control){this.state.voice=mode;voiceUpdate({status:'waiting',culture});checkSignal();this.push();}
     },onStatus:voiceUpdate,onText:text=>{
       if(this.voiceControl!==control||control.signal.aborted||this.state.voice!==mode)return;
