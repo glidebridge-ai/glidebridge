@@ -1426,7 +1426,7 @@ async function commitThinking() {
   if (!ok) $('thinking').dataset.signature = '';
   renderThinking();
 }
-// Model picker (E8): search, one group per server, Recent, a show/hide tick per server (picker only), about 50 rows per group, keyboard. Text only; nothing here uses HTML strings.
+// Model picker (E8): search, one group per server (status dot and a ⋯ menu with Manage and show/hide), the chosen model highlighted in place, about 50 rows per group, keyboard. Text only; nothing here uses HTML strings.
 const PICK_PAGE = 50, PICK_SEARCH_MAX = 200;
 let modelQuery = '';
 const modelLimits = new Map();
@@ -1450,22 +1450,29 @@ function pickerGroups() {
   }
   return groups;
 }
+// 500K, 1.05M: the short context size on the right of a picker row (the full number is in the row tooltip).
+const shortTokens = n => n >= 1e6 ? +(n / 1e6).toFixed(2) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'K' : String(n);
 function modelButton(model) {
   const button = node('button', null, 'pickModel');
   const selected = state.model === model.id;
   button.type = 'button'; button.dataset.model = model.id;
   button.setAttribute('aria-pressed', String(selected));
-  button.title = model.id;
-  const title = node('span', model.label || model.id);
+  // The row shows only what differs between models (every model has tools; most stream); the tooltip keeps the full list.
+  const chips = [model.images && 'Images', !model.stream && 'No streaming', model.reasoning?.levels?.length && 'Thinking', model.webSearchPotential === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out',
+    model.videoFile && 'Video files', model.liveAudio && 'Live audio', model.liveVideo && 'Live video'].filter(Boolean);
   const capabilities = [model.provider && model.provider !== 'chatgpt' && model.providerLabel, model.images ? 'Text + images' : 'Text only', model.stream ? 'Streaming' : 'No streaming',
     'Tools', model.reasoning?.levels?.length && 'Thinking', model.webSearchPotential === true && 'Web search', model.audioIn && 'Audio in', model.audioOut && 'Audio out', model.videoFile && 'Video files',
     model.liveAudio && 'Live audio', model.liveVideo && 'Live video',
     model.context && formatNumber(model.context) + ' tokens'];
-  title.append(node('small', capabilities.filter(Boolean).join(' · ')));
+  button.title = model.id + '\n' + capabilities.filter(Boolean).join(' · ');
+  const mark = node('span', null, 'pickMark'), title = node('span', null, 'pickText'), caps = node('span', null, 'pickCaps');
+  if (selected) mark.append(icon('check'));
+  caps.append(...chips.map(text => node('span', text, 'pickCap')));
+  title.append(node('span', model.label || model.id, 'pickName'), caps);
   const warning = state.modelWarnings?.[model.id];
   if (warning && warningText[warning]) title.append(node('small', '! ' + warningText[warning], 'checkPill warn'));
-  button.append(title);
-  if (selected) button.append(icon('check'));
+  button.append(mark, title);
+  if (model.context) button.append(node('span', shortTokens(model.context), 'pickCtx'));
   button.onclick = async () => {
     if (pending.has('refresh') || pending.has('model') || state.authBusy) return;
     if (selected || await call('model', {id: model.id})) {
@@ -1486,18 +1493,21 @@ function pickerTick(group, hidden) {
   label.append(box, node('span', 'Show in picker'));
   return label;
 }
+// A group head: status dot (the status text is its tooltip), server name, and a ⋯ menu with Manage and Show/Hide in picker.
 function pickerHead(group, hidden, onlyActive) {
-  const head = node('div', null, 'pickHead');
-  head.append(node('strong', group.label), node('span', group.pill[0], 'providerPill ' + group.pill[1]));
-  if (group.warnings) head.append(node('span', '! ' + group.warnings + (group.warnings === 1 ? ' warning' : ' warnings'), 'providerPill warn'));
-  {
-    const manage = node('button', 'Manage', 'pickManage');
-    manage.type = 'button'; manage.dataset.manage = group.id;
-    manage.setAttribute('aria-label', 'Manage ' + group.label);
-    manage.onclick = () => { panel.close(); resetModelsFilter(); openPanel('settings', 'settingsForm'); pendingGroup = group.id; focusGroup(); };
-    head.append(manage);
-  }
-  head.append(pickerTick(group, hidden));
+  const head = node('div', null, 'pickHead'), dot = node('span', null, 'statusDot ' + group.pill[1]);
+  dot.title = group.pill[0]; dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', group.pill[0]);
+  head.append(dot, node('strong', group.label));
+  if (group.warnings) { const warn = node('span', '!', 'providerPill warn'); warn.title = group.warnings + (group.warnings === 1 ? ' warning' : ' warnings'); head.append(warn); }
+  const manage = menuItem('Manage…', 'manage', 'pick-' + group.id, () => { panel.close(); resetModelsFilter(); openPanel('settings', 'settingsForm'); pendingGroup = group.id; focusGroup(); });
+  manage.dataset.manage = group.id;
+  const tick = menuItem(hidden ? 'Show in picker' : 'Hide from picker', 'tick', 'pick-' + group.id, () => {
+    const next = new Set(state.picker?.hidden || []);
+    if (hidden) next.delete(group.id); else next.add(group.id);
+    void call('setPicker', {hidden: [...next]});
+  });
+  tick.dataset.tick = group.id;
+  head.append(menuButton('pick-' + group.id, 'More for ' + group.label, [manage, tick]));
   if (onlyActive) head.append(node('small', 'Hidden server: only the active model is shown.'));
   return head;
 }
@@ -1509,18 +1519,13 @@ function renderModels() {
   if (signature === modelSignature) return;
   modelSignature = signature;
   const list = $('models'), focus = list.contains(document.activeElement) ? document.activeElement : null;
-  const remember = focus ? [focus.dataset.model, focus.dataset.tick, focus.dataset.manage, focus.dataset.more] : null;
+  const remember = focus ? [focus.dataset.model, focus.dataset.tick, focus.dataset.manage, focus.dataset.more, focus.dataset.menu] : null;
   list.replaceChildren();
   if (!state.models.length) list.append(node('p', 'No models available. Refresh to try again.'));
   const groups = pickerGroups();
   const shown = groups.filter(group => !hiddenIds.has(group.id)), hidden = groups.filter(group => hiddenIds.has(group.id));
   const terms = query.split(/\s+/).filter(Boolean), matches = model => terms.every(term => modelWords(model).includes(term));
   const sections = [];
-  if (!terms.length) {
-    const recent = (state.picker?.recent || []).map(id => state.models.find(model => model.id === id)).filter(model => model && shownModel(model) && (!hiddenIds.has(modelServer(model)) || model.id === state.model));
-    if (recent.length) sections.push({id: 'recent', head: node('div', null, 'pickHead'), models: recent, plain: true});
-    sections[0]?.head.append(node('strong', 'Recent'));
-  }
   let budget = PICK_SEARCH_MAX, total = 0;
   for (const group of shown) {
     const pool = group.models.filter(shownModel), found = terms.length ? pool.filter(matches) : pool;
@@ -1539,7 +1544,7 @@ function renderModels() {
   for (const section of sections) {
     const box = node('div', null, 'pickGroup');
     box.dataset.group = section.id;
-    box.append(section.group ? pickerHead(section.group, section.hidden, section.hidden) : section.head);
+    box.append(pickerHead(section.group, section.hidden, section.hidden));
     for (const model of section.models) box.append(modelButton(model));
     if (section.more > 0) {
       const more = node('button', 'Show more (' + section.more + ')', 'pickMore');
@@ -1563,8 +1568,8 @@ function renderModels() {
   const buttons = [...list.querySelectorAll('button[data-model]')], stop = buttons.find(b => b.dataset.model === state.model) || buttons[0];
   for (const button of buttons) button.tabIndex = button === stop ? 0 : -1;
   if (remember) {
-    const [model, tick, manage, more] = remember, target = (model && list.querySelector('[data-model="' + CSS.escape(model) + '"]')) || (tick && list.querySelector('[data-tick="' + CSS.escape(tick) + '"]')) ||
-      (manage && list.querySelector('[data-manage="' + CSS.escape(manage) + '"]')) || (more && list.querySelector('[data-more="' + CSS.escape(more) + '"]'));
+    const [model, tick, manage, more, menu] = remember, target = (model && list.querySelector('[data-model="' + CSS.escape(model) + '"]')) || (tick && list.querySelector('[data-tick="' + CSS.escape(tick) + '"]')) ||
+      (manage && list.querySelector('[data-manage="' + CSS.escape(manage) + '"]')) || (more && list.querySelector('[data-more="' + CSS.escape(more) + '"]')) || (menu && list.querySelector('[data-menu="' + CSS.escape(menu) + '"]'));
     target?.focus({preventScroll: true});
   }
 }
@@ -2884,6 +2889,7 @@ function openPanel(name, section) {
     showSection(jump ? jump.dataset.section : rememberedSection(), jump ? 'panel' : '');
   } else if (name === 'models') {
     $('modelSearch').focus({preventScroll:true});
+    $('models').querySelector('button[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
   } else if (name === 'activity') {
     void refreshUsage();
     usageTimer = setInterval(refreshUsage, 15000);
