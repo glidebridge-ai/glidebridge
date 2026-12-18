@@ -2,7 +2,7 @@
   "name": "glidebridge",
   "productName": "Glidebridge",
   "description": "A private, chat-first desktop assistant for Windows",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "app/main.mjs",
