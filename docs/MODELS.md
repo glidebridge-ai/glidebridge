@@ -116,14 +116,14 @@ In **Preferences → Voice → Live voice**:
 - **Provider**, **Model** and **Voice**. Each list has **Other…** for a name that is not listed.
 - **Transcription model**: only for OpenAI Realtime. It writes what you say as text in the chat. If you did not choose one, Glidebridge uses a model on the same server whose name contains `transcribe` (for Azure, your transcription deployment). If there is none, it uses `gpt-4o-mini-transcribe`. The list marks this one with **(default)**. **On Azure it must be a deployment name**: if your deployment has another name, choose **Other…** and type it.
 - **Backend for tools**: only for Azure gpt-live. Choose a **Responses** model on the same Azure server. The tools then run through that model. With **None - talk only (no tools)**, Live only talks. The **tools** switch in **Model settings** does not change this.
-- **Echo guard**: **Speakers** (the microphone is ignored while the voice speaks) or **Headset** (you can interrupt by voice).
+- **Echo guard**: **Speakers** (the microphone is ignored while the voice speaks) or **Headset** (you can interrupt by voice). **Azure gpt-live always uses Headset**: it listens while it talks and sends audio all the time, so Speakers would keep the microphone muted. Use headphones with gpt-live.
 - **Time limit**: 5, 10 or 15 minutes.
 
 ## 6. When something does not work
 
 - **The Live button is gray.** The reason is shown as a short line under the message box (for example "Live: Turn off the microphone first"). Live cannot start while dictation or Hands-free is on, while a task runs, or when no Live provider with a key is chosen.
 - **The first click on Live shows a notice.** This is on purpose. Read it and choose to start. It tells you that audio and screenshots go online.
-- **Check model works, but Live does nothing.** **Check** opens a session and sends **no audio**. So it cannot show sound problems. Try **Headset** in **Echo guard**. Then look at the `live` rows in the diagnostics log (**Preferences → Privacy & diagnostics → Show log file**). The end row counts the audio frames sent, the highest microphone level, the time the echo guard muted the microphone and the names of the server events. It never holds audio or text.
+- **Check model works, but Live does nothing.** **Check** opens a session and sends **no audio**. So it cannot show sound problems. Try **Headset** in **Echo guard** (gpt-live always uses it). Then look at the `live` rows in the diagnostics log (**Preferences → Privacy & diagnostics → Show log file**). The end row counts the audio frames sent, the highest microphone level, the time the echo guard muted the microphone and the names of the server events. It never holds audio or text.
 - **Live did not start, with no message.** The diagnostics log has a `live` row with `phase: refused` and a short code (for example `busy` or `no-provider`).
 - **"Not found" on Azure.** The name is not a deployment. Add the exact **deployment name** and press **Check**.
 - **A screen task says the model cannot see.** Turn on **images** in **Model settings**, or pick a model that can see.

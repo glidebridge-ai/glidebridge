@@ -548,6 +548,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>agent.state.liveOptions[0].voice==='cedar','Live voice saved');
   await until(()=>run('document.querySelector("#liveVoice").value==="cedar"'),'Live voice shown');
   assert.equal(agent.liveFactory.list()[0].voice,'cedar');
+  // gpt-live: the echo guard is fixed to Headset with a note, the saved choice is kept (the demo has no gpt-live server, so the format is set by hand for one draw).
+  assert.equal(await run('(()=>{const q=s=>document.querySelector(s),o=state.liveOptions[0],f=o.format,saved=state.livePrefs?.echo==="headset"?"headset":"speakers";'+
+    'o.format="gpt-live";liveSignature="";renderLive();const r=[q("#liveEcho").value,q("#liveEcho").disabled,q("#liveEchoHelp").textContent];'+
+    'o.format=f;liveSignature="";renderLive();return JSON.stringify([...r,q("#liveEcho").value===saved,q("#liveEcho").disabled,q("#liveEchoHelp").textContent.startsWith("With speakers")]);})()'),
+    '["headset",true,"gpt-live listens while it talks, so the microphone stays open. Use headphones.",true,false,true]');
   assert.equal(await run('document.querySelector("#liveBackendRow").hidden'),true);
   await run('(()=>{const s=document.querySelector("#liveVoice");s.value="\\u0000other";s.dispatchEvent(new Event("change"));})()');
   await until(()=>run('!document.querySelector("#liveVoiceOther").hidden'),'Other voice box shown');
