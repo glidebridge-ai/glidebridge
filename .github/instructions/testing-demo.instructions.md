@@ -35,13 +35,13 @@ Rules for real keys, real input and real UI Automation are not tested here; the 
 | Real-speech tests (skip-gated) | `tests/speech-real.test.mjs`, `tests/voice.test.mjs` |
 | Real-helper passive tests | `tests/desktop-host.test.mjs` |
 | Optional browser checks | `tests/ui-smoke.mjs`, `tests/ui-device-smoke.mjs`, `tests/ui-widget-smoke.mjs` |
-| Python guard tests | `tests/windows_inputs_test.py` |
+| Python guard tests | `tests/windows_inputs_test.py`, `tests/release_notes_test.py` (`*_test.py`) |
 | Test status and manual plan | `docs/TESTING.md`, `docs/BENCHMARK.md` |
 
 **Search scope:** search `tests/` by the module name under test. Test files are named by area, so find the area first. Do not search `node_modules/` or `vendor/`.
 
 ## Architecture
-**Test layout.** `npm test` is `node --test tests/*.test.mjs`. Only files named `*.test.mjs` run. Other files in `tests/` are not run by it: `tests/ui-*.mjs`, the C# files and `tests/windows_inputs_test.py`. Test files are grouped by name prefix or area (a description, not a full list):
+**Test layout.** `npm test` is `node --test tests/*.test.mjs`. Only files named `*.test.mjs` run. Other files in `tests/` are not run by it: `tests/ui-*.mjs`, the C# files and the Python `tests/*_test.py` files. Test files are grouped by name prefix or area (a description, not a full list):
 - `providers*.test.mjs` (also `stt`, `reasoning`, `web-provider`): providers and routing.
 - `live-*.test.mjs`: Live mode (OpenAI, Gemini, session, audio, capture).
 - `speech-*.test.mjs`, `voice`, `speaker`: speech and voice.
@@ -100,7 +100,7 @@ Several tests reuse `demoAdapter`, `demoFetch` and the other demo exports as the
 - Real helper, passive (Windows): `$env:GLIDE_TEST_DESKTOP_HOST='1'; node --test tests/desktop-host.test.mjs`.
 - Smoke: `npm run test:ui`, and `npm run test:ui -- --migrated`.
 - Optional browser checks: `CHROMIUM=/path/to/chromium node tests/ui-smoke.mjs` (same for `tests/ui-device-smoke.mjs`).
-- Python guard tests (`tests/windows_inputs_test.py`): command in [release-packaging](release-packaging.instructions.md).
+- Python guard tests (`tests/*_test.py`): command in [release-packaging](release-packaging.instructions.md).
 - Current test, pass and skip counts: `docs/TESTING.md`.
 
 ## Important Notes

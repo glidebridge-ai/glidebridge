@@ -34,6 +34,7 @@ Prerequisite: Node.js 24+ (`package.json` `engines`; `.nvmrc` pins the exact ver
 - `npm ci`, then `npm test` (`node --test tests/*.test.mjs`). Runs on any OS; real-device and real-key tests skip unless their `GLIDE_TEST_*` variables are set.
 - `npm run test:ui` — headless Electron offline smoke; add `-- --migrated` for a pre-seeded old profile.
 - `npm run demo` — offline demo. `npm start` — live mode (Windows + `safeStorage`). Close the demo before opening a live profile.
+- Python guard tests: `python -B -m unittest discover -s tests -p "*_test.py"`. Release notes: `docs/RELEASE_NOTES.md` (one section per version; `python tools/release-notes.py --strict` checks it, CI puts it with the previous release in the draft release).
 - C# compile checks, packaging, release and CI are not run by `npm test`: see [native-helpers](instructions/native-helpers.instructions.md), [release-packaging](instructions/release-packaging.instructions.md) and [testing-demo](instructions/testing-demo.instructions.md).
 - Not covered by automated tests: real UI Automation, input, microphone, speakers, sign-in, install/uninstall and everything that needs a real key (plan in `docs/BENCHMARK.md`, status in `docs/TESTING.md`).
 
@@ -62,7 +63,7 @@ Open a scoped guide when your task touches its paths. Links are navigation only;
 | Renderer, Widget and IPC | `ui/**,app/preload.cjs,app/main.mjs,app/diagram.mjs` | `request()` switch, busy guards, widget allowlist, settings pages, window hardening | [renderer-ipc](instructions/renderer-ipc.instructions.md) |
 | Build, Release and CI | `tools/**,.github/workflows/**,package.json` | Packaging, installer, release ZIPs, pinned inputs, whisper payload, CI and draft releases | [release-packaging](instructions/release-packaging.instructions.md) |
 
-Repository skills (in `.github/skills/`): [validate-change](skills/validate-change/SKILL.md) (what to run before a commit), [add-renderer-request](skills/add-renderer-request/SKILL.md) (new renderer call or saved setting), [add-provider-kind](skills/add-provider-kind/SKILL.md) (new model, speech or Live provider, or a new preset).
+Repository skills (in `.github/skills/`): [validate-change](skills/validate-change/SKILL.md) (what to run before a commit), [add-renderer-request](skills/add-renderer-request/SKILL.md) (new renderer call or saved setting), [add-provider-kind](skills/add-provider-kind/SKILL.md) (new model, speech or Live provider, or a new preset), [new-release](skills/new-release/SKILL.md) (new version: bump, release notes, checks, commit).
 
 ## Related Areas
 - `docs/ENGINEERING.md` — design rationale and module table; `docs/BOOTSTRAP.md` — build and payload restore; `docs/CI.md` — CI and pinned inputs; `docs/GUIDE.md` — user guide; `README.md` — user setup, including the "Add models" recipes.

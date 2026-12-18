@@ -1,0 +1,45 @@
+# Release notes
+
+What changed in each Glidebridge version, newest first. Each version has one section: `## <version> — <YYYY-MM-DD or Unreleased>`. The release build reads the section of the version in `package.json` (`tools/release-notes.py`) and puts it in the draft GitHub Release, together with the notes of the previous release.
+
+## 0.3.0 — Unreleased
+
+**Models and servers**
+- New Preferences page with sections: General, Use models for, Models & servers, Voice, Desktop, Privacy & diagnostics.
+- Add other model servers besides ChatGPT: Chat Completions servers (Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, Groq, gateways), an OpenAI API key, an Anthropic API key, Azure (Microsoft Foundry) and LiteLLM. Keys are encrypted by Windows and are never shown again.
+- Choose the models of each server, add one model by its URL, and test models with **Check**.
+- The model picker has search, server groups, a Recent list and keyboard support. You can hide a model from the picker with its switch.
+- Every model has a type: Chat, Live voice or Speech-to-text. The new **Use models for** page says which model does which job.
+- Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
+- Model settings has **Save** and **Save and close**.
+
+**Voice**
+- Speech-to-text models on a server: OpenAI-compatible audio transcriptions (OpenAI, Azure, Groq, local servers) and a Deepgram server type. They are in **Models & servers** like every other model. Old speech servers move there once by themselves.
+- New **On this PC** card in Models & servers. You can download Whisper large-v3-turbo (574 MB) from Hugging Face. It makes fewer mistakes but is much slower than the built-in Whisper base. Glidebridge checks its SHA-256 before it uses it.
+- Live voice: talk with a realtime model (OpenAI Realtime, Azure realtime, Azure gpt-live-1, Google Gemini Live). It can run the same guarded desktop tools.
+- gpt-live: your words stay on one line until you are quiet, replies end when the transcript is quiet, and the headset echo mode is always used.
+- Optional spoken Hands-free replies with a Windows voice.
+- A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.
+
+**Desktop**
+- Faster desktop actions with one resident helper. Glidebridge pauses when you take over the mouse or keyboard.
+- Screenshots are JPEG by default, a view is taken after desktop steps, and the model can ask you short multiple-choice questions.
+- Optional: start desktop steps while the model is still writing them.
+- An editable combo box now counts as a text field.
+
+**Chat and display**
+- Diagrams (Mermaid) are drawn in replies. Tables and links in replies look better.
+- **Allow screenshots of Glidebridge** setting (off by default).
+
+**Diagnostics and docs**
+- Live writes debug counts and server error names (names only, no content) to the local diagnostics.
+- New guide `docs/MODELS.md` (model types), "Add models" recipes in the README, and these release notes.
+
+**Build**
+- The source ZIP now accepts the vendored Mermaid file, pinned by its size and SHA-256. This fixes the release build.
+
+## 0.2.6 — 2026-12-16
+
+- Diagnostics, streaming fixes and Windows checks.
+- Release builds from a `v*` tag or a manual run make a draft GitHub Release with an SBOM and build provenance, and a one-line installer.
+- Node.js 24 is required to build and test.

@@ -28,7 +28,7 @@ Run the smallest set of checks that proves the change is safe. Start narrow, the
    - `npm run test:ui -- --migrated`
    - If `npm run test:ui` fails, re-run it once to rule out timing, and report both runs. A repeat failure is real.
 6. If `native/*.cs` or `tests/*.cs` changed, run the C# 5 compile check for that file. Use the commands in the native-helpers instruction (`csc` with `/langversion:5`). Do not use C# 6+ syntax. On a non-Windows PC, say the compile was not run.
-7. If `tools/windows-inputs.py` or `tests/windows_inputs_test.py` changed, run the Python guard tests (command in the release-packaging instruction). The test file covers only `tools/windows-inputs.py`; for other `tools/*.py` changes, say that no unit test exists.
+7. If `tools/*.py`, `docs/RELEASE_NOTES.md` or `tests/*_test.py` changed, run the Python guard tests (command in the release-packaging instruction). They cover `tools/windows-inputs.py`, `tools/release-notes.py` and the size rule of `tools/source-release.py`; for other `tools/*.py` changes, say that no unit test exists.
 8. If `package.json`, `tools/**` or `.github/workflows/**` changed, read the release-packaging instruction for the extra checks. Do not run release or installer commands.
 9. Skip-gated real tests (`GLIDE_TEST_*` variables) stay skipped unless the user asks. Never run tests that use real input, the microphone or the network.
 10. On a failure, read the first error. Fix the cause, then re-run the same step. Do not skip a failed step.
