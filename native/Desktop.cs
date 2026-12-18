@@ -98,6 +98,11 @@ public static class GlideDesktop
     [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr icon, out IconInfo info);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint update);
+    [DllImport("user32.dll")] static extern uint GetDpiForSystem();
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref Point p);
+    [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point p, uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
     [StructLayout(LayoutKind.Sequential)]
     struct IconInfo { public bool Icon; public int HotspotX, HotspotY; public IntPtr Mask, Color; }
@@ -128,28 +133,58 @@ public static class GlideDesktop
         return SystemParametersInfo(0x57,0,IntPtr.Zero,0);
     }
 
-    // A violet arrow with a white edge and an orange dot, drawn in code (no binary asset).
-    static IntPtr AgentCursorShape() {
-        using (Bitmap image = new Bitmap(32,32,PixelFormat.Format32bppArgb)) {
+    // Size of the agent pointer: 32 px at 96 dpi, 48 px from 144 dpi (150 %). System DPI of a per-monitor aware thread.
+    static int AgentCursorSize() {
+        uint dpi = 96;
+        try { InitDpi(); dpi = GetDpiForSystem(); } catch (Exception) { dpi = 96; }
+        return dpi >= 144 ? 48 : 32;
+    }
+
+    // A blue gradient arrow (#60a5fa to #1d4ed8) with a rounded white edge, a soft blue glow and a small
+    // light-blue dot at the bottom right, drawn in code (no binary asset). Drawn on a 32-unit grid and
+    // scaled to `size`; the hotspot is the tip at (3,3) units. Pure GDI+, so the test can check pixels.
+    static Bitmap AgentCursorImage(int size) {
+        Require(size == 32 || size == 48,"Invalid agent cursor size.");
+        Bitmap image = new Bitmap(size,size,PixelFormat.Format32bppArgb);
+        try {
             using (Graphics g = Graphics.FromImage(image))
-            using (SolidBrush fill = new SolidBrush(System.Drawing.Color.FromArgb(255,124,58,237)))
-            using (SolidBrush dot = new SolidBrush(System.Drawing.Color.FromArgb(255,255,140,0)))
-            using (Pen edge = new Pen(System.Drawing.Color.White,2f)) {
+            using (GraphicsPath arrow = new GraphicsPath())
+            using (LinearGradientBrush fill = new LinearGradientBrush(new PointF(3f,3f),new PointF(17f,28f),
+                System.Drawing.Color.FromArgb(255,96,165,250),System.Drawing.Color.FromArgb(255,29,78,216)))
+            using (SolidBrush dot = new SolidBrush(System.Drawing.Color.FromArgb(255,147,197,253)))
+            using (Pen edge = new Pen(System.Drawing.Color.White,1.6f)) {
                 g.Clear(System.Drawing.Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                Point[] arrow = { new Point(1,1), new Point(1,23), new Point(7,18), new Point(11,27),
-                    new Point(15,25), new Point(11,17), new Point(18,17) };
-                g.FillPolygon(fill,arrow);
-                g.DrawPolygon(edge,arrow);
-                g.FillEllipse(dot,19,19,11,11);
-                g.DrawEllipse(edge,19,19,11,11);
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.ScaleTransform(size/32f,size/32f);
+                arrow.AddPolygon(new PointF[] { new PointF(3f,3f), new PointF(3f,24.5f), new PointF(8.2f,19.6f),
+                    new PointF(12f,27.6f), new PointF(15.6f,26f), new PointF(11.9f,18.2f), new PointF(19f,18.2f) });
+                edge.LineJoin = LineJoin.Round;
+                // Soft glow: wide, faint blue strokes under the arrow and the dot.
+                foreach (int[] halo in new int[][] { new[] { 7, 34 }, new[] { 4, 70 } })
+                    using (Pen glow = new Pen(System.Drawing.Color.FromArgb(halo[1],59,130,246),halo[0])) {
+                        glow.LineJoin = LineJoin.Round;
+                        g.DrawPath(glow,arrow);
+                        g.DrawEllipse(glow,21.2f,21.2f,6.6f,6.6f);
+                    }
+                g.FillPath(fill,arrow);
+                g.DrawPath(edge,arrow);
+                g.FillEllipse(dot,21.2f,21.2f,6.6f,6.6f);
+                using (Pen ring = new Pen(System.Drawing.Color.White,1.2f)) g.DrawEllipse(ring,21.2f,21.2f,6.6f,6.6f);
             }
+            return image;
+        } catch { image.Dispose(); throw; }
+    }
+
+    static IntPtr AgentCursorShape() {
+        int size = AgentCursorSize();
+        using (Bitmap image = AgentCursorImage(size)) {
             IntPtr icon = image.GetHicon();
             try {
                 IconInfo info;
                 Require(GetIconInfo(icon,out info),"Could not read the agent cursor.");
                 try {
-                    info.Icon = false; info.HotspotX = 1; info.HotspotY = 1;
+                    info.Icon = false; info.HotspotX = info.HotspotY = (int)Math.Round(3.0*size/32);
                     IntPtr cursor = CreateIconIndirect(ref info);
                     Require(cursor != IntPtr.Zero,"Could not create the agent cursor.");
                     return cursor;
@@ -161,6 +196,8 @@ public static class GlideDesktop
     public sealed class Context {
         public string DisplayId, DisplayState, DesktopState, WindowState, PointedTarget, EditableStamp;
         public long At;
+        // Window handles of the screen-glow overlays (app/overlay.mjs), named by main per request. See IsOverlay.
+        public long[] Overlays;
         public uint OwnPid;
         public int MaxAge, RegionX, RegionY, RegionW, RegionH, CursorX, CursorY;
         // Per request, set only on the opt-in accessibility check or guarded keyboard
@@ -343,16 +380,63 @@ public static class GlideDesktop
             (owner != IntPtr.Zero && owner != hwnd && owner != root && GetWindowThreadProcessId(owner,out pid) != 0 && pid == ownPid);
     }
 
+    // Screen-glow overlays (app/overlay.mjs) are full-display, click-through windows of this process. They are
+    // not "Glidebridge covers this point": every click goes to the window below, and content protection keeps
+    // them out of BitBlt. Main names their handles per request (at most 16). A named handle counts only while it
+    // is a top-level window of ownPid with WS_EX_LAYERED | WS_EX_TRANSPARENT; anything else stays protected.
+    static bool IsOverlay(IntPtr hwnd, uint ownPid, long[] overlays) {
+        if (hwnd == IntPtr.Zero || overlays == null || overlays.Length > 16 || Array.IndexOf(overlays,hwnd.ToInt64()) < 0) return false;
+        uint pid;
+        if (GetWindowThreadProcessId(hwnd,out pid) == 0 || pid != ownPid || pid == 0 || GetAncestor(hwnd,2) != hwnd) return false;
+        return PassThrough(hwnd);
+    }
+
+    static bool PassThrough(IntPtr hwnd) {
+        const int Layered = 0x80000, Transparent = 0x20;
+        return (GetWindowLong(hwnd,-20) & (Layered | Transparent)) == (Layered | Transparent); // GWL_EXSTYLE
+    }
+
+    static bool Cloaked(IntPtr hwnd) {
+        int cloaked;
+        return DwmGetWindowAttribute(hwnd,14,out cloaked,4) == 0 && cloaked != 0; // DWMWA_CLOAKED
+    }
+
+    // The window that gets a click at (x,y). WindowFromPoint already skips layered, mouse-transparent windows;
+    // if it still names an overlay, take the first real top-level window below it in z-order, then its child.
+    static IntPtr PointWindow(Context c, int x, int y) {
+        IntPtr hit = WindowFromPoint(new Point(x,y));
+        return IsOverlay(GetAncestor(hit,2),c.OwnPid,c.Overlays) ? WindowBelow(x,y) : hit;
+    }
+
+    static IntPtr WindowBelow(int x, int y) {
+        IntPtr below = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr hwnd, IntPtr opaque) {
+            Rect bounds;
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || PassThrough(hwnd) || Cloaked(hwnd) ||
+                !GetWindowRect(hwnd,out bounds) || !bounds.Contains(x,y)) return true;
+            below = hwnd;
+            return false;
+        },IntPtr.Zero);
+        for (int depth = 0; below != IntPtr.Zero && depth < 32; depth++) {
+            Point p = new Point(x,y);
+            if (!ScreenToClient(below,ref p)) break;
+            IntPtr child = ChildWindowFromPointEx(below,p,0x0007); // CWP_SKIPINVISIBLE | SKIPDISABLED | SKIPTRANSPARENT
+            if (child == IntPtr.Zero || child == below) break;
+            below = child;
+        }
+        return below;
+    }
+
     static Rect Intersect(Rect a, Rect b) {
         return new Rect { Left = Math.Max(a.Left,b.Left), Top = Math.Max(a.Top,b.Top),
             Right = Math.Min(a.Right,b.Right), Bottom = Math.Min(a.Bottom,b.Bottom) };
     }
 
-    static List<Rect> OwnClips(uint ownPid, Rect area) {
+    static List<Rect> OwnClips(uint ownPid, long[] overlays, Rect area) {
         Require(ownPid != 0,"Cannot protect Glidebridge windows.");
         var clips = new List<Rect>();
         bool ok = EnumWindows(delegate(IntPtr hwnd, IntPtr opaque) {
-            if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || !IsAssistantWindow(hwnd,ownPid)) return true;
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || !IsAssistantWindow(hwnd,ownPid) || IsOverlay(hwnd,ownPid,overlays)) return true;
             Rect bounds;
             if (!GetWindowRect(hwnd,out bounds)) return false;
             Rect clip = Intersect(bounds,area);
@@ -412,7 +496,7 @@ public static class GlideDesktop
     }
 
     static void RequirePointerOutsideAssistant(Context c, Rect area, string kind, int x, int y, int toX, int toY) {
-        foreach (Rect r in OwnClips(c.OwnPid,area)) {
+        foreach (Rect r in OwnClips(c.OwnPid,c.Overlays,area)) {
             Require(kind == "drag" ? !SegmentOverlaps(r,x,y,toX,toY) : !r.Contains(x,y),
                 "That point or path is covered by Glidebridge. Move its window or use another location.");
         }
@@ -452,18 +536,18 @@ public static class GlideDesktop
         return new Rect { Left = d.Bounds.Left+x, Top = d.Bounds.Top+y, Right = d.Bounds.Left+x+w, Bottom = d.Bounds.Top+y+h };
     }
 
-    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format) {
-        return CaptureOnce(id,crop,x,y,w,h,ownPid,null,Png(format));
+    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, long[] overlays, string format) {
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,overlays,null,Png(format));
     }
 
     // #10: with elements, also lists the controls of the front window (native/Elements.cs). The
     // reader is null when UI Automation could not be loaded; the screenshot then comes with
     // elementsError instead of a list. The list never fails the capture.
     public const int ElementsBudgetMs = 350;
-    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format,
+    public static object Capture(string id, bool crop, int x, int y, int w, int h, uint ownPid, long[] overlays, string format,
         bool elements, Func<IntPtr,int,Dictionary<string,object>> reader) {
         byte[] encoded;
-        return CaptureOnce(id,crop,x,y,w,h,ownPid,null,Png(format),out encoded,elements,reader);
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,overlays,null,Png(format),out encoded,elements,reader);
     }
 
     // JPEG at a fixed quality unless PNG is requested; the model cannot choose the quality.
@@ -529,7 +613,7 @@ public static class GlideDesktop
         long deadline = 0;
         object last;
         for (;;) {
-            last = CaptureOnce(c.DisplayId,crop,x,y,w,h,c.OwnPid,watch,png);
+            last = CaptureOnce(c.DisplayId,crop,x,y,w,h,c.OwnPid,c.Overlays,watch,png);
             ++samples;
             if (watch.Digest != digest || samples >= 1 + waitMs / intervalMs) break;
             if (samples == 1) deadline = watch.SampleAt + waitMs;
@@ -558,7 +642,7 @@ public static class GlideDesktop
     // are only evidence: they are joined into one JPEG grid (left to right, then
     // top to bottom) that never becomes a frame. Only the last capture is a normal,
     // actionable frame. Each image already has Glidebridge areas blacked out.
-    public static object CaptureSeries(string id, bool crop, int x, int y, int w, int h, uint ownPid, string format,
+    public static object CaptureSeries(string id, bool crop, int x, int y, int w, int h, uint ownPid, long[] overlays, string format,
         int frames, int intervalMs) {
         Require(frames >= 2 && frames <= 6 && intervalMs >= 250 && intervalMs <= 2000 && (long)frames*intervalMs <= 6000,
             "Invalid capture series.");
@@ -569,7 +653,7 @@ public static class GlideDesktop
         for (int i = 0; i < frames; i++) {
             if (i > 0) SleepUntil(clock,(long)i*intervalMs);
             byte[] encoded;
-            object shot = CaptureOnce(id,crop,x,y,w,h,ownPid,null,png && i == frames-1,out encoded);
+            object shot = CaptureOnce(id,crop,x,y,w,h,ownPid,overlays,null,png && i == frames-1,out encoded);
             if (i < frames-1) earlier.Add(encoded); else last = shot;
         }
         int count = earlier.Count, cols = count <= 2 ? count : count <= 4 ? 2 : 3, rows = (count+cols-1)/cols;
@@ -607,17 +691,17 @@ public static class GlideDesktop
         }
     }
 
-    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png) {
+    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, long[] overlays, Observation watch, bool png) {
         byte[] encoded;
-        return CaptureOnce(id,crop,x,y,w,h,ownPid,watch,png,out encoded);
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,overlays,watch,png,out encoded);
     }
 
-    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png,
+    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, long[] overlays, Observation watch, bool png,
         out byte[] encoded) {
-        return CaptureOnce(id,crop,x,y,w,h,ownPid,watch,png,out encoded,false,null);
+        return CaptureOnce(id,crop,x,y,w,h,ownPid,overlays,watch,png,out encoded,false,null);
     }
 
-    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, Observation watch, bool png,
+    static object CaptureOnce(string id, bool crop, int x, int y, int w, int h, uint ownPid, long[] overlays, Observation watch, bool png,
         out byte[] encoded, bool elements, Func<IntPtr,int,Dictionary<string,object>> reader) {
         encoded = null;
         InitDpi();
@@ -651,7 +735,7 @@ public static class GlideDesktop
                 watch.SampleAt = watch.Clock.ElapsedMilliseconds;
             }
             long at = Now();
-            List<Rect> exclusions = OwnClips(ownPid,area);
+            List<Rect> exclusions = OwnClips(ownPid,overlays,area);
             using (Graphics g = Graphics.FromImage(screen)) {
                 g.Clear(Color.Black);
                 IntPtr src = GetDC(IntPtr.Zero);
@@ -672,7 +756,7 @@ public static class GlideDesktop
                 } finally { ReleaseDC(IntPtr.Zero,src); }
             }
             Require(ReadLayout().Stamp == layout.Stamp && Foreground(ownPid).Stamp == fg.Stamp && Cursor() == cursor &&
-                SameClips(exclusions,OwnClips(ownPid,area)),
+                SameClips(exclusions,OwnClips(ownPid,overlays,area)),
                 "Desktop, focus, cursor or Glidebridge window changed during capture. Try again.");
             var imageExclusions = exclusions.ConvertAll(r => ImageClip(r,area,imageW,imageH));
             Bitmap image = scale == 1 ? screen : new Bitmap(imageW,imageH,PixelFormat.Format24bppRgb);
@@ -695,7 +779,7 @@ public static class GlideDesktop
             encoded = data;
             if (watch != null) {
                 watch.Digest = pixels;
-                Require(ReadLayout().Stamp == layout.Stamp && SameClips(exclusions,OwnClips(ownPid,area)),
+                Require(ReadLayout().Stamp == layout.Stamp && SameClips(exclusions,OwnClips(ownPid,overlays,area)),
                     "Display or overlay changed during observation.");
                 Check(watch.Anchor,d,false,false);
             }
@@ -778,7 +862,7 @@ public static class GlideDesktop
         RequireFresh(Hit(c,area,c.CursorX,c.CursorY) == c.PointedTarget,"focus-stale",
             "The clicked field is no longer under the pointer.");
         uint pid;
-        IntPtr hit = WindowFromPoint(new Point(c.CursorX,c.CursorY));
+        IntPtr hit = PointWindow(c,c.CursorX,c.CursorY);
         RequireFresh(hit != IntPtr.Zero && TargetId(GetAncestor(hit,2)) == c.PointedTarget,
             "focus-stale","The pointer target changed.");
         RequireFresh(GetWindowThreadProcessId(hit,out pid) != 0 && pid != 0 && pid != c.OwnPid,
@@ -846,7 +930,7 @@ public static class GlideDesktop
 
     static string Hit(Context c, Rect region, int x, int y) {
         Require(region.Contains(x,y),"Outside the captured region.");
-        IntPtr hit = WindowFromPoint(new Point(x,y));
+        IntPtr hit = PointWindow(c,x,y);
         IntPtr root = GetAncestor(hit,2);
         uint pid;
         Require(hit != IntPtr.Zero && root != IntPtr.Zero &&

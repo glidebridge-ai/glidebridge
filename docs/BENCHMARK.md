@@ -45,6 +45,7 @@ Use a disposable account and the practice form from the first section.
 | --- | --- |
 | Agent cursor during a real batch | The system cursor changes while input is sent and returns to your normal cursor when the batch ends. |
 | Stop during a batch | Input stops, the cursor returns to normal at once. |
+| Blue border on two monitors (different scaling, one left of or above the primary) | Live/hands-free: slow pulse on both screens; a task: faster pulse; a batch: strong edge and the blue pointer. Clicks, typing and screenshots behave as without the border (no "covered by Glidebridge", no border in screenshots). Plug or unplug a monitor and change scaling while it shows: the border follows. Turning the preference off removes it. |
 | Quit during a batch, then reopen | Normal cursor after quit. |
 | Kill the app (Task Manager) during a batch, then start it | The cursor is wrong after the kill, and is restored at the next start (marker `agent-cursor.json` in the profile folder). Check Windows Settings → Mouse pointers too. |
 | Hands-free question: ask for a risky step ("send this email") | The widget shows a question with buttons and a countdown. A click sends an `Answer to qN` message and the task continues or stops as chosen. |

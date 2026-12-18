@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {demoRequests} from '../app/demo.mjs';
 
 // Only invoked in a source checkout with --demo --smoke. No live entry point is modified by the test.
-export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
+export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glow=()=>null) {
   const run=js=>win.webContents.executeJavaScript(js);
   const click=id=>run('document.getElementById('+JSON.stringify(id)+').click()');
   const queryClick=q=>run('document.querySelector('+JSON.stringify(q)+').click()');
@@ -431,6 +431,21 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null) {
   await until(()=>agent.state.streamSteps===true,'early desktop steps turned on');
   assert.equal(JSON.parse(readFileSync(agent.settingsPath,'utf8')).streamSteps,true);
   await until(()=>run('document.getElementById("streamSteps").checked'),'toggle shows the saved value');
+  // Blue screen border: on by default (nothing saved). Smoke has no overlay windows; main still tracks the mode (app/overlay.mjs).
+  assert.equal(await run('(()=>{const s=document.getElementById("screenGlow");return !!s&&!s.closest("[hidden]")&&s.checked===true&&document.getElementById("screenGlowHelp").textContent.includes("do not show it")})()'),true);
+  assert.equal(agent.state.screenGlow,true);
+  assert.equal(glow().mode,'off');
+  agent.setActing(true);
+  await until(()=>glow().mode==='act','the border is strong while a batch runs');
+  agent.restoreCursor();
+  await until(()=>glow().mode==='off'&&agent.state.acting===false,'the border goes away after the batch');
+  await queryClick('#screenGlow');
+  await until(()=>agent.state.screenGlow===false&&JSON.parse(readFileSync(agent.settingsPath,'utf8')).screenGlow===false,'border turned off and saved');
+  agent.setActing(true);
+  assert.equal(glow().mode,'off','no border while the preference is off');
+  agent.restoreCursor();
+  await queryClick('#screenGlow');
+  await until(()=>agent.state.screenGlow===true&&!('screenGlow' in JSON.parse(readFileSync(agent.settingsPath,'utf8'))),'border on again');
   await screen('prefs-desktop');
   await tab('privacy');
   assert.equal(await sections(),'sec-privacy');

@@ -80,6 +80,7 @@ No build. Check by compiling with `csc` and `/langversion:5` (commands are copie
   - `tests/practice-form.cs`: local benchmark form.
   - `tests/windows-elements.cs`: real Windows, passive.
   - `tests/windows-play.cs`: compile-only check of `native/Play.cs`.
+  - `tests/windows-overlay.cs`: real Windows; opens two small windows of its own for about a second and checks that `OwnClips` and `PointWindow` look through a named click-through overlay (compile command in its header, with `/r:System.Windows.Forms.dll`).
 - More on JS tests: [testing-demo](testing-demo.instructions.md).
 
 ## Important Notes

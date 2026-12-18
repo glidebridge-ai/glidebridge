@@ -263,6 +263,9 @@ export class Assistant {
     this.state.streamSteps=pref.streamSteps===true;
     // Screenshots of Glidebridge (General): off unless preferences.json says exactly true. Main applies it to its windows.
     this.state.allowCapture=pref.allowCapture===true;
+    // Blue screen border (Preferences → Desktop): on unless preferences.json says exactly false. Main draws it (app/overlay.mjs).
+    // acting: a desktop batch may send input now (agent pointer on); never saved.
+    this.state.screenGlow=pref.screenGlow!==false;this.state.acting=false;
     // Request trace (Privacy & diagnostics): off unless preferences.json says exactly true. Main applies it to the one RequestTrace.
     this.state.requestTrace=pref.requestTrace===true;
     // The chosen speech engine: 'whisper' (Whisper base on this PC, the default), 'whisper:large-v3-turbo' (the opt-in download) or a speech-to-text model of a server ('serverId/model').
@@ -342,13 +345,14 @@ export class Assistant {
   // The agent pointer goes back to normal after every batch and on Stop. Not awaited:
   // Windows.act waits for a running restore, and the profile marker repairs a failure.
   restoreCursor(){
+    this.setActing(false);
     try{Promise.resolve(this.windows?.restoreCursor?.()).catch(err=>this.logError('desktop-batch',err));}
     catch(err){this.logError('desktop-batch',err);}
   }
   persist(){
     const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined,livePrefs=this.state.livePrefs;
-    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,allowCapture:this.state.allowCapture||undefined,requestTrace:this.state.requestTrace||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
+    atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,allowCapture:this.state.allowCapture||undefined,screenGlow:this.state.screenGlow===false?false:undefined,requestTrace:this.state.requestTrace||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
       live:livePrefs.provider||livePrefs.echo!=='speakers'||livePrefs.limitMin!==10?livePrefs:undefined,
       picker:this.state.picker.hidden.length||this.state.picker.models.length||this.state.picker.recent.length?this.state.picker:undefined});
   }
@@ -482,6 +486,17 @@ export class Assistant {
     this.state.allowCapture=on;this.persist();
     this.onAllowCapture?.(on);
     this.push();
+  }
+  // Blue border on every screen while Glidebridge works (Preferences → Desktop); stored only when off. Main shows or removes the overlays on the next state.
+  setScreenGlow(on){
+    requireThat(typeof on==='boolean','Invalid toggle.');
+    this.state.screenGlow=on;this.persist();this.push();
+  }
+  // A desktop batch is running (the agent pointer may be on): the border turns strong. Every batch ends with restoreCursor, which clears it.
+  setActing(on){
+    on=on===true;
+    if(this.state.acting===on)return;
+    this.state.acting=on;this.push();
   }
   // Record request trace (Privacy & diagnostics); stored only when on. Main turns the trace on or off first.
   setRequestTrace(on){
@@ -729,6 +744,7 @@ export class Assistant {
         args.frames||args.intervalMs?{frames:args.frames,intervalMs:args.intervalMs??500}:undefined,args.elements===true));
       else if(name==='desktop_batch'){
         let outcome;
+        this.setActing(true);
         try{
           outcome=await runBatch({args,frame:view.frame,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
             this.record(history,event('system','Desktop step '+result.index+' of '+args.steps.length+' ('+result.kind+'): '+result.message+(result.effect&&result.effect!=='none'?' Effect '+result.effect+'.':''),{hidden:true}));
@@ -868,7 +884,7 @@ export class Assistant {
     }).catch(e=>{timing.finish('error');this.note(errorText(e));}).finally(()=>{
       timing.finish(hard.signal.aborted?'stopped':job.steered?'steered':'completed');
       if(last.spokenAt!=null)this.recordVoiceTurn(last,'turn-end',timing.snapshot().elapsedMs,{outcome:timing.status});
-      this.main=null;this.draft=null;this.toolStatus=null;this.state.desktop=false;
+      this.main=null;this.draft=null;this.toolStatus=null;this.state.desktop=false;this.state.acting=false;
       if(this.queue.length)this.start();
       else this.push();
     });
@@ -1102,7 +1118,7 @@ export class Assistant {
             if(++starts===1&&e.name==='desktop_batch'&&frame&&typeof id==='string'&&id&&id.length<=200&&!seen.has(id)){
               const from=frame;
               stream=streamedBatch({callId:id,index:e.index,frame:from,signal,clock:this.clock,
-                claim:()=>{history.noteToolIds([id]);seen.add(id);currentCalls.add(id);},
+                claim:()=>{history.noteToolIds([id]);seen.add(id);currentCalls.add(id);this.setActing(true);},
                 run:(source,results)=>runBatch({source,frame:from,windows:this.windows,signal,hardSignal,observe,onStep:result=>{
                   if(result.dispatch==='sent')mark('first-desktop-input');
                   if(result.kind==='screenshot'&&result.ok)mark('first-final-view');
@@ -1270,6 +1286,7 @@ export class Assistant {
           else if(name==='desktop_batch'){
             requireThat(!worker&&canSee(model),'The active model cannot use desktop tools.');
             let outcome;
+            this.setActing(true);
             try{
               if(streamed){
                 outcome=await settle(streamed.s,streamed.same?undefined:'bad-response',respondedAt);

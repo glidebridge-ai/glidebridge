@@ -149,10 +149,27 @@ static class WindowsNativeCheck
         uint[] pointerIds = (uint[])cls.GetField("AgentCursorIds",StaticPrivate).GetValue(null);
         Equal(String.Join(",",pointerIds),"32512,32513,32649");
         Equal(cls.GetMethod("AgentCursor") != null && cls.GetMethod("RestoreCursors") != null,true);
+        // The agent pointer image (GDI+ only): a blue gradient arrow from the top-left tip, a light-blue dot at the
+        // bottom right, clear corners; 32 px at 96 dpi, 48 px from 144 dpi.
+        MethodInfo cursorImage = cls.GetMethod("AgentCursorImage",StaticPrivate);
+        foreach (int size in new int[] { 32, 48 })
+            using (Bitmap arrow = (Bitmap)cursorImage.Invoke(null,new object[] { size })) {
+                float s = size/32f;
+                Equal(arrow.Width,size); Equal(arrow.Height,size);
+                Color body = arrow.GetPixel((int)(7*s),(int)(15*s)), dot = arrow.GetPixel((int)(24.5f*s),(int)(24.5f*s));
+                Equal(body.A,(byte)255); Equal(body.B > body.R + 80 && body.B > body.G,true);
+                Equal(dot.A,(byte)255); Equal(dot.B > 230 && dot.R > 120 && dot.R < 175,true);
+                Equal(arrow.GetPixel(size-1,0).A,(byte)0); Equal(arrow.GetPixel(0,size-1).A,(byte)0);
+                Equal(arrow.GetPixel((int)(3*s)+1,(int)(3*s)+2).A > 200,true); // The tip (hotspot) is solid.
+            }
+        bool badSize = false;
+        try { cursorImage.Invoke(null,new object[] { 40 }); }
+        catch (TargetInvocationException e) { badSize = e.InnerException is InvalidOperationException; }
+        Equal(badSize,true);
         // A motion series is refused before any screen is read when it is outside the limits.
         foreach (int[] series in new int[][]{ new[]{1,500}, new[]{7,500}, new[]{2,249}, new[]{2,2001}, new[]{4,2000} }) {
             bool denied = false;
-            try { GlideDesktop.CaptureSeries(null,false,0,0,0,0,0,null,series[0],series[1]); }
+            try { GlideDesktop.CaptureSeries(null,false,0,0,0,0,0,null,null,series[0],series[1]); }
             catch (InvalidOperationException) { denied = true; }
             Equal(denied,true);
         }

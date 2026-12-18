@@ -2,7 +2,7 @@ import {app,BrowserWindow,clipboard,globalShortcut,dialog,ipcMain,safeStorage,sc
 import {dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync} from 'node:fs';
-import {tmpdir,homedir} from 'node:os';
+import {tmpdir,homedir,release} from 'node:os';
 import {discoverSkills,loadSkills} from './skills.mjs';
 import {Assistant} from './engine.mjs';
 import {widgetReplyChars} from './tools.mjs';
@@ -30,10 +30,11 @@ import {DeviceCheck} from './device-check.mjs';
 import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
 import {DiagramRenderer} from './diagram.mjs';
+import {ScreenGlow,glowMode,overlaySupported} from './overlay.mjs';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
-const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html'),diagramPage=join(root,'ui','diagram.html');
+const page=join(root,'ui','index.html'),widgetPage=join(root,'ui','widget.html'),diagramPage=join(root,'ui','diagram.html'),overlayPage=join(root,'ui','overlay.html');
 const demo=process.argv.includes('--demo');
 const smoke=demo&&!app.isPackaged&&process.argv.includes('--smoke');
 const migratedSmoke=smoke&&process.argv.includes('--migrated');
@@ -58,6 +59,12 @@ let windowRef,widgetRef,widgetStarting=false,widgetGeneration=0,assistant,normal
 let providerBusy=false,checkControl=null,deviceCheck=null,deviceViewer=false,diagrams=null,providerSettings=null,router=null,sttRouter=null,liveFactory=null,whisperModels=null;
 // One resident desktop helper for all chats (live mode only); each chat's Windows keeps its own frames.
 let desktopHost=null;
+// Blue screen border (app/overlay.mjs). Its window handles go with every desktop request, so the native guards look through it.
+let glow=null;
+const glowHandles=()=>glow?.handles()??[];
+function updateGlow(a){
+  if(glow&&!quitting&&a===assistant)glow.set(glowMode(a.state,!!a.main),a.state.screenGlow!==false);
+}
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
 // Check (E6): the whole press ends after this time; models not reached are "not checked".
 const CHECK_DEADLINE_MS=120000;
@@ -282,7 +289,7 @@ function sessionMetadata(a) {
 function newAssistant(){
   const rootDir=store.activeRoot;
   const w=windowRef;
-  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir}),speaker:new Speaker({nativeDir})};
+  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost,overlays:glowHandles}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir}),speaker:new Speaker({nativeDir})};
   let next=null;
   const id=store.activeId;
   const mediaBase=join(rootDir,'media');
@@ -303,6 +310,7 @@ function newAssistant(){
     usageLedger:new UsageLedger({file:join(rootDir,'usage.json')}),
     emit:event=>{if(next&&assistant===next&&!w.isDestroyed()&&!w.webContents.isDestroyed()&&!quitting){
       w.webContents.send('gb:event',event);publishWidget(next,event);
+      if(event.type==='state')updateGlow(next);
       if(deviceViewer&&event.type==='state')deviceCheck?.refresh();
     }},
     attachments:new Attachments({root:join(rootDir,'attachments'),memoryImages:true,protectedDir:join(base,'account'),normalizer:async contents=>{
@@ -538,6 +546,7 @@ async function request(name,p={}) {
     case 'setSpokenReplies':return assistant.setSpokenReplies(p.on);
     case 'setStreamSteps':return assistant.setStreamSteps(p.on);
     case 'setAllowCapture':return assistant.setAllowCapture(p.on);
+    case 'setScreenGlow':return assistant.setScreenGlow(p.on);
     case 'attachFiles': {
       canPick();
       if(smoke){await assistant.attachments.add([join(base,'sample-note.md')]);assistant.push();return;}
@@ -651,6 +660,9 @@ async function boot(){
     adapters={provider:router};
   }
   if(!demo)desktopHost=new DesktopHost({nativeDir,log:e=>diagnostics?.record({stage:'desktop-helper',...e})});
+  // Real windows only on Windows 10 2004+ and never in the headless smoke (there only the mode is tracked).
+  glow=new ScreenGlow({BrowserWindow,screen,page:overlayPage,preload:join(root,'app','overlay-preload.cjs'),
+    secure:o=>secureWindow(o,true),real:!smoke&&overlaySupported(process.platform,release())});
   assistant=newAssistant();
   // The main window was protected before the preferences were read; apply the saved choice now.
   protectWindows();
@@ -658,7 +670,7 @@ async function boot(){
   try{trace.set(assistant.state.requestTrace);}catch{diagnostics.record({stage:'app-error'});}
   // Rehearsal never uses the assistant's native action anchor, selected
   // model, sign-in, draft or chat. The fixed probe has no output pixels.
-  const probeWindows=demo?null:new Windows({nativeDir});
+  const probeWindows=demo?null:new Windows({nativeDir,overlays:glowHandles});
   deviceCheck=new DeviceCheck({
     demo, voice:demo?adapters.voice:new Voice({nativeDir,duration:25000}),
     desktop:({signal})=>checkDesktop({windows:probeWindows,signal,demo}),
@@ -709,12 +721,13 @@ async function boot(){
   if(!smoke)w.show();else w.setBounds({x:0,y:0,width:1050,height:760});
   if(smoke){
     const {verify}=await import('../tools/smoke.mjs');
-    await verify(w,assistant,base,()=>assistant,()=>widgetRef);
+    await verify(w,assistant,base,()=>assistant,()=>widgetRef,()=>glow);
     app.quit();
   }
 }
 app.on('before-quit',()=>{
   quitting=true;stop({restore:false});
+  glow?.close();
   // Synchronous: the app may exit before an async restore finishes. Only runs when the marker exists.
   if(!demo)try{new Windows({nativeDir,cursorMarker}).restoreCursorSync();}catch{/* the marker stays; the next start retries */}
   desktopHost?.close();

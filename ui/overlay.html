@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Screen-glow overlay (app/overlay.mjs): click-through, never focused, content-protected. Only the mode listener of app/overlay-preload.cjs. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; font-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'; worker-src 'none'">
+  <title>Glidebridge border</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body data-mode="off">
+  <div id="edge" aria-hidden="true"></div>
+  <script src="overlay.js"></script>
+</body>
+</html>
