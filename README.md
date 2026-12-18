@@ -236,4 +236,4 @@ npm start       # live mode; close the demo first
 
 Voice needs the Whisper payload, which is not in Git: run `py -3 tools/restore-whisper.py` after installing a release, or fetch the pinned files with `tools/windows-inputs.py` (see [Windows CI](docs/CI.md)). Details in [Build](docs/BOOTSTRAP.md).
 
-[Guide and upgrades](docs/GUIDE.md) · [Model types](docs/MODELS.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Tests and CI](docs/TESTING.md)
+[Guide and upgrades](docs/GUIDE.md) · [Model types](docs/MODELS.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Tests and CI](docs/TESTING.md) · [Release notes](docs/RELEASE_NOTES.md)

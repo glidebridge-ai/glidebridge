@@ -44,7 +44,7 @@ jobs:
       - name: Run isolated Node tests
         run: npm.cmd test
       - name: Exercise package download and archive guards using local fixtures
-        run: python -B -m unittest discover -s tests -p windows_inputs_test.py
+        run: python -B -m unittest discover -s tests -p "*_test.py"
 
   installer:
     name: Unsigned x64 build and Offline Demo
@@ -55,10 +55,24 @@ jobs:
     outputs:
       version: ${{ steps.files.outputs.version }}
       artifact: glidebridge-windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
+      checks: glidebridge-checks-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # v* tags, to find the previous release
+      - name: Release notes for this version and the previous release
+        id: notes
+        shell: pwsh
+        run: |
+          # A release build (manual run or v* tag) fails without a section for this version; a dev push only warns.
+          $notes = Join-Path $env:RUNNER_TEMP 'glidebridge-release-notes.md'
+          $strict = @()
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -or $env:GITHUB_REF.StartsWith('refs/tags/v')) { $strict = @('--strict') }
+          python tools/release-notes.py --repo $env:GITHUB_REPOSITORY --out $notes @strict
+          if ($LASTEXITCODE -ne 0) { throw 'Add a section for this version to docs/RELEASE_NOTES.md' }
+          @('# Release notes', '', (Get-Content -Raw -Encoding utf8 -LiteralPath $notes)) | Add-Content -Encoding utf8 -LiteralPath $env:GITHUB_STEP_SUMMARY
+          "notes=$notes" >> $env:GITHUB_OUTPUT
       - name: Prepare pinned Node, Electron, NSIS and offline speech files
         shell: pwsh
         run: |
@@ -113,7 +127,9 @@ jobs:
             "Commit: $env:GITHUB_SHA"
             "Windows ZIP SHA-256: $((Get-FileHash -LiteralPath $windows -Algorithm SHA256).Hash.ToLowerInvariant())"
             "Source ZIP SHA-256: $((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant())"
+            "Release notes: this version and the previous release are in the job summary and in glidebridge-release-notes.md."
           ) | Set-Content -Encoding utf8 -LiteralPath $checks
+          @('# Build checks', '', (Get-Content -LiteralPath $checks | ForEach-Object { "- $_" })) | Add-Content -Encoding utf8 -LiteralPath $env:GITHUB_STEP_SUMMARY
           "windows=$windows" >> $env:GITHUB_OUTPUT
           "source=$source" >> $env:GITHUB_OUTPUT
           "installer=$installer" >> $env:GITHUB_OUTPUT
@@ -137,7 +153,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: glidebridge-checks-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.files.outputs.checks }}
+          path: |
+            ${{ steps.files.outputs.checks }}
+            ${{ steps.notes.outputs.notes }}
           if-no-files-found: error
           retention-days: 7
           include-hidden-files: false
@@ -162,6 +180,7 @@ jobs:
       VERSION: ${{ needs.installer.outputs.version }}
       TAG: v${{ needs.installer.outputs.version }}
       ARTIFACT: ${{ needs.installer.outputs.artifact }}
+      CHECKS: ${{ needs.installer.outputs.checks }}
       PRERELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.prerelease }}
     steps:
       - name: A pushed tag must match package.json
@@ -202,7 +221,11 @@ jobs:
             release/*.zip
       - name: Release notes
         run: |
-          cat > notes.md <<EOF
+          # This version's notes and the previous release, made from docs/RELEASE_NOTES.md by the installer job.
+          gh run download "$GITHUB_RUN_ID" --name "$CHECKS" --dir checks
+          test -s checks/glidebridge-release-notes.md
+          { cat checks/glidebridge-release-notes.md; printf '\n## Download and check\n\n'; } > notes.md
+          cat >> notes.md <<EOF
           Glidebridge $VERSION for Windows 11 x64. Noncommercial preview.
 
           **The installer is not code-signed.** Windows SmartScreen may warn about an unknown publisher.
@@ -220,6 +243,7 @@ jobs:
           Read the bundled Sign in with ChatGPT DevKit license (noncommercial use only) before installing.
           Built by workflow run $GITHUB_RUN_ID from commit $GITHUB_SHA.
           EOF
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
       - name: Draft release (never published here)
         run: |
           state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)

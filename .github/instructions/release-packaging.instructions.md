@@ -26,6 +26,7 @@ Release tooling is Python and CommonJS (`tools/*.py`, `tools/*.cjs`), plus the N
 | CI jobs and release | `.github/workflows/windows.yml` (`fixture-tests`, `installer`, `release`) |
 | User one-line install | `tools/install.ps1` |
 | Guard tests for downloads and archives | `tests/windows_inputs_test.py` |
+| Release notes, previous release, source ZIP size rule tests | `docs/RELEASE_NOTES.md`, `tools/release-notes.py` (`parse`, `previous`, `render`, `--strict`), `tests/release_notes_test.py`; skill [new-release](../skills/new-release/SKILL.md) |
 
 **Search scope:** `tools/`, `.github/workflows/`, `package.json`, `docs/CI.md`. Skip `node_modules/` and the dist build output (git-ignored).
 
@@ -44,6 +45,7 @@ Release tooling is Python and CommonJS (`tools/*.py`, `tools/*.cjs`), plus the N
 - Pull requests to `main`/`dev`: `fixture-tests` only (`npm test` and the Python guard tests on `windows-2022`). No artifacts.
 - Push to `dev`, `workflow_dispatch`, or a `v*` tag: the `installer` job also runs. It runs the smoke test fresh and with `--migrated`, then `pack:win`, `setup:win` and `tools/release.py`. Artifacts (ZIPs, installer, a receipt) are kept 7 days. On `dev` pushes they are uploaded only for a private repo or when repo variable `GLIDEBRIDGE_PUBLIC_TEST_ARTIFACTS` is `true`.
 - `workflow_dispatch` or a `v*` tag: the `release` job (the only one with `contents: write`, plus attestation permissions) makes a **draft** release with the installer, both ZIPs, an SPDX SBOM (a warning if the dependency graph is off), and SHA256SUMS.txt. A build provenance attestation is added on public repos. A pushed tag must equal `v` + `package.json` `version`. A published release cannot be updated; bump the version. The draft is a pre-release by default (always for tag pushes); a re-run updates an existing draft.
+- Release notes: the `installer` job checks out with `fetch-depth: 0` and first runs `tools/release-notes.py --strict` on a manual run or tag (missing section → fail; on `dev` pushes only a warning). It writes this version's section and the previous release (older section or `v*` tag) to the job summary and to `glidebridge-release-notes.md` in the checks artifact. The `release` job downloads that artifact (it still does not check out code) and puts it at the top of `notes.md`.
 - `tools/install.ps1` downloads the newest non-draft release and checks the installer against SHA256SUMS.txt before running it.
 
 ## Patterns & Conventions
@@ -63,7 +65,7 @@ Release tooling is Python and CommonJS (`tools/*.py`, `tools/*.cjs`), plus the N
 
 ## Build & Test
 Prerequisites: the Node version in the root map (`package.json` `engines`), Windows, makensis 3.11. Steps and the local repeat of CI are in `docs/CI.md`.
-- `npm ci`, `npm test`, `python -B -m unittest discover -s tests -p windows_inputs_test.py` (the CI fixture checks).
+- `npm ci`, `npm test`, `python -B -m unittest discover -s tests -p "*_test.py"` (the CI fixture checks), `python tools/release-notes.py --strict`.
 - Packaging: `npm run pack:win`, `npm run setup:win`, `python tools/release.py`. Source ZIP only: `python tools/source-release.py`.
 - Pins: `python tools/windows-inputs.py node <new-dir>` and `... runtime <new-dir>`. The destination must not exist yet.
 - Restore whisper from an install: `py -3 tools/restore-whisper.py [payload-dir]`.
@@ -72,9 +74,9 @@ Prerequisites: the Node version in the root map (`package.json` `engines`), Wind
 ## Important Notes
 **New files: does a list need updating?**
 - `tools/verify-package.cjs` walks `app`, `ui`, `vendor/siwc` (`.js`/`.json` only) and `vendor/mermaid` recursively and compares each file with the ASAR. A new file there needs no list change. A file under `native/` must match the `native` check: `native/<name>.cs`, or a listed `native/whisper` file. Anything else (another extension, a new subfolder) fails `verifyPackage`.
-- `tools/source-release.py` uses the `fixed` list and `patterns` globs, and does **not** fail on files it does not list. These are included automatically: `app/*.mjs`, `app/*.cjs`, `app/providers/*.mjs`, `ui/*.html`/`*.css`/`*.js`, `native/*.cs`, `tests/*.mjs`, `tests/*.cs`, `tools/*.mjs`/`*.cjs`/`*.nsi`/`*.py`, and `docs/**/*.md`/`*.txt`. These are **not** included unless you edit `tools/source-release.py`: a new `app/` subfolder, other `ui/` file types (only three icon/SVG files are in `fixed`), `tests/*.py` other than `tests/windows_inputs_test.py`, `tools/install.ps1`, other `.github` files, and `docs` images. Members must be UTF-8, under 512 KB and not binary (except `.ico`), and hidden paths other than `.gitignore` and `.github/workflows/windows.yml` are rejected.
+- `tools/source-release.py` uses the `fixed` list and `patterns` globs, and does **not** fail on files it does not list. These are included automatically: `app/*.mjs`, `app/*.cjs`, `app/providers/*.mjs`, `ui/*.html`/`*.css`/`*.js`, `native/*.cs`, `tests/*.mjs`, `tests/*.cs`, `tests/*_test.py`, `tools/*.mjs`/`*.cjs`/`*.nsi`/`*.py`, and `docs/**/*.md`/`*.txt`. These are **not** included unless you edit `tools/source-release.py`: a new `app/` subfolder, other `ui/` file types (only three icon/SVG files are in `fixed`), other `tests/*.py` names, `tools/install.ps1`, other `.github` files, and `docs` images. Members must be UTF-8, under 512 KB and not binary (except `.ico`); the only larger member is `vendor/mermaid/mermaid.min.js`, pinned by size and SHA-256 in `LARGE` (update it together with `vendor/mermaid/SOURCE.md`), and hidden paths other than `.gitignore` and `.github/workflows/windows.yml` are rejected.
 - `tools/release.py` compares the Windows ZIP's source folder with the source ZIP only, not with Git. A file missing from the source ZIP is not caught.
-- A new Python guard test must also be added to the `unittest` command in the workflow and in the patterns of `tools/source-release.py`.
+- A new Python guard test must be named `tests/*_test.py`; then the workflow `unittest` command and the `tools/source-release.py` patterns pick it up.
 
 **Pinned-manifest triple check.** The whisper manifest is checked in three places: `VOICE_MANIFEST_SHA` in `tools/windows-inputs.py`, a hard-coded hash in `tools/verify-package.cjs`, and a count of 7 in `tools/release.py`. A change to the payload needs all three updated, plus `native/whisper/SOURCES.md` and `SHA256SUMS`.
 
