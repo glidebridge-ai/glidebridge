@@ -62,7 +62,7 @@ test('settings: Type is saved only when it is valid and fits the format; addByUR
 test('router: only chat models reach the model list; Check skips speech models with no request',async t=>{
   const s=store(temp(t)),sent=[];
   s.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat',modelMode:'chosen',
-    models:{'gpt-4o':{added:true},'gpt-4o-transcribe':{added:true},'MAI-Transcribe-2-Streaming':{added:true},'gpt-4o-mini-tts':{added:true},fixed:{added:true,kind:'stt'},'whisper-chat':{added:true,kind:'chat'},rt:{added:true,format:'realtime'}}});
+    models:{'gpt-4o':{added:true},'gpt-4o-transcribe':{added:true},'MAI-Transcribe-2-Streaming':{added:true},fixed:{added:true,kind:'stt'},'whisper-chat':{added:true,kind:'chat'},rt:{added:true,format:'realtime'}}});
   s.setKey('az','azure-key-12345');
   const fetch=async(url,init)=>{sent.push(JSON.parse(init?.body??'{}').model);return Response.json({id:'x',choices:[{message:{content:'ok'}}]});};
   const router=createRouter({chatgpt,settings:s,fetch});
@@ -74,6 +74,17 @@ test('router: only chat models reach the model list; Check skips speech models w
   assert.deepEqual(asked.results.map(r=>r.code),['unsupported','unsupported']);
   assert.equal(asked.failed,0,'unsupported is not a failure');
   assert.ok(!sent.includes('gpt-4o-transcribe')&&!sent.includes('gpt-4o-mini-tts'),'no request for a speech model');
+});
+
+test('settings: a text-to-speech model cannot be saved or added by URL; a saved one is dropped when the file is read',t=>{
+  const dir=temp(t),s=store(dir),base={id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat'};
+  assert.throws(()=>s.save({...base,models:{'gpt-4o-mini-tts':{added:true}}}),/Text-to-speech models are not supported: gpt-4o-mini-tts/);
+  assert.throws(()=>s.addByURL({url:'https://r1.openai.azure.com/openai/v1/chat/completions',name:'tts-1-hd'}),/Text-to-speech/);
+  assert.equal(s.list().length,0,'nothing was saved');
+  assert.equal(s.save({...base,models:{'gpt-4o-mini-tts':{added:true,kind:'chat'}}}).providers[0].models['gpt-4o-mini-tts'].kind,'chat','a saved Type other than tts is kept');
+  writeFileSync(join(dir,'providers.json'),JSON.stringify({version:2,providers:[{...base,models:{'gpt-4o':{added:true},'tts-1':{added:true},'MAI-Voice-1':{}}}]}));
+  const again=store(dir);
+  assert.equal(again.error,'');assert.deepEqual(Object.keys(again.get('az').models),['gpt-4o']);
 });
 
 test('router.list: every row has a type badge; a saved Type and a Live hint count',async t=>{

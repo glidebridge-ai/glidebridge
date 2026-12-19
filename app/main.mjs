@@ -356,6 +356,7 @@ async function transition(name,id){
       sendScreen:false});
     next.profileId=current.profileId;
     assistant=next;
+    next.ensureOnModel();
     skillList=[];selectedSkills.clear();skillsRoot=next.state.skillsFolder;publishSkills();
     return name==='clearSession'?{cleared:true}:{sessionId:store.activeId};
   }catch(err){

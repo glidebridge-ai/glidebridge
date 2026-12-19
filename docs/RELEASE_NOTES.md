@@ -8,8 +8,9 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - New Preferences page with sections: General, Use models for, Models & servers, Voice, Desktop, Privacy & diagnostics.
 - Add other model servers besides ChatGPT: Chat Completions servers (Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, Groq, gateways), an OpenAI API key, an Anthropic API key, Azure (Microsoft Foundry) and LiteLLM. Keys are encrypted by Windows and are never shown again.
 - Choose the models of each server, add one model by its URL, and test models with **Check**.
-- The model picker has search, server groups, a Recent list and keyboard support. You can hide a model from the picker with its switch.
+- The model picker has search, server groups, a Recent list and keyboard support.
 - Every model has a type: Chat, Live voice or Speech-to-text. The new **Use models for** page says which model does which job.
+- **Use this model**: switch a chat, Live voice or speech-to-text model off, and it is used nowhere (model button, workers, Use models for). If your chat model is off, the chat moves to the first model that is on and tells you. Text-to-speech models are not supported and cannot be added.
 - Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
 - Model settings has **Save** and **Save and close**.
 

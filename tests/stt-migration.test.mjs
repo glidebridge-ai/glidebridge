@@ -59,7 +59,8 @@ test('Add by URL saves a speech-to-text model with its format on a server that k
 
 test('router: Check sends silence to a speech-to-text model; tts stays not supported; a Deepgram server has a Test but no list',async t=>{
   const {settings}=setup(t),s=settings(),bodies=[];
-  s.save({id:'box',preset:'other',label:'Box',baseURL:'http://127.0.0.1:8000/v1',auth:'none',models:{w:{added:true,format:'transcriptions'},'tts-1':{added:true}}});
+  s.save({id:'box',preset:'other',label:'Box',baseURL:'http://127.0.0.1:8000/v1',auth:'none',models:{w:{added:true,format:'transcriptions'}}});
+  assert.throws(()=>s.save({...s.get('box'),models:{...s.get('box').models,'tts-1':{added:true}}}),/Text-to-speech/,'a tts model cannot be saved');
   s.save({id:'dg',preset:'deepgram',label:'DG',models:{'nova-3':{added:true}}});s.setKey('dg','dg-key-1234');
   const fetch=async(url,init)=>{bodies.push(url);return url.includes('/listen')?reply({results:{channels:[{alternatives:[{transcript:''}]}]}}):reply({text:''});};
   const stt=createStt({settings:s,fetch}),router=createRouter({chatgpt:{models:async()=>[]},settings:s,fetch,stt});

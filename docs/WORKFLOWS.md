@@ -71,7 +71,7 @@ Add a server with the **Azure (Microsoft Foundry)** tile, type the **Azure resou
 
 ## Find a model fast
 
-Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there, or the switch on a model row in **Preferences → Models & servers** to hide one model (the active model always stays). Only models with the **Chat** badge are in the picker; a Live, Speech-to-text or Not supported yet model is not. If a badge is wrong, change **Type** in **Model settings**. **Recent** lists your last five models. Use arrow keys and Enter.
+Open the model picker and type part of a name, a server or a word such as `images` or `live`. Use the tick on a server group to hide a server you do not use there, or the **Use this model** switch on a model row in **Preferences → Models & servers** to switch one model off everywhere (if it is the chat model, the chat moves to the first model that is on and says so). Only models with the **Chat** badge are in the picker; a Live voice or Speech-to-text model is not. If a badge is wrong, change **Type** in **Model settings**. **Recent** lists your last five models. Use arrow keys and Enter.
 
 ## Use a speech-to-text model on a server
 

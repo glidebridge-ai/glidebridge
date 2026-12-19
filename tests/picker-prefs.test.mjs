@@ -47,7 +47,7 @@ test('picker: preferences.json is read with known values only',async t=>{
   const c=temp(t);await make(t,c);assert.ok(!existsSync(join(c,'preferences.json'))||saved(c).picker===undefined,'empty picker is not written');
 });
 
-test('picker: hidden models are saved, de-duplicated, capped and validated; hidden servers stay as they are',async t=>{
+test('picker: switched-off models (Use this model) are saved, de-duplicated, capped and validated; hidden servers stay as they are',async t=>{
   const root=temp(t),a=await make(t,root);
   assert.deepEqual(a.state.picker.models,[]);
   a.setPicker({hidden:['one']});a.setPicker({models:['gpt-5','gw/meta-llama/Llama-3@latest','gpt-5']});
@@ -62,6 +62,36 @@ test('picker: hidden models are saved, de-duplicated, capped and validated; hidd
   // From preferences.json: bad ids are dropped, duplicates removed, capped at 500.
   const b=await make(t,temp(t),{picker:{models:['a/b','bad id','a/b',7,'x'.repeat(234),...Array.from({length:600},(_,i)=>'m'+i)]}});
   assert.equal(b.state.picker.models.length,500);assert.equal(b.state.picker.models[0],'a/b');assert.ok(!b.state.picker.models.includes('bad id'));
+});
+
+// Use this model: an off chat model is never used. Demo models: demo-vision "Demo Vision" (first) and demo-text "Demo Text".
+test('Use this model: an off chat model moves the chat to the first model that is on (A to Z) with a note; setModel refuses it',async t=>{
+  const root=temp(t),a=await make(t,root);
+  a.setModel('demo-vision');
+  a.setPicker({models:['demo-vision']});
+  assert.equal(a.state.model,'demo-text');
+  assert.equal(a.state.notice,'The chat model Demo Vision is off. Using Demo Text now.');assert.equal(a.state.noticeKind,'info');
+  assert.deepEqual(a.state.picker.recent,['demo-vision'],'the automatic move is not a pick');
+  assert.throws(()=>a.setModel('demo-vision'),/This model is off/);assert.equal(a.state.model,'demo-text');
+  a.setPicker({models:['demo-text']});assert.equal(a.state.model,'demo-vision');
+  // After a restart: the saved model is off, so connect starts on a model that is on.
+  const b=await make(t,temp(t),{model:'demo-vision',picker:{models:['demo-vision']}});
+  assert.equal(b.state.model,'demo-text');
+});
+
+test('Use this model: with no chat model on, an error note says what to do and send refuses',async t=>{
+  const a=await make(t,temp(t));
+  a.setPicker({models:['demo-vision','demo-text']});
+  assert.equal(a.state.noticeKind,'error');assert.match(a.state.notice,/No chat model is on\. Switch a chat model on under Preferences/);
+  assert.throws(()=>a.send('hello'),/chat model is off/);
+  a.setPicker({models:[]});assert.doesNotThrow(()=>a.ensureOnModel());
+});
+
+test('Use this model: workers see and use only models that are on',async t=>{
+  const root=temp(t),a=await make(t,root);
+  a.setPicker({models:['demo-text']});
+  assert.deepEqual(JSON.parse(a.dispatch('models',{},root)).map(m=>m.id),['demo-vision']);
+  assert.throws(()=>a.dispatch('worker_create',{model:'demo-text',task:'Review.'},root),/Worker model demo-text is switched off by the user/);
 });
 
 test('picker: the request case exists and the widget allowlist is unchanged',()=>{

@@ -215,9 +215,9 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   // One column (C+): ChatGPT first, then the servers; no second pane. ChatGPT has no menu and no Model settings.
   assert.equal(await run('(()=>{const p=document.getElementById("panel").getBoundingClientRect();return JSON.stringify([[...document.querySelectorAll("#providerList .serverGroup")].map(g=>g.dataset.group),!!document.getElementById("serverPane"),p.width>=900||p.width>=window.innerWidth-30])})()'),'[["chatgpt","demo-server","demo-catalog","demo-speech"],false,true]');
   assert.equal(await run('(()=>{const g=document.querySelector("#providerList [data-group=chatgpt]");return JSON.stringify([!!g.querySelector(".modelEditButton"),!!g.querySelector("[data-menu]"),g.querySelector(".groupHead").textContent.includes("from your ChatGPT plan"),document.querySelectorAll("#providerList [data-group=demo-server] .modelRow").length])})()'),'[false,false,true,2]');
-  // Type badges: demo-transcribe is a saved speech-to-text name on a chat format. It is shown here with its badge, its picker switch is off, and it never reaches the chat model list.
+  // Type badges: demo-transcribe is a saved speech-to-text name on a chat format. It is shown here with its badge and its own Use this model switch, and it never reaches the chat model list.
   assert.equal(await run('(()=>{const r=m=>document.querySelector("#providerList [data-model=\'demo-server/"+m+"\']");return JSON.stringify([r("demo-chat").querySelector(".kindPill").textContent,r("demo-transcribe").querySelector(".kindPill").textContent,r("demo-transcribe").querySelector(".kindPill").className,r("demo-transcribe").querySelector(".pickSwitch").disabled,r("demo-chat").querySelector(".pickSwitch").disabled,document.querySelector("#providerList [data-group=chatgpt] .kindPill").textContent])})()'),
-    '["Chat","Speech-to-text","kindPill stt",true,false,"Chat"]');
+    '["Chat","Speech-to-text","kindPill stt",false,false,"Chat"]');
   assert.equal(agent.state.models.some(m=>m.id==='demo-server/demo-transcribe'),false,'a speech model is not a chat model');
   // Model settings (P1) in the popup: only a changed value is saved; the new name shows in the picker after the refresh.
   await queryClick('#providerList [data-group=demo-server] .modelEditButton');
@@ -239,20 +239,24 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   // The model panel draws only while it is open, so draw it by hand here.
   await until(async()=>!await dialogOpen()&&await run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'popup closed, new name in the picker');
   assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v.providers[0].models["demo-chat"]))'),'{"label":"Demo Chat Renamed","context":32768}','only the changed value is added');
-  // The row switch hides one model from the chat model picker only (preferences.json); the server keeps it. The active model is always shown.
+  // Use this model: the row switch turns one model off (preferences.json); the server keeps it. An off model leaves the picker and the Chat list on Use models for.
   await queryClick('[data-switch="demo-server/demo-chat"]');
-  await until(()=>agent.state.picker.models.join()==='demo-server/demo-chat','the switch hides the model');
-  assert.deepEqual(JSON.parse(readFileSync(join(dir,'preferences.json'),'utf8')).picker.models,['demo-server/demo-chat'],'the hidden model is saved');
-  await until(()=>run('document.querySelector("[data-switch=\'demo-server/demo-chat\']").getAttribute("aria-checked")==="false"&&(renderModels(),!document.querySelector("#models button[data-model=\'demo-server/demo-chat\']"))'),'the picker hides the model');
+  await until(()=>agent.state.picker.models.join()==='demo-server/demo-chat','the switch turns the model off');
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'preferences.json'),'utf8')).picker.models,['demo-server/demo-chat'],'the off model is saved');
+  await until(()=>run('document.querySelector("[data-switch=\'demo-server/demo-chat\']").getAttribute("aria-checked")==="false"&&(renderModels(),!document.querySelector("#models button[data-model=\'demo-server/demo-chat\']"))&&(renderRoles(),![...document.getElementById("roleChat").options].some(o=>o.value==="demo-server/demo-chat"))'),'the picker and the Chat list leave the off model out');
   assert.equal(await run('window.bridge.call("providers").then(v=>!!v.providers[0].models["demo-chat"]&&!v.providers[0].models["demo-chat"].hidden)'),true,'the server entry is not changed');
   await queryClick('[data-switch="demo-server/demo-chat"]');
-  await until(()=>agent.state.picker.models.length===0,'the switch shows the model again');
+  await until(()=>agent.state.picker.models.length===0,'the switch turns the model on again');
+  // The active model is switched off: the chat moves to the first model that is on (A to Z) and says so; the off model leaves the picker.
   const active=JSON.stringify(agent.state.model);
   await run('window.bridge.call("setPicker",{models:['+active+']})');
-  await until(()=>agent.state.picker.models.length===1,'the active model is in the hidden list');
-  assert.equal(await run('(renderModels(),!!document.querySelector("#models button[data-model="+JSON.stringify('+active+')+"]"))'),true,'the active model is always kept in the picker');
+  await until(()=>agent.state.model!==JSON.parse(active)&&agent.state.notice.startsWith('The chat model ')&&agent.state.notice.endsWith(' now.'),'the chat moves to a model that is on, with a note');
+  assert.equal(await run('(renderModels(),!document.querySelector("#models button[data-model="+JSON.stringify('+active+')+"]"))'),true,'an off active model leaves the picker');
+  assert.match(await run('window.bridge.call("model",{id:'+active+'}).then(()=>"chosen",e=>String(e?.message??e))'),/This model is off/);
   await run('window.bridge.call("setPicker",{models:[]})');
-  await until(()=>agent.state.picker.models.length===0,'hidden list cleared');
+  await until(()=>agent.state.picker.models.length===0,'off list cleared');
+  await run('window.bridge.call("model",{id:'+active+'})');
+  await until(()=>agent.state.model===JSON.parse(active),'the first model is back');
   // Choose models (P3): the catalog server lists 1,000 models. "Get models" is pressed by hand; nothing is saved until Save choice, and a chosen server makes no listing call.
   const setValue=(id,v)=>run('(()=>{const e=document.getElementById('+JSON.stringify(id)+');e.value='+JSON.stringify(v)+';e.dispatchEvent(new Event("input",{bubbles:true}));})()');
   const catalogCalls=()=>demoRequests.filter(x=>x.includes(':11436/')).length;
@@ -395,6 +399,14 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(await run('(()=>{const r=document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\']");return JSON.stringify([r.querySelector(".kindPill").textContent,r.querySelector(".modelName small").textContent.includes("Audio transcriptions")])})()'),'["Speech-to-text",true]');
   await run('window.bridge.call("checkModels",{id:"demo-speech",models:["demo-whisper"]})');
   await until(()=>run('document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\'] .checkPill")?.textContent==="Works"'),'speech-to-text model check');
+  // Use this model: the chosen speech-to-text model switched off stays in its list as "(off)" with a warn chip; it is not changed to Whisper and cannot be chosen again.
+  await queryClick('[data-switch="demo-speech/demo-whisper"]');
+  await until(()=>agent.state.picker.models.includes('demo-speech/demo-whisper'),'speech-to-text model switched off');
+  await until(()=>run('(renderSttSelect(),renderRoles(),[...document.getElementById("sttSelect").options].find(o=>o.value==="demo-speech/demo-whisper")?.textContent==="demo-whisper · Demo speech server (off)"&&document.getElementById("roleChips").textContent.includes("Speech-to-text: demo-whisper · Demo speech server is off"))'),'the off speech-to-text model is marked');
+  assert.equal(agent.state.sttProvider,'demo-speech/demo-whisper','no silent switch to Whisper');
+  assert.match(await run('window.bridge.call("setSttProvider",{id:"demo-speech/demo-whisper"}).then(()=>"chosen",e=>String(e?.message??e))'),/model is off/);
+  await queryClick('[data-switch="demo-speech/demo-whisper"]');
+  await until(()=>!agent.state.picker.models.includes('demo-speech/demo-whisper'),'speech-to-text model on again');
   // Model settings of a speech-to-text model (Phase 3): only Type, API format and Language; the chat fields are hidden.
   await queryClick('#providerList [data-model="demo-speech/demo-whisper"] .modelEditButton');
   await until(()=>run('document.getElementById("modelsDialog").open&&!document.getElementById("modelForm").hidden&&!!document.getElementById("modelChatFields")'),'speech-to-text model settings');

@@ -324,6 +324,18 @@ export class Assistant {
   }
 
   get model(){return this.state.models.find(m=>m.id===this.state.model);}
+  // Use this model (Models & servers): picker.models holds the ids the user switched off (`serverId/model`, or a bare ChatGPT id).
+  // An off model is left out of the picker, Use models for, the workers' `models` list and Live.
+  modelOn(id){return !this.state.picker.models.includes(id);}
+  // The chat model is off: use the first chat model that is on (A to Z by its shown name) and say so; with none on, an error note (send refuses). Never silent.
+  ensureOnModel(){
+    if(!this.state.connected||!this.state.models.length||this.modelOn(this.state.model))return;
+    const name=m=>m.label||m.id,off=this.model?name(this.model):this.state.model;
+    const next=this.state.models.filter(m=>this.modelOn(m.id)).sort((a,b)=>name(a).localeCompare(name(b),undefined,{sensitivity:'base'}))[0];
+    if(!next){this.note('No chat model is on. Switch a chat model on under Preferences → Models & servers.','error');return;}
+    this.setModel(next.id,false);
+    this.note('The chat model '+off+' is off. Using '+name(next)+' now.');
+  }
   thinking(model,kind){return this.reasoningRefused.has(model?.id)?undefined:levelFor(model,kind,this.state.reasoning[model?.id]);}
   snapshot(){
     return {...this.state,retainedImages:retained(this.history).length,...(this.traceStatus?{trace:this.traceStatus()}:{}),modelWarnings:this.provider.warnings?.()??{},modelChecks:this.provider.checkResults?.()??{},usageStats:this.usageLedger?.snapshot(this.sessionId,{messageId:this.latestMessageId})??null,busy:!!this.main,toolStatus:this.toolStatus,steering:this.queue.length>0,attachments:this.attachments?.chips??[],messages:[...this.messages,...(this.draft?[publicMessage(this.draft)]:[])],
@@ -368,18 +380,22 @@ export class Assistant {
   }
   setModel(id,remember=true) {
     requireThat(!this.main && this.state.models.some(m=>m.id===id),'Select a model available on this connection.');
+    requireThat(!remember||this.modelOn(id),'This model is off. Switch it on under Preferences → Models & servers first.');
     this.state.model=id;if(remember)this.state.picker.recent=[id,...this.state.picker.recent.filter(x=>x!==id)].slice(0,5);
     if(!canSee(this.model)){this.state.sendScreen=false;if(this.state.voice==='handsfree')this.micOff();}
     this.state.usage=null;this.persist();this.push();
   }
-  // Servers and models hidden in the model picker (the picker only; models stay usable and the server stays configured). Only the given field changes.
+  // `hidden`: servers hidden in the model picker (the picker only; the server stays configured). `models`: the models switched off (Use this model).
+  // Only the given field changes. A new off list refreshes the Live choices and moves the chat off an off model (ensureOnModel).
   setPicker({hidden,models}={}){
     requireThat(hidden!==undefined||models!==undefined,'Choose up to 32 servers to hide.');
     if(hidden!==undefined)requireThat(Array.isArray(hidden)&&hidden.length<=32&&hidden.every(x=>typeof x==='string'&&/^[a-z0-9-]{1,32}$/.test(x)),'Choose up to 32 servers to hide.');
-    if(models!==undefined)requireThat(Array.isArray(models)&&models.length<=500&&models.every(x=>typeof x==='string'&&/^[\x21-\x7e]{1,233}$/.test(x)),'Choose up to 500 models to hide.');
+    if(models!==undefined)requireThat(Array.isArray(models)&&models.length<=500&&models.every(x=>typeof x==='string'&&/^[\x21-\x7e]{1,233}$/.test(x)),'Choose up to 500 models to switch off.');
     if(hidden!==undefined)this.state.picker.hidden=[...new Set(hidden)];
     if(models!==undefined)this.state.picker.models=[...new Set(models)];
-    this.persist();this.push();
+    this.persist();
+    if(models!==undefined){this.refreshLive();this.ensureOnModel();}
+    this.push();
   }
   // Thinking level for one model: a level the model offers, or 'auto' (the model's default; nothing is sent).
   setReasoning(id,level){
@@ -416,7 +432,8 @@ export class Assistant {
       this.profileId=session.status==='connected'&&session.sharing?session.profileId??null:null;
       this.state.models=models;this.state.connected=true;
       if(screenSetting&&previous===this.profileId)this.state.sendScreen=true;
-      this.setModel(models.find(m=>m.id===this.state.model)?.id??models[0].id,false);
+      this.setModel(models.find(m=>m.id===this.state.model)?.id??(models.find(m=>this.modelOn(m.id))??models[0]).id,false);
+      this.ensureOnModel();
       this.log('auth');
     }catch(err){this.logError('auth',err);this.note(errorText(err),'error',errorDetails(err));}
     finally{this.state.authBusy=false;this.push();}
@@ -453,6 +470,7 @@ export class Assistant {
     requireThat(this.state.voice==='off','Stop the microphone before changing the speech engine.');
     requireThat(id!==TURBO_ID||this.whisperModels?.installed,'Download Whisper large-v3-turbo under Models & servers → On this PC first.');
     requireThat(id===WHISPER_ID||id===TURBO_ID||typeof id==='string'&&!!this.stt?.transcriber(id),'Choose on-device Whisper or one of your speech-to-text models.');
+    requireThat(id===WHISPER_ID||id===TURBO_ID||this.modelOn(id),'This speech-to-text model is off. Switch it on under Preferences → Models & servers first.');
     this.state.sttProvider=id;this.persist();this.push();
   }
   // Wraps one speech server for Voice: records only the kind, the duration and the class of the result (never audio, text or keys).
@@ -556,6 +574,7 @@ export class Assistant {
     let stt=null;
     const turbo=this.state.sttProvider===TURBO_ID;
     if(this.state.sttProvider!==WHISPER_ID&&!turbo){
+      requireThat(this.modelOn(this.state.sttProvider),'The speech-to-text model is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
       const server=this.stt?.transcriber(this.state.sttProvider);
       requireThat(server,'The selected speech-to-text model is not available. Choose another one in Preferences → Use models for.');
       stt=this.measuredStt(server);
@@ -638,8 +657,9 @@ export class Assistant {
   }
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
+  // Off models (Use this model) leave `models` and `backends`; `modelOff` marks a saved Live model that is off, `backendOff` names a saved tool model that is off.
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list()??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends}));}
+    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -658,6 +678,8 @@ export class Assistant {
     // The Live model, voice, transcription model and backend belong to the chosen server and are saved in its settings. The factory refuses a bad name with its own text.
     if(p.model!==undefined||p.voice!==undefined||p.backend!==undefined||p.transcribe!==undefined){
       requireThat(next.provider&&this.refreshLive().some(o=>o.id===next.provider),'Choose a Live provider first.');
+      requireThat(!p.model||this.modelOn(next.provider+'/'+p.model),'This Live voice model is off. Switch it on under Preferences → Models & servers first.');
+      requireThat(!p.backend||this.modelOn(next.provider+'/'+p.backend),'This tool model is off. Switch it on under Preferences → Models & servers first.');
       this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,backend:p.backend,transcribe:p.transcribe});this.refreshLive();
     }
     if(p.echo!==undefined){requireThat(['speakers','headset'].includes(p.echo),'Echo protection is speakers or headset.');next.echo=p.echo;}
@@ -670,7 +692,9 @@ export class Assistant {
     refuse(this.liveReady(),'no-provider','Choose a provider for Live voice with a saved key first.');
     refuse(!this.state.authBusy&&!this.voiceControl&&!this.live,'busy','Turn off the current microphone mode first.');
     refuse(!this.main,'busy','Wait for the current task to finish, or press Stop.');
-    const {provider:id,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id),info=chosen.info;
+    const {provider:id,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id,m=>!this.modelOn(m)),info=chosen.info;
+    // An off Live model is not used (no switch to another one); an off tool model is never sent, so the session talks only (note below).
+    requireThat(!info.modelOff,'The Live voice model '+info.model+' is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
     // gpt-live listens while it talks and streams audio all the time, so the speakers guard would keep the microphone muted: always headset there.
     // The saved choice is not changed, so Realtime and Gemini keep it.
     const echo=info.format==='gpt-live'?'headset':this.state.livePrefs.echo;
@@ -722,7 +746,8 @@ export class Assistant {
     this.live=session;this.voiceControl=control;
     this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,live:true};
     this.state.live={provider:{id:info.id,label:info.label,kind:info.kind},model:info.model,startedAt:null,expiresAt:null,status:'starting',echo};
-    this.push();
+    if(info.backendOff)this.note('Tool model '+info.backendOff+' is off. Switch it on or choose another. Live talks only.');
+    else this.push();
     void session.start().then(()=>{
       if(this.live!==session||session.ended)return;
       this.state.voice='live';this.state.voiceDetail={status:'waiting',level:0,live:true};
@@ -819,6 +844,7 @@ export class Assistant {
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
     requireThat(this.state.connected&&this.model&&!this.state.authBusy,'Sign in and select a model to send a message.');
+    requireThat(this.modelOn(this.state.model),'The chat model is off. Switch a chat model on under Preferences → Models & servers.');
     requireThat(typeof value==='string'&&value.trim().length>0&&value.length<=32000,'Enter a message of up to 32,000 characters.');
     // A typed message answers the question the current turn waits for. It is not queued and
     // does not steer: the turn goes on with the text as the ask result. Speech never answers here.
@@ -898,11 +924,13 @@ export class Assistant {
     });
   }
   dispatch(name,args,cwd,messageId) {
-    if(name==='models') return JSON.stringify(this.state.models);
+    // Workers use only models that are on (Use this model).
+    if(name==='models') return JSON.stringify(this.state.models.filter(m=>this.modelOn(m.id)));
     let worker;
     if(name==='worker_create') {
       const model=this.state.models.find(m=>m.id===args.model);
       requireThat(model,'Worker model not available.');
+      requireThat(this.modelOn(model.id),'Worker model '+model.id+' is switched off by the user. Choose a model from models.');
       requireThat(this.activeWorkers()<maxParallel,'Four workers are already running.');
       const id='w-'+randomUUID().replaceAll('-','').slice(0,12),dir=join(this.workerDir,id);
       const history=new History(join(dir,'history'));
@@ -913,6 +941,7 @@ export class Assistant {
     requireThat(worker,'No worker has this ID.');
     if(name==='worker_status')return JSON.stringify({id:worker.id,status:worker.status,result:worker.last.slice(0,8000)});
     const model=this.state.models.find(m=>m.id===worker.model);
+    requireThat(!model||this.modelOn(model.id),'This worker\'s model is switched off by the user. Start a new worker with a model from models.');
     requireThat(model&&worker.status!=='running'&&this.activeWorkers()<maxParallel,'Worker busy, at capacity, or model unavailable.');
     const control=new AbortController();
     worker.control=control;worker.status='running';this.push();

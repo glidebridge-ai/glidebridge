@@ -181,7 +181,7 @@
                 <div class="field">
                   <label for="roleChat">Chat</label>
                   <select id="roleChat" aria-describedby="roleChatHelp"></select>
-                  <p id="roleChatHelp">Used in this chat and in new chats. You can also switch in the chat with the model button. Only chat models are listed.</p>
+                  <p id="roleChatHelp">Used in this chat and in new chats. You can also switch in the chat with the model button. Only chat models that are on (Use this model under Models &amp; servers) are listed.</p>
                 </div>
                 <p class="roleInfo"><strong>Workers:</strong> the chat model chooses a chat model for each worker.</p>
                 <p class="roleInfo"><strong>Summaries:</strong> same as chat.</p>
@@ -243,7 +243,7 @@
             </section>
             <section role="tabpanel" id="sec-models" aria-labelledby="tab-models" tabindex="-1" hidden>
               <h3 class="secTitle">Models &amp; servers</h3>
-              <p>Add a server once (address and key). Then choose which of its models you want. Each model gets a type badge: Chat, Live voice, Speech-to-text or Not supported yet. Speech-to-text models (for example whisper-1, gpt-4o-transcribe or Deepgram nova-3) are added here too. Choose which model does which job under Use models for.</p>
+              <p>Add a server once (address and key). Then choose which of its models you want. Each model gets a type badge: Chat, Live voice or Speech-to-text. The switch at the start of a row is Use this model: a model that is off is not used anywhere (not in the model button, workers or Use models for). Text-to-speech models are not supported. Speech-to-text models (for example whisper-1, gpt-4o-transcribe or Deepgram nova-3) are added here too. Choose which model does which job under Use models for.</p>
               <div class="setting" id="localModels">
                 <h3>On this PC</h3>
                 <p id="localModelsHelp">These models run on this computer. Your voice is not sent anywhere. Whisper large-v3-turbo is an optional download from Hugging Face; Glidebridge checks its SHA-256 before it uses it.</p>

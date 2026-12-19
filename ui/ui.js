@@ -1514,8 +1514,8 @@ function pickerHead(group, hidden, onlyActive) {
 }
 function renderModels() {
   const hiddenIds = new Set(state.picker?.hidden || []), query = modelQuery.trim().toLowerCase();
-  // Models switched off in Preferences, Models are left out of the picker; the active model always stays.
-  const hiddenModels = new Set(state.picker?.models || []), shownModel = model => !hiddenModels.has(model.id) || model.id === state.model;
+  // Models switched off (Models & servers, Use this model) are left out of the picker, also the active one: main moves the chat to a model that is on.
+  const shownModel = model => modelOn(model.id);
   const signature = JSON.stringify([state.models, state.model, state.picker, state.providers, state.modelWarnings, providerData.providers.map(p => [p.id, p.label, p.enabled, p.hasKey]), query, [...modelLimits]]);
   if (signature === modelSignature) return;
   modelSignature = signature;
@@ -1530,7 +1530,7 @@ function renderModels() {
   let budget = PICK_SEARCH_MAX, total = 0;
   for (const group of shown) {
     const pool = group.models.filter(shownModel), found = terms.length ? pool.filter(matches) : pool;
-    // A server whose models are all switched off is left out (the active model keeps its server shown).
+    // A server whose models are all switched off is left out.
     if (group.models.length && !pool.length) continue;
     if (terms.length && !found.length) continue;
     const limit = terms.length ? Math.min(found.length, budget) : modelLimits.get(group.id) || PICK_PAGE;
@@ -1538,8 +1538,8 @@ function renderModels() {
     sections.push({id: group.id, group, models: found.slice(0, limit), more: found.length - Math.min(limit, found.length), hidden: false});
     total += found.length;
   }
-  // The active model stays visible even when its server is hidden.
-  const active = state.models.find(model => model.id === state.model);
+  // The active model stays visible even when its server is hidden (not when it is switched off).
+  const active = state.models.find(model => model.id === state.model && modelOn(model.id));
   const activeGroup = active && hiddenIds.has(modelServer(active)) ? hidden.find(group => group.id === modelServer(active)) : null;
   if (activeGroup && (!terms.length || matches(active))) sections.push({id: activeGroup.id, group: activeGroup, models: [active], more: 0, hidden: true});
   for (const section of sections) {
@@ -1623,8 +1623,12 @@ const providerResults = {}, providerTesting = new Set(), checking = new Set();
 // Check (E6): the text of each result code, and of a runtime warning. Our own words only.
 const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools only. Turn off tools for this model.', 'warn'], 'not-deployed': ['Not found on this server (not deployed?)', 'bad'], 'wrong-format': ['This model does not take this API format', 'bad'], auth: ['Key refused', 'bad'], 'rate-limit': ['Busy (rate limit). Try later.', 'warn'], error: ['Did not work', 'bad'], unsupported: ['No check for this type yet', 'none'], 'no-format': ['This server type has no speech-to-text API', 'warn']};
 // Model types (app/providers/formats.mjs modelKind, sent by main as providerData.kinds for saved entries). Listed models are chat; ChatGPT is chat.
-const kindNames = {chat: 'Chat', live: 'Live voice', stt: 'Speech-to-text', tts: 'Not supported yet'};
+// Text-to-speech models are not supported: main drops saved ones and refuses new ones; ttsName (formats.mjs TTS_NAME) leaves them out of Get models.
+const kindNames = {chat: 'Chat', live: 'Live voice', stt: 'Speech-to-text'};
+const ttsName = /(?:^|[^a-z0-9])tts(?:[^a-z0-9]|$)|text[-_ ]?to[-_ ]?speech|mai-voice/i;
 const kindOf = (provider, remoteId) => provider ? providerData.kinds?.[provider.id]?.[remoteId] ?? 'chat' : 'chat';
+// Use this model (Models & servers): state.picker.models lists the ids that are switched off. Gemini Live has no rows, so it is always on.
+const modelOn = id => !(state.picker?.models || []).includes(id);
 function kindPill(kind) { const known = kindNames[kind] ? kind : 'chat'; return node('span', kindNames[known], 'kindPill ' + known); }
 const warningText = {'not-found': 'The last request failed: not found. Press Check.', rejected: 'The last request failed: rejected. Press Check.'};
 function hostOf(url) { try { return new URL(url).host; } catch { return ''; } }
@@ -1775,9 +1779,9 @@ function groupHead(group) {
   if (provider) head.append(groupMenu(provider));
   return head;
 }
-// The rows of one group, after the filter and the search: picker switch, status dot, name and abilities, Check result, Model settings.
+// The rows of one group, after the filter and the search: Use this model switch, status dot, name and abilities, Check result, Model settings.
 function renderGroupRows(group, terms) {
-  const {provider} = group, hiddenModels = new Set(state.picker?.models || []), rows = [];
+  const {provider} = group, rows = [];
   if (provider?.preset === 'gemini') return {rows: [node('p', 'Used only for Live voice. It does not appear in the model list.', 'groupEmpty')], matched: 0};
   const all = serverModelRows(provider);
   let matched = 0;
@@ -1785,19 +1789,20 @@ function renderGroupRows(group, terms) {
     const entry = provider?.models?.[remoteId] ?? {}, id = model?.id ?? provider.id + '/' + remoteId, label = entry.label ?? model?.label ?? remoteId;
     const result = provider ? state.modelChecks?.[provider.id + '/' + remoteId] : null, warning = state.modelWarnings?.[id], images = (entry.images ?? model?.images) === true;
     const kind = model ? 'chat' : kindOf(provider, remoteId);
+    if (!kindNames[kind]) continue;
     if (!modelFilters[modelsFilter]({result, warning, images})) continue;
     if (terms.length && !terms.every(term => [label, remoteId, group.label, kindNames[kind]].join(' ').toLowerCase().includes(term))) continue;
     matched++;
-    const row = node('div', null, 'modelRow'), on = !hiddenModels.has(id) && kind === 'chat';
+    const row = node('div', null, 'modelRow'), on = modelOn(id);
     row.dataset.model = id;
     const toggle = node('button', null, 'pickSwitch');
     toggle.type = 'button'; toggle.dataset.switch = id; toggle.dataset.key = 'switch:' + id;
-    toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on)); toggle.setAttribute('aria-label', 'Show ' + label + ' in the chat model picker');
-    // The engine stores only plain ids (no spaces, at most 233 characters); another id cannot be hidden.
-    // Only chat models are in the chat model picker: the switch of any other type is off and cannot be used.
-    const pickable = /^[\x21-\x7e]{1,233}$/.test(id) && kind === 'chat';
-    toggle.disabled = !pickable;
-    toggle.title = kind !== 'chat' ? 'Only chat models are in the chat model picker.' : !pickable ? 'This model id has spaces or other characters, so it cannot be hidden from the picker.' : on ? 'Shown in the chat model picker' : 'Hidden from the chat model picker';
+    toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on)); toggle.setAttribute('aria-label', 'Use ' + label);
+    // Use this model (chat, Live voice, speech-to-text): a model that is off is left out of the chat model picker, workers and every list on Use models for.
+    // The engine stores only plain ids (no spaces, at most 233 characters); another id cannot be switched off.
+    const usable = /^[\x21-\x7e]{1,233}$/.test(id);
+    toggle.disabled = !usable;
+    toggle.title = !usable ? 'This model id has spaces or other characters, so it cannot be switched off.' : on ? 'On: this model can be used' : 'Off: this model is not used anywhere';
     toggle.onclick = () => {
       const next = new Set(state.picker?.models || []);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -1807,7 +1812,7 @@ function renderGroupRows(group, terms) {
     const dot = node('span', null, 'statusDot ' + (warning && tone !== 'bad' ? 'warn' : tone));
     dot.setAttribute('aria-hidden', 'true');
     const name = node('span', label, 'modelName');
-    const about = {live: formatNames[entry.format ?? provider?.defaultFormat] || 'Live API format', stt: formatNames[sttFormatOf(provider, remoteId)] || 'No speech-to-text API on this server', tts: 'Hidden from every list'}[kind];
+    const about = {live: formatNames[entry.format ?? provider?.defaultFormat] || 'Live API format', stt: formatNames[sttFormatOf(provider, remoteId)] || 'No speech-to-text API on this server'}[kind];
     const bits = [remoteId !== label && remoteId, model ? (model.images ? 'Text + images' : 'Text only') : about || 'Not listed yet', model?.context && formatNumber(model.context) + ' tokens', model?.reasoning?.levels?.length && 'Thinking'];
     name.append(node('small', bits.filter(Boolean).join(' · ')));
     if (warning && warningText[warning]) name.append(node('small', '! ' + warningText[warning], 'modelWarn'));
@@ -1961,8 +1966,7 @@ function checklistProvider() { return providerData.providers.find(p => p.id === 
 // Check all listed models of a server, or only the given names (Model settings, Check model).
 async function checkModels(provider, only) {
   if (modelsBusy()) return;
-  // Text-to-speech models have no check yet: a whole-server Check leaves them out (main answers `unsupported` for one asked by name).
-  const names = (only ?? serverModelRows(provider).filter(r => r.model || kindOf(provider, r.remoteId) !== 'tts').map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
+  const names = (only ?? serverModelRows(provider).map(r => r.remoteId)).filter(n => modelNameRule.test(n)).slice(0, 50);
   if (!names.length) { providerResults[provider.id] = {text: 'No models to check. Choose models first.', error: true}; renderProviders(); return; }
   checking.add(provider.id);
   providerResults[provider.id] = {text: 'Checking ' + names.length + (names.length === 1 ? ' model…' : ' models…')};
@@ -2014,7 +2018,8 @@ async function getModels(id) {
 function checklistRows() {
   const c = checklist, provider = checklistProvider(), seen = new Set(c.items.map(i => i.remoteId));
   const extra = [...new Set([...c.picked.keys(), ...Object.keys(provider?.models ?? {})])].filter(name => !seen.has(name)).map(name => ({remoteId: name, label: name, chat: true, added: true}));
-  return [...extra, ...c.items];
+  // Text-to-speech models cannot be added (main refuses them), so Get models leaves them out.
+  return [...extra, ...c.items].filter(r => (provider?.models?.[r.remoteId] ? kindOf(provider, r.remoteId) : ttsName.test(r.remoteId) ? 'tts' : 'chat') !== 'tts');
 }
 async function saveChoice() {
   const c = checklist, provider = checklistProvider();
@@ -2213,10 +2218,10 @@ function renderModelForm() {
   // Language (speech-to-text only, optional): a short code such as en. Main checks it.
   const language = providerInput('text', entry.language ?? '', 12); language.placeholder = 'Auto';
   const languageRow = providerField('Language code (optional, for example en)', language, 'modelLanguage');
-  // Images, tools, context, reply limit and thinking are for chat models only: a speech-to-text or tts model shows Type, API format and Language. Hidden values stay saved.
+  // Images, tools, context, reply limit and thinking are for chat models only: a speech-to-text model shows Type, API format and Language. Hidden values stay saved.
   const chatOnly = node('div', null, 'chatFields'); chatOnly.id = 'modelChatFields';
   const kindNow = () => type.value || (sttFormats.includes(format.value) ? 'stt' : model ? 'chat' : kindOf(provider, remoteId));
-  const syncLanguage = () => { languageRow.hidden = kindNow() !== 'stt'; chatOnly.hidden = ['stt', 'tts'].includes(kindNow()); };
+  const syncLanguage = () => { languageRow.hidden = kindNow() !== 'stt'; chatOnly.hidden = kindNow() === 'stt'; };
   type.onchange = () => { typeValue = type.value; syncLanguage(); };
   const typeRow = providerField('Type', type, 'modelKind');
   typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. Only Chat models are in the chat model picker.', 'providerNote'));
@@ -2570,6 +2575,7 @@ function renderServerSettings() {
 $('addProvider').onclick = () => { wizard = {step: 1, preset: null, id: null}; openModelsDialog('wizard', $('addModels')); };
 // Speech-to-text (#25, Phase 2): On-device Whisper or a speech-to-text model of a model server (main sends the choices as providerData.sttModels).
 // A saved choice that is no longer offered (server off, key removed) stays selected as "Unavailable model": main never switches it to Whisper by itself.
+// Only server models that are on (Use this model) are listed; a saved one that is off stays selected as "<label> (off)" and the microphone refuses it.
 function sttMessage(text, error = false) {
   $('sttStatus').textContent = text;
   $('sttStatus').classList.toggle('error', error);
@@ -2578,7 +2584,7 @@ function renderSttSelect() {
   const select = $('sttSelect'), turbo = turboModel(), ready = turbo?.state === 'installed';
   // Phase 3: Whisper large-v3-turbo is listed once it is downloaded and verified (a saved choice stays listed, and base is used until it is back).
   const items = [['whisper', 'Whisper base · on this PC'], ...(ready || state.sttProvider === TURBO_STT ? [[TURBO_STT, ready ? 'Whisper large-v3-turbo · on this PC' : 'Whisper large-v3-turbo · not downloaded (base is used)']] : []),
-    ...(providerData.sttModels ?? []).map(m => [m.id, m.label])];
+    ...(providerData.sttModels ?? []).filter(m => modelOn(m.id) || m.id === state.sttProvider).map(m => [m.id, m.label + (modelOn(m.id) ? '' : ' (off)')])];
   if (!items.some(([id]) => id === state.sttProvider)) items.push([state.sttProvider, 'Unavailable model']);
   $('sttLocalHint').hidden = ready || !localModels;
   const signature = JSON.stringify(items);
@@ -3062,12 +3068,14 @@ $('cancelLive').onclick = () => panel.close();
 const LIVE_ECHO_HELP = $('liveEchoHelp').textContent;
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends,o.modelOff,o.backendOff]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model; Other… names a model of the chosen server.
   const select = $('liveModelSelect'), duplex = format => format === 'gpt-live' ? 'full-duplex' : 'turn-based';
+  // Main lists only models that are on (Use this model). A saved model that is off stays listed as "(off)", not under Other…; Live refuses to start with it.
   const items = options.flatMap(option => option.models.map(m => [option.id + '\n' + m.name, m.name + ' · ' + option.label + ' (' + duplex(m.format) + ')']));
+  if (chosen?.modelOff) items.push([chosen.id + '\n' + chosen.model, chosen.model + ' · ' + chosen.label + ' (off)']);
   const current = chosen ? chosen.id + '\n' + chosen.model : '', otherModel = Boolean(chosen) && (liveOther.model || !items.some(([value]) => value === current));
   select.replaceChildren(...(chosen ? [] : [new Option(options.length ? 'Choose a Live voice model' : 'No Live voice model (add an OpenAI, Google Gemini or Azure key under Models & servers)','')]),
     ...items.map(([value, text]) => new Option(text,value)),...(chosen ? [new Option('Other model on ' + chosen.label + '…','\u0000other')] : []));
@@ -3088,9 +3096,11 @@ function renderLive() {
     show('liveTranscribeRow',realtime);
     if (realtime) liveChoice('transcribe',[...new Set([transcribeDefault,...LIVE_TRANSCRIBE])],transcribe,name => name === transcribeDefault ? name + ' (default)' : name);
     show('liveBackendRow',chosen.format === 'gpt-live');
+    // Tool model: only Responses models that are on. A saved one that is off is not used: Live talks only and says why.
+    const tools = chosen.backendOff ? 'Talk only. Tool model ' + chosen.backendOff + ' is off. Switch it on or choose another' : chosen.backend ? 'Tool model: ' + chosen.backend : 'Talk only';
     $('liveBackend').replaceChildren(new Option('None — talk only (no tools)',''),...(chosen.backends || []).map(name => new Option(name,name)));
     $('liveBackend').value = chosen.backend || '';
-    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + transcribe : '') + (chosen.format === 'gpt-live' ? ' · ' + (chosen.backend ? 'Tool model: ' + chosen.backend : 'Talk only') : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+    setText('liveModel','Model: ' + chosen.model + (chosen.modelOff ? ' (off: Live cannot start)' : '') + ' · Voice: ' + chosen.voice + (realtime ? ' · Transcription: ' + transcribe : '') + (chosen.format === 'gpt-live' ? ' · ' + tools : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
@@ -3140,19 +3150,21 @@ $('liveBackend').onchange = () => saveLive({backend: $('liveBackend').value || n
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
 $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});
 // Preferences → Use models for: status chips and the Chat list (the same `model` request as the model button; only chat models are in state.models).
+// Every list here shows only models that are on (Use this model); a chip warns about a saved choice that is off.
 // Speech-to-text (#sttSelect), spoken replies and the Live controls on this page keep their own code above.
 let rolesSignature = '';
 function renderRoles() {
   const chatReady = state.connected && state.models.length > 0, stt = state.sttProvider || 'whisper', server = (providerData.sttModels ?? []).find(m => m.id === stt), live = liveProvider();
-  const chips = [chatReady ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: not ready', 'warn'],
-    stt === 'whisper' ? ['✓ Speech-to-text: on this PC (base)', 'ok'] : stt === TURBO_STT ? (turboModel()?.state === 'installed' ? ['✓ Speech-to-text: on this PC (turbo)', 'ok'] : ['⚠ Speech-to-text: turbo not downloaded, base is used', 'warn']) : server ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: model not available', 'warn'],
-    !live ? ['Live: not set up', ''] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
-  const items = state.models.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
+  const onModels = state.models.filter(m => modelOn(m.id));
+  const chips = [!chatReady ? ['⚠ Chat: not ready', 'warn'] : onModels.length ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: no chat model is on', 'warn'],
+    stt === 'whisper' ? ['✓ Speech-to-text: on this PC (base)', 'ok'] : stt === TURBO_STT ? (turboModel()?.state === 'installed' ? ['✓ Speech-to-text: on this PC (turbo)', 'ok'] : ['⚠ Speech-to-text: turbo not downloaded, base is used', 'warn']) : !server ? ['⚠ Speech-to-text: model not available', 'warn'] : modelOn(stt) ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: ' + server.label + ' is off', 'warn'],
+    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: ' + live.model + ' is off', 'warn'] : live.backendOff ? ['⚠ Live: Tool model ' + live.backendOff + ' is off, talk only', 'warn'] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
+  const items = onModels.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
   const signature = JSON.stringify([chips, items, state.model]);
   if (signature !== rolesSignature) {
     rolesSignature = signature;
     $('roleChips').replaceChildren(...chips.map(([text, tone]) => node('span', text, 'providerPill ' + tone)));
-    $('roleChat').replaceChildren(...(items.length ? items : [['', state.connected ? 'No chat model' : 'Sign in or add a server first']]).map(([id, text]) => new Option(text, id)));
+    $('roleChat').replaceChildren(...(items.length ? items : [['', !state.connected ? 'Sign in or add a server first' : state.models.length ? 'No chat model is on' : 'No chat model']]).map(([id, text]) => new Option(text, id)));
   }
   $('roleChat').value = items.some(([id]) => id === state.model) ? state.model : items[0]?.[0] ?? '';
   lockRoleChat();
@@ -3160,7 +3172,7 @@ function renderRoles() {
 // Locked while a model change or a refresh runs. controls() calls it again when each request ends: the state push of `model` arrives before the reply,
 // so renderRoles alone would leave the list locked until the next push.
 function lockRoleChat() {
-  $('roleChat').disabled = !(state.connected && state.models.length > 0) || pending.has('model') || pending.has('refresh') || state.authBusy;
+  $('roleChat').disabled = !(state.connected && state.models.some(m => modelOn(m.id))) || pending.has('model') || pending.has('refresh') || state.authBusy;
 }
 $('roleChat').onchange = async () => {
   const id = $('roleChat').value;

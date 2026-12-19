@@ -277,6 +277,29 @@ test('engine: gpt-live always uses Headset (the microphone stays open); the save
   assert.deepEqual([a.state.live.echo,a.live.echo],['speakers','speakers']);
   a.stop({quiet:true});
 });
+test('Use this model: an off tool model is not sent (talk only, with a note); an off Live model is listed as off and refused at start',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-gptlive-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {live}=rig(t);live.setOptions('az',{model:'live-dep'});live.setOptions('az',{backend:'resp-dep'});
+  const v=live.list(id=>id==='az/resp-dep')[0];
+  assert.deepEqual([v.backend,v.backendOff,v.backends],[undefined,'resp-dep',[]],'no Responses model is on: the Tool list is empty');
+  assert.deepEqual(live.list(id=>id==='az/rt-dep')[0].models.map(m=>m.name),['live-dep']);
+  assert.deepEqual([live.list()[0].backend,live.list()[0].backendOff],['resp-dep',undefined]);
+  const adapter=demoAdapter();
+  const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,live});
+  await a.connect();t.after(()=>a.stop({quiet:true}));
+  a.setLive({provider:'az'});assert.equal(a.state.liveOptions[0].backend,'resp-dep');
+  a.setPicker({models:['az/resp-dep']});
+  assert.deepEqual([a.state.liveOptions[0].backend,a.state.liveOptions[0].backendOff],[undefined,'resp-dep']);
+  assert.throws(()=>a.setLive({backend:'resp-dep'}),/tool model is off/);
+  a.microphone('live');
+  assert.equal(a.live.backend,undefined,'the off tool model is never sent');
+  assert.equal(a.state.notice,'Tool model resp-dep is off. Switch it on or choose another. Live talks only.');
+  a.stop({quiet:true});
+  a.setPicker({models:['az/live-dep']});
+  assert.deepEqual([a.state.liveOptions[0].model,a.state.liveOptions[0].modelOff],['live-dep',true]);
+  assert.throws(()=>a.microphone('live'),/Live voice model live-dep is off/);assert.equal(a.live,null);
+  assert.throws(()=>a.setLive({model:'live-dep'}),/Live voice model is off/);
+});
 
 function session(t,{backend}={}){
   const {live}=rig(t);live.setOptions('az',{model:'live-dep'});if(backend)live.setOptions('az',{backend});

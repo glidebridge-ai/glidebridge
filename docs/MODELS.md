@@ -72,16 +72,19 @@ Every model row in **Models & servers** and in the **Choose models** list has a 
 | **Chat** | `chat` | The model picker, **Use models for → Chat**, workers, summaries, the **Thinking level** list |
 | **Live voice** | `live` | Only **Use models for → Live voice model** |
 | **Speech-to-text** | `stt` | Only **Use models for → Speech-to-text** |
-| **Not supported yet** | `tts` | Nowhere. The row is only shown so you know it was found |
+
+Text-to-speech models (`tts`) are not supported: they are not shown, **Get models** leaves them out, and adding one by name or URL says "Text-to-speech models are not supported". Spoken replies use the Windows voices under **On this PC**.
 
 How Glidebridge finds the type (`modelKind` in `app/providers/formats.mjs`):
 
 1. If you chose a **Type** in **Model settings** and it fits the API format, that type is used.
 2. A model with a Live format (OpenAI Realtime, Azure gpt-live) is **Live voice**. A model with a speech-to-text format (Audio transcriptions, Deepgram) is always **Speech-to-text**.
-3. Else the name is checked: `tts`, `text-to-speech` or `mai-voice` → **Not supported yet**; `transcri…`, `whisper`, `speech-to-text`, `stt`, `asr` or `nova-<number>` → **Speech-to-text**.
+3. Else the name is checked: `tts`, `text-to-speech` or `mai-voice` → text-to-speech (not supported, see above); `transcri…`, `whisper`, `speech-to-text`, `stt`, `asr` or `nova-<number>` → **Speech-to-text**.
 4. Everything else is **Chat**. ChatGPT models and models that are only listed (not saved) are always **Chat**.
 
-The name check is only a guess. If it is wrong, open **⚙** on the row and change **Type**. On a non-chat row the picker switch is off and gray: such a model never goes to the chat model picker. **Check models** sends half a second of silence to a Speech-to-text model (no microphone is needed). It skips Not supported yet models and shows **No check for this type yet**. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
+The name check is only a guess. If it is wrong, open **⚙** on the row and change **Type**. **Check models** sends half a second of silence to a Speech-to-text model (no microphone is needed).
+
+**Use this model** is the switch at the start of each row (Chat, Live voice and Speech-to-text). A model that is **off** is used nowhere: not in the model button, not for workers, and not in any list under **Use models for**. If the chat model is switched off, the chat moves to the first chat model that is on (A to Z) and says so; if no chat model is on, you see an error until you switch one on. A speech-to-text or Live voice model that you chose and then switched off stays in its list as **(off)** with a warning; Glidebridge does not change it for you, it just does not start with it. If the Live **Tool model** is off, Live talks only and says "Tool model … is off". Google Gemini Live has no model rows, so it is always on. The off list is saved as `picker.models` in `preferences.json`. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
 
 ### Model settings (one model)
 

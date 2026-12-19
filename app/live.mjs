@@ -300,17 +300,20 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   const transcribeOf=(c,format)=>format==='realtime'?Object.entries(c.models??{}).find(([name,m])=>/transcribe/i.test(name)&&!m.hidden)?.[0]??LIVE_FORMATS.realtime.transcribe:undefined;
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
   const usable=c=>c.enabled&&resolve(c).format&&settings.hasKey(c.id);
-  const view=c=>{
-    const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live;
+  // `off(serverId/model)` is true for a model the user switched off (Models & servers, Use this model). Off models leave `models` and `backends`;
+  // `modelOff` marks a chosen Live model that is off, `backendOff` names a saved tool model that is off (it is not used, so the session talks only).
+  // Gemini has no model rows, so it is always on.
+  const view=(c,off=()=>false)=>{
+    const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live,isOff=c.preset==='gemini'?()=>false:name=>off(c.id+'/'+name);
     let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
-    const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i);
-    const backends=format==='gpt-live'?backendsOf(c):[],transcribeDefault=transcribeOf(c,format);
+    const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i&&!isOff(m.name));
+    const all=format==='gpt-live'?backendsOf(c):[],backends=all.filter(name=>!isOff(name)),transcribeDefault=transcribeOf(c,format);
     return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??transcribeDefault,transcribeDefault,route:d.route,short:d.short,host,models,voices:d.voices,
-      backends,...(backends.includes(o.backend)?{backend:o.backend}:{})};
+      backends,...(backends.includes(o.backend)?{backend:o.backend}:{}),...(all.includes(o.backend)&&isOff(o.backend)?{backendOff:o.backend}:{}),...(model&&isOff(model)?{modelOff:true}:{})};
   };
   return {
-    list:()=>settings.list().filter(usable).map(view),
-    adapter(id){const c=settings.get(id);return c&&usable(c)?{info:view(c),connect:o=>make(c,resolve(c).format).connect(o)}:null;},
+    list:off=>settings.list().filter(usable).map(c=>view(c,off)),
+    adapter(id,off){const c=settings.get(id);return c&&usable(c)?{info:view(c,off),connect:o=>make(c,resolve(c).format).connect(o)}:null;},
     // Voice settings: the Live model, voice, (realtime) transcription model and (gpt-live) tools backend of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model unless the same change sets them.
     setOptions(id,patch){
       const c=settings.get(id);

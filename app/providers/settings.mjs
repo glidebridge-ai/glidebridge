@@ -3,7 +3,7 @@ import {dirname} from 'node:path';
 import {atomic} from '../history.mjs';
 import {loopbackHost} from './common.mjs';
 import {EFFORTS} from '../reasoning.mjs';
-import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,KIND_CHOICES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,kindFits,tidyAddress,MODEL_NAME,parseModelURL} from './formats.mjs';
+import {AZURE_HELP,CHAT_FORMATS,FORMATS,HEADER_STYLES,KIND_CHOICES,PRESETS,azureBase,azureResource,hasChat,hasLive,isFixed,kindFits,modelKind,tidyAddress,MODEL_NAME,parseModelURL} from './formats.mjs';
 export const LANGUAGE=/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 
 // Server settings live in providers.json (no secrets, not in preferences.json: persist() there keeps known keys only). Keys live in account/provider-keys.json, encrypted with the injected safeStorage, and are write-only: nothing here returns one to the renderer.
@@ -80,8 +80,13 @@ function validateModel(key,m,preset,defaultFormat){
     def===null||levels.includes(def)||fail('The default thinking level must be one of the levels.');
     out.reasoning={levels,default:def};
   }
+  // Text-to-speech models are not supported (spoken replies use Windows voices): they cannot be saved.
+  modelKind(key,out.format??defaultFormat,out.kind)==='tts'&&fail('Text-to-speech models are not supported: '+key+'.');
   return out;
 }
+// Older files may have text-to-speech entries: they are dropped when the file is read (validateModel refuses them).
+export const withoutTts=p=>plain(p)&&plain(p.models)?{...p,models:Object.fromEntries(Object.entries(p.models).filter(([k,m])=>
+  modelKind(k,(plain(m)?m.format:undefined)??p.defaultFormat??PRESETS[p.preset]?.formats[0],plain(m)?m.kind:undefined)!=='tts'))}:p;
 // #19 Live options: only for a preset that has a Live format (OpenAI, Google Gemini, Azure, a gateway or Other).
 function validateLive(preset,v){
   hasLive(preset)||fail('Live voice is only available for an OpenAI, Google Gemini, Azure or gateway server.');
@@ -148,7 +153,7 @@ export class ProviderSettings {
         const old=Boolean(this.migrate)&&data?.version===1;
         (data?.version===this.version||old)&&Array.isArray(data.providers)||fail('Unknown provider file.');
         this.legacy=old;
-        for(const p of data.providers)this.providers.push(this.validate(old?this.migrate(p):p,this.providers));
+        for(const p of data.providers){const raw=old?this.migrate(p):p;this.providers.push(this.validate(models?withoutTts(raw):raw,this.providers));}
       }
     }catch{this.providers=[];this.error='The saved provider settings could not be read.';}
   }

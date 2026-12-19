@@ -244,10 +244,11 @@ test('stopping the microphone aborts a speech request that is still running',asy
 
 // Engine: selection rules, persistence and the diagnostics record.
 test('setSttProvider: only Whisper or a known model, not while the mic is on, saved except for Whisper',()=>{
-  const saved=[],self={state:{voice:'off',sttProvider:'whisper'},stt:{transcriber:id=>id==='srv/whisper-1'?{}:null},persist(){saved.push(this.state.sttProvider)},push(){}}
+  const saved=[],self={state:{voice:'off',sttProvider:'whisper'},stt:{transcriber:id=>id==='srv/whisper-1'||id==='srv/off-1'?{}:null},modelOn:id=>id!=='srv/off-1',persist(){saved.push(this.state.sttProvider)},push(){}}
   const set=id=>Assistant.prototype.setSttProvider.call(self,id)
   set('srv/whisper-1');assert.equal(self.state.sttProvider,'srv/whisper-1')
   assert.throws(()=>set('nope'),/speech-to-text model/);assert.equal(self.state.sttProvider,'srv/whisper-1')
+  assert.throws(()=>set('srv/off-1'),/model is off/,'a model switched off (Use this model) is refused');assert.equal(self.state.sttProvider,'srv/whisper-1')
   self.state.voice='dictation';assert.throws(()=>set('whisper'),/Stop the microphone/)
   self.state.voice='off';set('whisper');assert.deepEqual(saved,['srv/whisper-1','whisper'])
 })
