@@ -17,7 +17,8 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   }
   async function screen(name,target=win) {
     await delay(220);
-    const image=await target.webContents.capturePage();
+    // Chromium rejects a capture with UnknownVizError when the page has no painted frame yet (a hidden or just shown window); that failed call wakes the page, so one retry is enough. Other errors fail.
+    const image=await target.webContents.capturePage().catch(async err=>{if(!/UnknownVizError/.test(String(err?.message??err)))throw err;await delay(220);return target.webContents.capturePage();});
     assert.ok(!image.isEmpty(),'Expected a non-empty preview of '+name);
     writeFileSync(join(dir,name+'.png'),image.toPNG());
   }
@@ -599,6 +600,15 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   let captureCount=0;
   const capture=agent.windows.capture;
   agent.windows.capture=async options=>{captureCount++;return capture(options);};
+  // The demo hears speech for only 480 ms (app/demo.mjs voice.start). After its first level, the next demo events wait until both meters were checked, so a slow widget load cannot miss the level. Only this first hands-free start is held.
+  const demoVoiceStart=agent.voice.start;let releaseVoice=()=>{};
+  agent.voice.start=options=>{
+    agent.voice.start=demoVoiceStart;
+    let held=null,released=false;
+    const gate=fn=>(...args)=>{if(held)held.push(()=>fn(...args));else return fn(...args);};
+    releaseVoice=()=>{released=true;const queue=held??[];held=null;for(const next of queue)next();};
+    return demoVoiceStart({...options,onStatus:gate(s=>{options.onStatus?.(s);if(!released&&s?.status==='audio'&&s.level>0)held=[];}),onText:gate(options.onText)});
+  };
   await click('handsfreeEntry');
   await until(()=>run('!document.querySelector("#handsfreePanel").hidden&&document.querySelector("#panel").open'),'first hands-free confirmation');
   await screen('handsfree-disclosure');
@@ -615,6 +625,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(state.shortcut,'F9');assert.equal(state.messages,undefined);
   await until(()=>agent.state.voiceDetail.level>0,'simulated native audio level');
   await until(()=>widgetRun('!document.querySelector("#widgetLevel").hidden&&document.querySelector("#widgetLevel").value>0'),'visible widget meter');
+  releaseVoice();
   assert.equal(await widgetRun('document.querySelector("#widgetTimer").hidden'),false);
   await screen('widget',widget());
   await until(()=>userTexts().includes('Select the sample tab by voice.')&&captureCount>=1,'hands-free auto-send with first screenshot');
