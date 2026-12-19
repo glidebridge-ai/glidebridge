@@ -44,12 +44,12 @@ export function demoModel({delayMs=120}={}){
   return {pin,fetch};
 }
 // #19: an offline stand-in for a Live provider (OpenAI key) and its WebSocket. Used only by the demo's own Live factory, never by the chat router.
-// Only added Live models are used, so it has one Live model row.
-export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)',models:{'gpt-realtime-2.1':{format:'realtime'}}};
+// Only added Live models are used, so it has one Live model row; the two speech-to-text rows are its transcription choices (besides Whisper on this PC).
+export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)',models:{'gpt-realtime-2.1':{format:'realtime'},'gpt-4o-mini-transcribe':{},'gpt-4o-transcribe':{}}};
 // Speaks like the Realtime server for one scripted exchange: one heard phrase, one PowerShell call, one spoken answer. No network, no sound.
 export class DemoRealtimeSocket{
   constructor(){
-    this.readyState=0;this.listeners={};this.heard=false;this.answered=false;
+    this.readyState=0;this.listeners={};this.heard=false;this.answered=false;this.transcribe=false;
     setTimeout(()=>{this.readyState=1;this.fire('open',{});},10);
   }
   addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
@@ -57,12 +57,13 @@ export class DemoRealtimeSocket{
   push(msg,wait=0){setTimeout(()=>{if(this.readyState===1)this.fire('message',{data:JSON.stringify(msg)});},wait);}
   send(text){
     const msg=JSON.parse(text);
-    if(msg.type==='session.update')this.push({type:'session.updated'});
+    // The words come from the server only when session.update asks for a transcription model (Whisper on this PC: they come from the demo microphone).
+    if(msg.type==='session.update'){this.transcribe=Boolean(msg.session?.audio?.input?.transcription);this.push({type:'session.updated'});}
     else if(msg.type==='input_audio_buffer.append'&&!this.heard){
       this.heard=true;
       this.push({type:'input_audio_buffer.speech_started'},50);
       this.push({type:'input_audio_buffer.speech_stopped'},250);
-      this.push({type:'conversation.item.input_audio_transcription.completed',transcript:'Show me the files in the sample folder.'},300);
+      if(this.transcribe)this.push({type:'conversation.item.input_audio_transcription.completed',transcript:'Show me the files in the sample folder.'},300);
       this.push({type:'response.created'},320);
       this.push({type:'response.output_item.done',response_id:'resp_demo1',item:{type:'function_call',status:'completed',name:'powershell',call_id:'call_'+randomUUID().slice(0,12),arguments:JSON.stringify({command:'Get-ChildItem -Name'})}},340);
       this.push({type:'response.done',response:{status:'completed',usage:{input_tokens:20,output_tokens:6}}},360);
@@ -202,11 +203,13 @@ export function demoAdapter(){
     cancel(){speaking?.abort();},close(){speaking?.abort();}
   };
   // #19 Live: the microphone gives a few silent frames, then waits for the end. Playback is silent. Same shapes as Voice.capture and Speaker.
+  // With `words` (Whisper on this PC) a fake Whisper writes the phrase 500 ms later, after the demo server's first turn-done (the reply waits for it).
   voice.mute=()=>{};
-  voice.capture=async({signal,onReady,onFrame,onStatus})=>{
+  voice.capture=async({signal,onReady,onFrame,onStatus,words})=>{
     onStatus?.({status:'starting'});
     await sleep(100,undefined,{signal});onReady?.(Date.now()+1200000);
-    await sleep(200,undefined,{signal});onFrame?.(Buffer.alloc(3200));
+    await sleep(200,undefined,{signal});words?.onBusy(true);onFrame?.(Buffer.alloc(3200));
+    if(words){await sleep(500,undefined,{signal}).catch(()=>{});if(!signal.aborted){words.onBusy(false);words.onText('Show me the files in the sample folder.');}}
     await sleep(1200000,undefined,{signal}).catch(()=>{});
   };
   const speaker={async open(){return {startMs:0};},write(){},mark(){},clear(){return Promise.resolve({playedMs:0,itemPlayed:0,itemId:null});},get playing(){return false;},onIdle(){return ()=>{};},close(){}};

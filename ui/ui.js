@@ -35,10 +35,11 @@ let voiceModeRequested;
 let handsfreeDisclosed = false;
 let liveDisclosed = false;
 let liveSignature = '';
-const liveOther = {voice: false, transcribe: false};
-// The list and Other… box of the Live voice and transcription choices; the transcription model is OpenAI Realtime only. The Live voice model has no Other… (only added models).
-const LIVE_IDS = {voice: ['liveVoice','liveVoiceOther'], transcribe: ['liveTranscribe','liveTranscribeOther']};
-const LIVE_TRANSCRIBE = ['gpt-4o-mini-transcribe','gpt-4o-transcribe'];
+const liveOther = {voice: false};
+// The list and Other… box of the Live voice. The Live voice model and the transcription model have no Other… (only added models).
+const LIVE_IDS = {voice: ['liveVoice','liveVoiceOther']};
+// The realtime transcription choice "Whisper on this PC" (LIVE_WHISPER in app/live.mjs).
+const LIVE_WHISPER = 'whisper:local';
 const liveAutoTried = new Set();
 const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on', live:'Live on'};
 let lastNotice = '';
@@ -3075,7 +3076,7 @@ $('cancelLive').onclick = () => panel.close();
 const LIVE_ECHO_HELP = $('liveEchoHelp').textContent;
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends,o.modelOff,o.modelMissing,o.backendOff,o.transcribeOff]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.backend,o.backends,o.modelOff,o.modelMissing,o.backendOff,o.transcribeChosen,o.transcribeModels,o.transcribeOffModels]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model. There is no Other…:
@@ -3100,13 +3101,17 @@ function renderLive() {
   else if (chosen) {
     liveChoice('voice',chosen.voices,chosen.voice);
     const realtime = chosen.format === 'realtime';
-    // The server default (main): the first added model on the same server whose name has "transcribe" (Azure deployment), else gpt-4o-mini-transcribe; models that are off are skipped.
-    // Off models are never shown here either. A saved one that is off, or none on, selects an empty choice: Live refuses to start, or runs without writing your words.
-    const transcribeDefault = chosen.transcribeDefault, transcribe = chosen.transcribe, transcribeOn = name => modelOn(chosen.id + '/' + name);
-    const transcribeEmpty = chosen.transcribeOff ? 'Choose a transcription model' : !transcribe ? 'No transcription model is on' : '';
+    // Transcription (realtime only; main decides `transcribe`): the speech-to-text models of the same server that are on, then Whisper on this PC. No Other…,
+    // off models are never listed. Whisper used without being chosen (none on, or the saved model is off, removed or not speech-to-text) is selected, and the hint says why.
+    const whisper = chosen.transcribe === LIVE_WHISPER, hint = realtime && whisper && chosen.transcribeChosen !== LIVE_WHISPER ? transcribeHint(chosen) : '';
     show('liveTranscribeRow',realtime);
-    if (realtime) liveChoice('transcribe',[...new Set([transcribeDefault,...LIVE_TRANSCRIBE])].filter(name => name && transcribeOn(name)),transcribe || '',name => name === transcribeDefault ? name + ' (default)' : name,transcribeEmpty);
-    const transcription = chosen.transcribeOff ? 'Transcription model ' + chosen.transcribeOff + ' is off, so Live cannot start. Switch it on or choose another' : transcribe ? 'Transcription: ' + transcribe : 'No transcription model is on, so your words are not written in the chat';
+    if (realtime) {
+      $('liveTranscribe').replaceChildren(...(chosen.transcribeModels || []).map(name => new Option(name,name)),new Option('Whisper on this PC',LIVE_WHISPER));
+      $('liveTranscribe').value = chosen.transcribe || LIVE_WHISPER;
+    }
+    setText('liveTranscribeHint',hint);
+    show('liveTranscribeHint',Boolean(hint));
+    const transcription = 'Transcription: ' + (whisper ? 'Whisper on this PC' : chosen.transcribe);
     show('liveBackendRow',chosen.format === 'gpt-live');
     // Tool model: only Responses models that are on. A saved one that is off is not used: Live talks only and says why.
     const tools = chosen.backendOff ? 'Talk only. Tool model ' + chosen.backendOff + ' is off. Switch it on or choose another' : chosen.backend ? 'Tool model: ' + chosen.backend : 'Talk only';
@@ -3116,17 +3121,23 @@ function renderLive() {
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveModelSelect','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveModelSelect','liveVoice','liveVoiceOther','liveTranscribe','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
   if (fullDuplex) $('liveEcho').disabled = true;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
-// A voice or transcription list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
-// `empty` (a saved model that is off, or none on): an empty first choice with this text is selected instead; the off name is not shown under Other.
-function liveChoice(kind, names, current, label = name => name, empty = '') {
+// Why Whisper on this PC writes the words although it was not chosen: off speech-to-text models of the server, none at all, or a saved one that is gone.
+function transcribeHint(o) {
+  const off = o.transcribeOffModels || [], either = names => names.length < 3 ? names.join(' or ') : names.slice(0,-1).join(', ') + ' or ' + names.at(-1);
+  if (off.length) return 'Switch on ' + either(off) + ' under Models & servers to use the server.';
+  if (!(o.transcribeModels || []).length) return 'Add a speech-to-text model (for example gpt-4o-transcribe) under Models & servers to use the server.';
+  return 'Transcription model ' + o.transcribeChosen + ' is not available, so Whisper on this PC is used. Choose a server model above to use the server.';
+}
+// The voice list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
+function liveChoice(kind, names, current) {
   const select = $(LIVE_IDS[kind][0]), text = $(LIVE_IDS[kind][1]);
-  const other = liveOther[kind] || (!empty && !names.includes(current));
-  select.replaceChildren(...(empty ? [new Option(empty,'')] : []),...names.map(name => new Option(label(name),name)),new Option('Other…','\u0000other'));
-  select.value = other ? '\u0000other' : empty ? '' : current;
+  const other = liveOther[kind] || !names.includes(current);
+  select.replaceChildren(...names.map(name => new Option(name,name)),new Option('Other…','\u0000other'));
+  select.value = other ? '\u0000other' : current;
   text.value = other ? current : '';
   show(text.id,other);
 }
@@ -3154,8 +3165,7 @@ $('liveModelSelect').onchange = () => {
 };
 $('liveVoice').onchange = () => liveSelect('voice');
 $('liveVoiceOther').onchange = () => liveText('voice');
-$('liveTranscribe').onchange = () => liveSelect('transcribe');
-$('liveTranscribeOther').onchange = () => liveText('transcribe');
+$('liveTranscribe').onchange = () => saveLive({transcribe: $('liveTranscribe').value});
 $('liveBackend').onchange = () => saveLive({backend: $('liveBackend').value || null});
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
 $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});
@@ -3168,7 +3178,7 @@ function renderRoles() {
   const onModels = state.models.filter(m => modelOn(m.id));
   const chips = [!chatReady ? ['⚠ Chat: not ready', 'warn'] : onModels.length ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: no chat model is on', 'warn'],
     stt === 'whisper' ? ['✓ Speech-to-text: on this PC (base)', 'ok'] : stt === TURBO_STT ? (turboModel()?.state === 'installed' ? ['✓ Speech-to-text: on this PC (turbo)', 'ok'] : ['⚠ Speech-to-text: turbo not downloaded, base is used', 'warn']) : !server ? ['⚠ Speech-to-text: model not available', 'warn'] : modelOn(stt) ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: ' + server.label + ' is off', 'warn'],
-    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: model ' + live.model + ' is off', 'warn'] : live.modelMissing ? ['⚠ Live: model ' + live.model + ' is not added', 'warn'] : live.transcribeOff ? ['⚠ Live: transcription model ' + live.transcribeOff + ' is off', 'warn'] : live.backendOff ? ['⚠ Live: Tool model ' + live.backendOff + ' is off, talk only', 'warn'] : live.format === 'realtime' && !live.transcribe ? ['⚠ Live: no transcription model is on', 'warn'] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
+    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: model ' + live.model + ' is off', 'warn'] : live.modelMissing ? ['⚠ Live: model ' + live.model + ' is not added', 'warn'] : live.backendOff ? ['⚠ Live: Tool model ' + live.backendOff + ' is off, talk only', 'warn'] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
   const items = onModels.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
   const signature = JSON.stringify([chips, items, state.model]);
   if (signature !== rolesSignature) {

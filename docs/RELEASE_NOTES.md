@@ -10,7 +10,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Choose the models of each server, add one model by its URL, and test models with **Check**.
 - The model picker has search, server groups, a Recent list and keyboard support.
 - Every model has a type: Chat, Live voice or Speech-to-text. The new **Use models for** page says which model does which job.
-- **Use this model**: switch a chat, Live voice or speech-to-text model off, and it is used nowhere (model button, workers, Use models for). If your chat model is off, the chat moves to the first model that is on and tells you. A speech-to-text, Live voice or transcription model that is off is never shown: its list is empty and a warning tells you to switch it on or choose another one. Text-to-speech models are not supported and cannot be added.
+- **Use this model**: switch a chat, Live voice or speech-to-text model off, and it is used nowhere (model button, workers, Use models for). If your chat model is off, the chat moves to the first model that is on and tells you. A speech-to-text or Live voice model that is off is never shown: its list is empty and a warning tells you to switch it on or choose another one. A Live transcription model that is off is not used: Whisper on this PC writes your words, and a line tells you what to switch on. Text-to-speech models are not supported and cannot be added.
 - Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
 - Model settings has **Save** and **Save and close**.
 
@@ -24,6 +24,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Live voice: talk with a realtime model (OpenAI Realtime, Azure realtime, Azure gpt-live-1, Google Gemini Live). It can run the same guarded desktop tools.
 - The **Live voice model** list shows only Live models that you added under Models & servers and that are on (Google Gemini Live needs no model row). It has no **Other…** any more. A model typed there earlier that is not added is not shown: the list is empty, a warning says it is not added, and Live does not start until you add it or choose another one.
 - The speech-to-text help says that Live does not use it: Live sends your audio to the Live voice model.
+- Live **Transcription model** (OpenAI Realtime): the list has the speech-to-text models of the same server that are on, and **Whisper on this PC**. No fixed names and no **Other…** any more. With Whisper on this PC your words are written on this computer and nothing extra is sent; the reply waits a moment so your words come first in the chat.
 - gpt-live: your words stay on one line until you are quiet, replies end when the transcript is quiet, and the headset echo mode is always used.
 - Optional spoken Hands-free replies with a Windows voice.
 - A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.

@@ -217,9 +217,9 @@
                   </div>
                   <div id="liveTranscribeRow" class="field" hidden>
                     <label for="liveTranscribe">Transcription model</label>
-                    <select id="liveTranscribe" aria-describedby="liveTranscribeHelp"></select>
-                    <input id="liveTranscribeOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other transcription model name" aria-describedby="liveTranscribeHelp" autocomplete="off" spellcheck="false" hidden>
-                    <p id="liveTranscribeHelp">Writes what you say as text in the chat. The default is gpt-4o-mini-transcribe. For Azure, type the deployment name of your transcription model.</p>
+                    <select id="liveTranscribe" aria-describedby="liveTranscribeHelp liveTranscribeHint"></select>
+                    <p id="liveTranscribeHint" role="status" hidden></p>
+                    <p id="liveTranscribeHelp">Writes what you say as text in the chat. With a model on the server, the server writes your words. With Whisper on this PC, your words are written on this computer and nothing extra is sent.</p>
                   </div>
                   <div id="liveBackendRow" class="field" hidden>
                     <label for="liveBackend">Tool model</label>

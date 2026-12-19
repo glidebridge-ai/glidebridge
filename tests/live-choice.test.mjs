@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createLive,LIVE_FORMATS,OPENAI_VOICES,GEMINI_VOICES} from '../app/live.mjs';
+import {createLive,LIVE_FORMATS,LIVE_WHISPER,OPENAI_VOICES,GEMINI_VOICES} from '../app/live.mjs';
 import {ProviderSettings} from '../app/providers/settings.mjs';
 import {demoSafeStorage,demoLive} from '../app/demo.mjs';
 import {Assistant} from '../app/engine.mjs';
@@ -80,49 +80,56 @@ test('a typed model that is not added is refused, even on OpenAI; a saved one (t
   assert.equal(live.setOptions('gm',{model:'gemini-live-1'}).model,'gemini-live-1');
   assert.throws(()=>live.setOptions('gm',{model:'gemini-other'}),/not an added Live model/);
 });
-test('setOptions saves a realtime transcription model; another format refuses it and a format change drops it',async t=>{
+test('realtime transcription: the choices are the speech-to-text models of the same server and Whisper on this PC; other names are refused; a format change drops it',async t=>{
   const {settings,file,live}=rig(t);
-  settings.save({...azure,models:{...azure.models,'live-dep':{format:'gpt-live'}}});settings.setKey('az',KEY);
+  settings.save({...azure,models:{...azure.models,'my-transcribe-dep':{},'live-dep':{format:'gpt-live'}}});settings.setKey('az',KEY);
   const saved=()=>JSON.parse(readFileSync(file,'utf8')).providers[0].options.live;
-  assert.equal(live.setOptions('az',{model:'rt-prod'}).transcribe,'gpt-4o-mini-transcribe');
+  const v=live.setOptions('az',{model:'rt-prod'});
+  assert.deepEqual([v.transcribe,v.transcribeChosen,v.transcribeModels,v.transcribeOffModels],['my-transcribe-dep',undefined,['my-transcribe-dep'],[]]);
+  assert.equal(live.setOptions('az',{transcribe:LIVE_WHISPER}).transcribe,LIVE_WHISPER);
+  assert.deepEqual(saved(),{model:'rt-prod',transcribe:LIVE_WHISPER});
   assert.equal(live.setOptions('az',{transcribe:'my-transcribe-dep'}).transcribe,'my-transcribe-dep');
-  assert.equal(live.list()[0].transcribe,'my-transcribe-dep');
-  assert.deepEqual(saved(),{model:'rt-prod',transcribe:'my-transcribe-dep'});
+  for(const name of ['gpt-4o-transcribe','gpt-5-chat','rt-prod'])assert.throws(()=>live.setOptions('az',{transcribe:name}),/not a speech-to-text model of this server/,name+' is not a speech-to-text model of this server');
   assert.throws(()=>live.setOptions('az',{transcribe:'two words'}),/transcription model/);
-  // the saved name is sent in session.update
+  assert.equal(saved().transcribe,'my-transcribe-dep');
+  // the saved server model is sent in session.update
   const a=live.adapter('az'),p=a.connect({model:a.info.model,voice:a.info.voice,transcribe:a.info.transcribe,instructions:'I',tools:[],onEvent:()=>{}});
   const ws=FakeSocket.last;ws.readyState=1;ws.fire('open',{});ws.fire('message',{data:JSON.stringify({type:'session.updated'})});
   await p;
   assert.deepEqual(ws.sent[0].session.audio.input.transcription,{model:'my-transcribe-dep'});
-  // gpt-live has no transcription model: the change drops it, and setting one is refused
+  // gpt-live writes the words on the server: the change drops the choice, and setting one is refused
   const g=live.setOptions('az',{model:'live-dep'});
-  assert.deepEqual([g.format,g.transcribe,saved().transcribe],['gpt-live',undefined,undefined]);
-  assert.throws(()=>live.setOptions('az',{transcribe:'gpt-4o-transcribe'}),/Only OpenAI Realtime/);
-  // the same change may choose the format and the transcription model; null goes back to the default
-  assert.equal(live.setOptions('az',{model:'rt-prod',transcribe:'gpt-4o-transcribe'}).transcribe,'gpt-4o-transcribe');
-  assert.equal(live.setOptions('az',{transcribe:null}).transcribe,'gpt-4o-mini-transcribe');
+  assert.deepEqual([g.format,g.transcribe,g.transcribeModels,saved().transcribe],['gpt-live',undefined,undefined,undefined]);
+  assert.throws(()=>live.setOptions('az',{transcribe:LIVE_WHISPER}),/Only OpenAI Realtime/);
+  // the same change may choose the format and Whisper; null goes back to the default
+  assert.equal(live.setOptions('az',{model:'rt-prod',transcribe:LIVE_WHISPER}).transcribe,LIVE_WHISPER);
+  assert.equal(live.setOptions('az',{transcribe:null}).transcribe,'my-transcribe-dep');
   assert.deepEqual(saved(),{model:'rt-prod'});
 });
-test('the default transcription model is an added (not hidden) model of the same server whose name has "transcribe", else gpt-4o-mini-transcribe',async t=>{
-  const {settings,file,live}=rig(t);
-  settings.save({...azure,models:{...azure.models,'old-transcribe':{hidden:true},'My-Transcribe':{},'live-dep':{format:'gpt-live'}}});settings.setKey('az',KEY);
-  const [v]=live.list();
-  assert.deepEqual([v.format,v.transcribe,v.transcribeDefault],['realtime','My-Transcribe','My-Transcribe']);
-  // the default is what session.update sends when nothing is chosen
-  const a=live.adapter('az'),p=a.connect({model:a.info.model,voice:a.info.voice,transcribe:a.info.transcribe,instructions:'I',tools:[],onEvent:()=>{}});
+test('realtime transcription: nothing saved uses the first speech-to-text model that is on, else Whisper; a saved one that is off, removed or not speech-to-text is never used (Whisper is)',async t=>{
+  const {settings,live}=rig(t);
+  settings.save({...azure,models:{...azure.models,'old-transcribe':{hidden:true},'tr-a-transcribe':{},'tr-b-transcribe':{}}});settings.setKey('az',KEY);
+  const pick=v=>[v.transcribe,v.transcribeChosen,v.transcribeModels,v.transcribeOffModels];
+  assert.deepEqual(pick(live.list()[0]),['tr-a-transcribe',undefined,['tr-a-transcribe','tr-b-transcribe'],[]],'a hidden (removed) model is not a choice');
+  assert.deepEqual(pick(live.list(id=>id==='az/tr-a-transcribe')[0]),['tr-b-transcribe',undefined,['tr-b-transcribe'],['tr-a-transcribe']]);
+  const allOff=id=>['az/tr-a-transcribe','az/tr-b-transcribe'].includes(id);
+  assert.deepEqual(pick(live.list(allOff)[0]),[LIVE_WHISPER,undefined,[],['tr-a-transcribe','tr-b-transcribe']],'every one off: Whisper on this PC');
+  // Whisper on this PC: session.update has no transcription (the session passes no name)
+  const a=live.adapter('az'),p=a.connect({model:a.info.model,voice:a.info.voice,instructions:'I',tools:[],onEvent:()=>{}});
   const ws=FakeSocket.last;ws.readyState=1;ws.fire('open',{});ws.fire('message',{data:JSON.stringify({type:'session.updated'})});
   await p;
-  assert.deepEqual(ws.sent[0].session.audio.input.transcription,{model:'My-Transcribe'});
-  assert.equal(live.setOptions('az',{transcribe:'gpt-4o-transcribe'}).transcribe,'gpt-4o-transcribe');
-  const back=live.setOptions('az',{transcribe:null});
-  assert.deepEqual([back.transcribe,back.transcribeDefault],['My-Transcribe','My-Transcribe']);
-  assert.equal(JSON.parse(readFileSync(file,'utf8')).providers[0].options?.live?.transcribe,undefined,'the default is not saved');
-  // gpt-live has no transcription model and no default
-  const g=live.setOptions('az',{model:'live-dep'});
-  assert.deepEqual([g.transcribe,g.transcribeDefault],[undefined,undefined]);
-  // a server without such a model keeps the format default
-  settings.save({...azure});
-  assert.deepEqual([live.list()[0].transcribe,live.list()[0].transcribeDefault],['gpt-4o-mini-transcribe','gpt-4o-mini-transcribe']);
+  assert.equal(ws.sent[0].session.audio.input.transcription,undefined);
+  // saved and off: Whisper, never another server model
+  live.setOptions('az',{transcribe:'tr-b-transcribe'});
+  assert.deepEqual(pick(live.list(id=>id==='az/tr-b-transcribe')[0]),[LIVE_WHISPER,'tr-b-transcribe',['tr-a-transcribe'],['tr-b-transcribe']]);
+  // saved and removed (hidden), or saved and not speech-to-text
+  settings.save({...azure,models:{...azure.models,'tr-b-transcribe':{hidden:true}},options:{live:{transcribe:'tr-b-transcribe'}}});
+  assert.deepEqual(pick(live.list()[0]),[LIVE_WHISPER,'tr-b-transcribe',[],[]]);
+  settings.save({...azure,options:{live:{transcribe:'gpt-5-chat'}}});
+  assert.deepEqual(pick(live.list()[0]),[LIVE_WHISPER,'gpt-5-chat',[],[]]);
+  // gpt-live has no transcription choice
+  settings.save({...azure,models:{...azure.models,'live-dep':{format:'gpt-live'},'tr-a-transcribe':{}},options:{live:{model:'live-dep'}}});
+  assert.deepEqual(pick(live.list()[0]),[undefined,undefined,undefined,undefined]);
 });
 test('Azure realtime: the socket address and the api-key header come from the resource; the key is not in the address',async t=>{
   const {settings,live}=rig(t);
@@ -142,20 +149,7 @@ test('Azure realtime Check opens a session without audio and closes it; the key 
   assert.deepEqual(await p,{code:'works'});
   assert.deepEqual(ws.sent.map(m=>m.type),['session.update']);assert.equal(ws.opts.headers['api-key'],KEY);
 });
-test('Use this model: a transcription model that is off is never the default; a saved one that is off is not used',t=>{
-  const {settings,live}=rig(t);
-  settings.save({...azure,models:{...azure.models,'tr-a-transcribe':{},'tr-b-transcribe':{}}});settings.setKey('az',KEY);
-  live.setOptions('az',{model:'rt-prod'});
-  assert.equal(live.list()[0].transcribeDefault,'tr-a-transcribe');
-  let v=live.list(id=>id==='az/tr-a-transcribe')[0];
-  assert.deepEqual([v.transcribeDefault,v.transcribe,v.transcribeOff],['tr-b-transcribe','tr-b-transcribe',undefined]);
-  v=live.list(id=>['az/tr-a-transcribe','az/tr-b-transcribe','az/gpt-4o-mini-transcribe'].includes(id))[0];
-  assert.deepEqual([v.transcribeDefault,v.transcribe],[undefined,undefined],'every one off: no default, nothing is sent');
-  live.setOptions('az',{transcribe:'tr-b-transcribe'});
-  v=live.list(id=>id==='az/tr-b-transcribe')[0];
-  assert.deepEqual([v.transcribe,v.transcribeOff,v.transcribeDefault],[undefined,'tr-b-transcribe','tr-a-transcribe']);
-});
-test('engine: an off transcription model is refused in setLive and at start; with none on, Live starts and says your words are not written',async t=>{
+test('engine: setLive takes Whisper on this PC or a speech-to-text model of the server that is on; a saved one that is off starts with Whisper and a note',async t=>{
   const root=mkdtempSync(join(tmpdir(),'glide-live-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const {settings}=rig(t);
   settings.save(demoLive);settings.setKey('demo-live','demo-live-key-0000');
@@ -163,16 +157,27 @@ test('engine: an off transcription model is refused in setLive and at start; wit
   const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,
     live:createLive({settings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true})});
   await a.connect();t.after(()=>a.stop({quiet:true}));
-  a.setLive({provider:'demo-live'});a.setLive({transcribe:'gpt-4o-transcribe'});
+  a.setLive({provider:'demo-live'});
+  a.setLive({transcribe:'gpt-4o-transcribe'});
   a.setPicker({models:['demo-live/gpt-4o-transcribe']});
-  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeOff],[undefined,'gpt-4o-transcribe']);
+  const o=a.state.liveOptions[0];
+  assert.deepEqual([o.transcribe,o.transcribeChosen,o.transcribeModels,o.transcribeOffModels],[LIVE_WHISPER,'gpt-4o-transcribe',['gpt-4o-mini-transcribe'],['gpt-4o-transcribe']]);
   assert.throws(()=>a.setLive({transcribe:'gpt-4o-transcribe'}),/transcription model is off/);
-  assert.throws(()=>a.microphone('live'),/transcription model gpt-4o-transcribe is off/);assert.equal(a.live,null);
-  a.setLive({transcribe:''});a.setPicker({models:['demo-live/gpt-4o-mini-transcribe']});
-  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeOff],[undefined,undefined]);
+  assert.throws(()=>a.setLive({transcribe:'whisper-typed'}),/not a speech-to-text model of this server/);
   a.microphone('live');
-  assert.equal(a.live.transcribe,undefined,'no off transcription model is sent');
-  assert.equal(a.state.notice,'No transcription model is on, so Live does not write your words in the chat.');
+  assert.equal(a.live.transcribe,undefined,'Whisper on this PC: no transcription request');
+  assert.equal(a.live.words.model,null,'Whisper base (Speech-to-text is not turbo)');assert.equal(typeof a.live.words.culture,'string');
+  assert.equal(a.state.notice,'Transcription model gpt-4o-transcribe is not on, so Whisper on this PC writes your words.');
+  a.microphone('off');
+  // an on server model: sent by name, Whisper is not used
+  a.setLive({transcribe:'gpt-4o-mini-transcribe'});
+  a.microphone('live');
+  assert.deepEqual([a.live.transcribe,a.live.words],['gpt-4o-mini-transcribe',null]);
+  a.microphone('off');
+  // Whisper chosen: no note
+  a.setLive({transcribe:LIVE_WHISPER});a.state.notice=null;
+  a.microphone('live');
+  assert.deepEqual([a.live.transcribe,a.live.words.model,a.state.notice],[undefined,null,null]);
   a.stop({quiet:true});
 });
 test('engine: setLive changes the model and voice of the chosen provider only while the microphone is off; a bad name is refused',async t=>{
@@ -193,9 +198,11 @@ test('engine: setLive changes the model and voice of the chosen provider only wh
   assert.equal(a.state.liveOptions[0].voice,'cedar');
   a.setLive({provider:'demo-live',model:'gpt-realtime-mini'});
   assert.equal(a.state.liveOptions[0].model,'gpt-realtime-mini');
-  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeDefault],['gpt-4o-mini-transcribe','gpt-4o-mini-transcribe']);
+  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeModels],['gpt-4o-mini-transcribe',['gpt-4o-mini-transcribe','gpt-4o-transcribe']]);
   a.setLive({transcribe:'gpt-4o-transcribe'});
   assert.equal(a.state.liveOptions[0].transcribe,'gpt-4o-transcribe');
+  a.setLive({transcribe:LIVE_WHISPER});
+  assert.equal(a.state.liveOptions[0].transcribe,LIVE_WHISPER);
   assert.throws(()=>a.setLive({transcribe:'two words'}),/transcription model/);
   assert.throws(()=>a.setLive({model:'gpt-realtime-typed'}),/not an added Live model/);
   assert.equal(a.state.liveOptions[0].model,'gpt-realtime-mini');

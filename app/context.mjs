@@ -24,7 +24,8 @@ export function toInput(record,{toolNames=null,allowPaths=false,currentCalls=nul
         e.via==='voice'?'[Glidebridge: hands-free answer the user said as an option number or name; matched on this PC from unreviewed speech.]\n':
         '[Glidebridge: unreviewed hands-free voice transcription; words may be mistaken.]\n'):
         e.origin==='reviewed-dictation'?'[Glidebridge: user-reviewed dictation.]\n':
-        e.role==='user'&&e.origin==='live'?'[Glidebridge: Live voice transcript from a cloud voice model; words may be mistaken.]\n':'';
+        e.role==='user'&&e.origin==='live'?(e.via==='whisper'?'[Glidebridge: Live voice transcript written on this PC by Whisper; words may be mistaken.]\n':
+        '[Glidebridge: Live voice transcript from a cloud voice model; words may be mistaken.]\n'):'';
       input.push({role:e.role,content:source+e.text});
       if(e.role==='user'&&Array.isArray(e.attachments))
         input.push(untrusted('attachment references (local until user authorizes reading)',e.attachments.map(({id,name,bytes,kind,path})=>

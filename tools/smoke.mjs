@@ -679,12 +679,17 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(await run('[...document.querySelectorAll("#liveModelSelect option")].map(o=>o.textContent).join("|")'),'gpt-realtime-2.1 · Demo Live (offline) (turn-based)','only added Live models; no Other…');
   assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
   // The transcription model shows for OpenAI Realtime only (the demo has no gpt-live or Gemini server, so the hidden case is a unit test).
-  assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
-    '[false,"gpt-4o-mini-transcribe","gpt-4o-mini-transcribe (default),gpt-4o-transcribe,Other…",true,true]');
+  // Point 7: the list is the speech-to-text models of the same server that are on, then Whisper on this PC (no fixed names, no Other…); nothing saved = the first one.
+  assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther"),document.querySelector("#liveTranscribeHint").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
+    '[false,"gpt-4o-mini-transcribe","gpt-4o-mini-transcribe,gpt-4o-transcribe,Whisper on this PC",null,true,true]');
   await run('(()=>{const s=document.querySelector("#liveTranscribe");s.value="gpt-4o-transcribe";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].transcribe==='gpt-4o-transcribe','Live transcription model saved');
   // Live choices draw only while Preferences is open, so draw them by hand here.
   await until(()=>run('(renderLive(),document.querySelector("#liveTranscribe").value==="gpt-4o-transcribe"&&document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-transcribe"))'),'Live transcription model shown');
+  // Whisper on this PC stays chosen, so the Live run below writes the words with the demo's local Whisper (the demo server then sends no transcript).
+  await run('(()=>{const s=document.querySelector("#liveTranscribe");s.value="whisper:local";s.dispatchEvent(new Event("change"));})()');
+  await until(()=>agent.state.liveOptions[0].transcribe==='whisper:local','Whisper on this PC saved');
+  await until(()=>run('(renderLive(),document.querySelector("#liveTranscribe").value==="whisper:local"&&document.querySelector("#liveTranscribeHint").hidden&&document.querySelector("#liveModel").textContent.includes("Transcription: Whisper on this PC"))'),'Whisper on this PC shown');
   await run('(()=>{const s=document.querySelector("#liveVoice");s.value="cedar";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].voice==='cedar','Live voice saved');
   await until(()=>run('document.querySelector("#liveVoice").value==="cedar"'),'Live voice shown');

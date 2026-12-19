@@ -177,6 +177,14 @@ export function segmenter({ onAudio, onSpeech, onUtterance, onTooShort = () => {
     }
   }
   consume.clear=()=>{wipe(before);wipe(active);before=[];active=[]}
+  // Ends the phrase being heard now (Live with Whisper on this PC: the app starts to speak, so the user's turn is over): a valid phrase goes to onUtterance.
+  consume.flush=()=>{
+    wipe(before);before=[]
+    if(!active.length)return
+    const pcm=valid()?Buffer.concat(active):null
+    wipe(active);active=[];quiet=0;softLimit=null
+    if(pcm)onUtterance(pcm);else onTooShort()
+  }
   return consume
 }
 
@@ -326,9 +334,10 @@ export class Voice {
       if (signal.aborted) abort()
     })
   }
-  // Live mode (#19): raw 16 kHz mono PCM16 frames of 3200 bytes, no segmenter, no Whisper, no speech server. Same child, same single-microphone
+  // Live mode (#19): raw 16 kHz mono PCM16 frames of 3200 bytes, no speech server. Same child, same single-microphone
   // lock, same mute gate and tail, same 'expired' end as start(). Each frame is zeroed after onFrame returns. Resolves the end reason.
-  async capture({ signal, onReady = () => {}, onFrame, onStatus = () => {}, duration }) {
+  // `words` (realtime with Whisper on this PC): the same frames also go to liveWords (after the mute gate, so muted frames never reach Whisper).
+  async capture({ signal, onReady = () => {}, onFrame, onStatus = () => {}, duration, words = null }) {
     if (signal.aborted) return
     if (this.active && !this.active.aborted) throw Error('Microphone already active.')
     this.active = signal
@@ -340,11 +349,13 @@ export class Voice {
     const host = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const env = { ...windowsEnv, TEMP:process.env.TEMP, TMP:process.env.TMP }
     const limit = Math.max(1, Math.min(VOICE_LIMIT_MS, duration ?? this.duration))
+    const heard = words ? this.liveWords({ ...words, signal: local.signal }) : null
     try {
       onStatus({ status: 'starting' })
       const reason = await this.openMic({ host, env, signal, local, duration: limit, setup: () => ({
-        onFrame: frame => { try { const rms = level(frame); onStatus({ status: 'audio', level: rms < 35 ? 0 : Math.min(100, Math.round(20 * Math.log10(rms / 35))) }); onFrame(frame) } finally { frame.fill(0) } },
-        onGate: () => onStatus({ status: 'audio', level: 0 }),
+        onFrame: frame => { try { const rms = level(frame); onStatus({ status: 'audio', level: rms < 35 ? 0 : Math.min(100, Math.round(20 * Math.log10(rms / 35))) }); onFrame(frame); heard?.frame(frame) } finally { frame.fill(0) } },
+        onGate: () => { heard?.gate(); onStatus({ status: 'audio', level: 0 }) },
+        onStop: () => heard?.stop(),
         onReady: at => { onStatus({ status: 'waiting', expiresAt: at }); onReady(at) }
       }) })
       if (!signal.aborted) onStatus({ status: 'stopped', code: reason })
@@ -357,6 +368,64 @@ export class Voice {
       signal.removeEventListener('abort',cancel)
       local.abort()
       if (this.active === signal) this.active = null
+    }
+  }
+  // Live with Whisper on this PC: a local segmenter + Whisper decoder (resident, else the CLI, as in start()) over copies of the Live frames. Nothing is sent.
+  // A Whisper failure never stops the microphone or Live: onFailure(error) is called once (codes model, cpu, runtime, language, queue-full, helper) and
+  // Whisper stops. onBusy(true|false): a phrase is being heard or written. `model`: the verified turbo path or a promise of it (null = base).
+  // The gate (the app speaks) ends the phrase being heard: it is written, not dropped. Returns {frame, gate, stop}.
+  liveWords({ signal, culture = 'auto', model = null, onText = () => {}, onBusy = () => {}, onFailure = () => {} }) {
+    const local = new AbortController(), cancel = () => local.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    const host = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const env = { ...windowsEnv, TEMP:process.env.TEMP, TMP:process.env.TMP }
+    const cwd = dirname(this.executable), strategy = SPEECH_TUNING.strategy, threads = speechThreads(SPEECH_TUNING.threads, this.cores)
+    let dead = false, busy = false, worker = null, modelPath = this.model, jobs = null, consume = null
+    const update = () => { const now = !dead && !!jobs && (jobs.speaking || jobs.depth > 0); if (now !== busy) { busy = now; onBusy(now) } }
+    const fail = error => {
+      if (dead || local.signal.aborted) return
+      dead = true
+      local.abort()
+      consume?.clear()
+      update()
+      onFailure(Object.assign(new Error('Whisper on this PC stopped.'), { code: ['model','cpu','runtime','language','queue-full'].includes(error?.code) ? error.code : 'helper' }))
+    }
+    const ready = (async () => {
+      if (!LANG.includes(culture)) throw failure('language')
+      const path = await model
+      const turbo = typeof path === 'string' && basename(path) === TURBO.file
+      if (turbo) modelPath = path
+      try {
+        await this.verify(cwd, local.signal)
+        await Promise.all([this.executable, modelPath, this.vad].map(file => this.check(file)))
+      } catch { throw failure('model') }
+      if (!this.resident || local.signal.aborted) return
+      try {
+        worker = await this.resident({ launch:this.launch, host, source:this.decoder, cwd, culture, env, strategy, threads, model: turbo ? path : '',
+          signal: local.signal, onFailure: fail })
+      } catch (err) {
+        // As in start(): no resident decoder means the CLI, except for these two.
+        if (['runtime','cpu'].includes(err?.code)) throw failure(err.code)
+      }
+    })()
+    ready.catch(fail)
+    jobs = new SpeechQueue({ signal: local.signal, endpointMs: END * 100, onStatus: update, onFailure: fail,
+      onText: text => { if (!dead) onText(text); update() },
+      onOverflow: () => fail({ code: 'queue-full' }),
+      decode: pcm => ready.then(() => worker ? worker.decode(pcm) : this.recognize({ launch:this.launch, executable:this.executable,
+        model:modelPath, vad:this.vad, cwd, pcm, culture, strategy, threads, signal:local.signal })) })
+    consume = segmenter({ end: END, onAudio: () => {},
+      onSpeech: () => jobs.speech(),
+      onCandidate: pcm => worker ? jobs.speculate(pcm) : pcm.fill(0),
+      onResumed: () => jobs.invalidate(),
+      onTooLong: () => jobs.reject('too-long'),
+      onTooShort: () => jobs.reject(),
+      onUtterance: pcm => jobs.finalize(pcm) })
+    const guard = run => { if (dead || local.signal.aborted) return; try { run() } catch (error) { fail(error) } }
+    return {
+      frame: frame => guard(() => consume(Buffer.from(frame))),
+      gate: () => guard(() => consume.flush()),
+      stop: () => { signal.removeEventListener('abort', cancel); consume.clear(); local.abort() }
     }
   }
   // `stt` (#25): an optional speech server {transcribe(pcm,{signal,language})}. With it the phrases are sent there instead of to local Whisper; there is no local fallback, and a failure stops the microphone with the server's error.

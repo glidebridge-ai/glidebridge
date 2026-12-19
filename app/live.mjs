@@ -12,14 +12,18 @@ import {PRESETS,modelKind,viewFor} from './providers/formats.mjs';
 export const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
 export const GEMINI_VOICES=['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'];
 export const LIVE_FORMATS={
-  realtime:{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',transcribe:'gpt-4o-mini-transcribe',voices:OPENAI_VOICES,create:createOpenAiRealtime},
+  realtime:{short:'openai',route:OPENAI_ROUTE,model:'gpt-realtime-2.1',voice:'marin',voices:OPENAI_VOICES,create:createOpenAiRealtime},
   // gpt-live: the voices and the model name need a real key to confirm (U2). Tools go through a Responses backend (O1), else talk only.
-  'gpt-live':{short:'gpt-live',route:GPT_LIVE_ROUTE,model:'gpt-live-1',voice:'marin',transcribe:undefined,voices:OPENAI_VOICES,create:createGptLive},
+  'gpt-live':{short:'gpt-live',route:GPT_LIVE_ROUTE,model:'gpt-live-1',voice:'marin',voices:OPENAI_VOICES,create:createGptLive},
   // L6: the model id and the voice names need a real key to confirm.
-  'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',transcribe:undefined,voices:GEMINI_VOICES,create:createGeminiLive}
+  'gemini-live':{short:'gemini',route:GEMINI_ROUTE,model:'gemini-live-1',voice:'Puck',voices:GEMINI_VOICES,create:createGeminiLive}
 };
+// The realtime transcription choice "Whisper on this PC" (saved as `options.live.transcribe`): the user's words are written on this PC from the same
+// microphone frames (Voice.capture `words`); the server gets no transcription request. gpt-live and Gemini write the words on the server.
+export const LIVE_WHISPER='whisper:local';
 export const LIVE_LIMITS=[5,10,15];
-const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000,WIRE_TYPES=30,SOFT_CODES=10;
+// WORDS_WAIT: how long a finished reply waits for a phrase that Whisper on this PC is still writing, so the user line comes first in the chat.
+const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000,WIRE_TYPES=30,SOFT_CODES=10,WORDS_WAIT=3000;
 const WIRE_TYPE=/^[A-Za-z][\w.-]{0,63}$/;
 const REASONS={closing:'the provider is closing the session',stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
 const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',
@@ -37,8 +41,10 @@ export function liveInstructions({cwd,earlier=''}={}){
 }
 
 export class LiveSession{
-  constructor({provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,instructions:prompt,tools,echo='speakers',limitMs=10*60000,idleMs=120000}){
-    Object.assign(this,{provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,prompt,tools,echo,limitMs,idleMs});
+  // `words` {culture, model}: Whisper on this PC writes the user's words (realtime with LIVE_WHISPER; `transcribe` is then empty, so nothing is sent for it).
+  constructor({provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,instructions:prompt,tools,echo='speakers',limitMs=10*60000,idleMs=120000,words=null}){
+    Object.assign(this,{provider,adapter,voice,speaker,host,model,voiceName,transcribe,backend,prompt,tools,echo,limitMs,idleMs,words});
+    this.wordsBusy=false;this.wordsWake=null;this.wordsFailed=false;this.held=null;
     this.hard=new AbortController();this.soft=null;this.mic=new AbortController();
     this.conn=null;this.began=false;this.ended=false;this.startedAt=0;this.last=0;
     this.turns=0;this.toolCalls=0;this.bargeIns=0;this.steps=0;this.overLimit=false;
@@ -67,7 +73,8 @@ export class LiveSession{
       await new Promise((resolve,reject)=>{
         this.micRun=this.voice.capture({signal:this.mic.signal,duration:this.limitMs+5000,onReady:()=>resolve(),
           onFrame:frame=>{if(!this.ended&&this.conn){this.conn.sendAudio(frame);this.wire.frames++;this.wire.bytes+=frame.length;}},
-          onStatus:d=>{if(d?.level!==undefined){this.noteLevel(d.level);this.host.level?.(d.level);}}})
+          onStatus:d=>{if(d?.level!==undefined){this.noteLevel(d.level);this.host.level?.(d.level);}},
+          ...(this.words?{words:{...this.words,onText:text=>this.onWords(text),onBusy:busy=>this.onWordsBusy(busy),onFailure:err=>this.onWordsFailure(err)}}:{})})
           .then(reason=>{resolve();this.onMicEnd(reason);},err=>{reject(err);this.onMicEnd(null,err);});
       });
     }catch(err){this.teardown();this.diagEnd('error',CODES[err?.code]??'microphone');throw err;}
@@ -150,14 +157,39 @@ export class LiveSession{
       if(id)this.conn?.truncate({itemId:id,playedMs:r?.itemPlayed??0});
     }).catch(()=>{});
   }
+  // Whisper on this PC: a final local phrase counts like a final server transcript (user line, step reset, activity). `via` says who wrote it.
+  onWords(text){
+    const t=typeof text==='string'?text.trim():'';
+    if(this.ended||!t)return;
+    this.touch();this.steps=0;this.overLimit=false;this.host.record('user',t,{origin:'live',via:'whisper'});
+  }
+  onWordsBusy(busy){this.wordsBusy=Boolean(busy);if(!busy)this.wordsWake?.();}
+  // A Whisper failure never ends Live: the host says it once, and the session goes on without written words.
+  onWordsFailure(err){
+    if(this.ended||this.wordsFailed)return;
+    this.wordsFailed=true;this.onWordsBusy(false);
+    this.host.wordsFailed?.(err);
+  }
+  // Resolves when Whisper has no phrase in hand (heard or being written), after WORDS_WAIT at most, or at the end.
+  wordsWritten(){
+    if(!this.wordsBusy||this.ended)return Promise.resolve();
+    return new Promise(resolve=>{
+      const done=()=>{clearTimeout(timer);if(this.wordsWake===done)this.wordsWake=null;resolve();};
+      const timer=setTimeout(done,WORDS_WAIT);timer.unref?.();
+      this.wordsWake=done;
+    });
+  }
   async onTurn({status,usage}){
     if(this.ended)return;
     this.turns++;
-    const done=status==='completed',text=this.reply.trim();
+    const done=status==='completed',text=this.reply.trim(),reply=text?(done?text:text+' …(interrupted)'):'';
     this.reply='';
-    if(text)this.host.record('assistant',done?text:text+' …(interrupted)',{origin:'live'});
     if(usage)this.host.usage?.(usage);
     const calls=this.pending.splice(0);
+    // Whisper on this PC writes the words after the user stops talking, so a finished reply (and its tool calls) waits for that phrase: the user line comes
+    // first in the chat. Only a completed reply waits (an interrupted one came before the words that cut it). If Live ends while it waits, `end` records it.
+    if(done&&this.wordsBusy){this.held=reply;await this.wordsWritten();if(this.ended)return;this.held=null;}
+    if(reply)this.host.record('assistant',reply,{origin:'live'});
     if(!calls.length){if(!this.speaker.playing)this.status('listening');return;}
     this.toolCalls+=calls.length;
     // A call that did not run still uses its ID, so it can never run later.
@@ -228,6 +260,9 @@ export class LiveSession{
     this.teardown();
     try{this.host.restoreCursor?.();}catch{/* the profile marker repairs it */}
     this.diagEnd(reason,diagCode(reason,code),durationSec);
+    // A reply that was waiting for Whisper is still written, before the end note.
+    this.wordsWake?.();
+    if(this.held){this.host.record('assistant',this.held,{origin:'live'});this.held=null;}
     if(this.began){
       this.host.record('system','Live session ended: '+(code==='step-limit'?'step limit reached':REASONS[reason]??reason)+', '+clock(durationSec*1000)+'.');
       this.host.ended?.({reason,code:diagCode(reason,code),durationSec});
@@ -297,23 +332,28 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   };
   // The tools backend of an Azure gpt-live server: a Responses model of the same server. A name that is no longer one means talk only.
   const backendsOf=c=>Object.entries(c.models??{}).filter(([name,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden&&modelKind(name,'responses',m.kind)==='chat').map(([name])=>name);
-  // The default transcription model of a realtime server: an added model whose name contains `transcribe` (an Azure deployment name), else the format default.
-  // A model that is off (Use this model) is skipped; with every one off there is no default (nothing is sent, so the chat gets no text of your words).
-  const transcribeOf=(c,format,isOff=()=>false)=>format==='realtime'?[...Object.entries(c.models??{}).filter(([name,m])=>/transcribe/i.test(name)&&!m.hidden).map(([name])=>name),LIVE_FORMATS.realtime.transcribe].find(name=>!isOff(name)):undefined;
+  // The speech-to-text models of a server (type `stt` by modelKind, not hidden): its realtime transcription choices besides Whisper on this PC.
+  const sttOf=c=>Object.entries(c.models??{}).filter(([name,m])=>!m.hidden&&modelKind(name,m.format??c.defaultFormat,m.kind)==='stt').map(([name])=>name);
+  // Realtime transcription: the saved choice if it is Whisper on this PC or a speech-to-text model of this server that is on; with none saved, the first one
+  // that is on, else Whisper. A saved model that is off, removed or not speech-to-text is never used: Whisper is used and shown as chosen (never silent).
+  // `transcribeModels` = the on models (the list), `transcribeOffModels` = the off ones (the hint), `transcribeChosen` = the saved value.
+  const transcription=(c,isOff)=>{
+    const all=sttOf(c),on=all.filter(name=>!isOff(name)),saved=c.options?.live?.transcribe;
+    const transcribe=saved===LIVE_WHISPER||on.includes(saved)?saved:saved===undefined&&on.length?on[0]:LIVE_WHISPER;
+    return {transcribe,transcribeChosen:saved,transcribeModels:on,transcribeOffModels:all.filter(name=>isOff(name))};
+  };
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
   // A server with a key but no added Live model is not a Live choice.
   const usable=c=>c.enabled&&liveModels(c).length>0&&settings.hasKey(c.id);
   // `off(serverId/model)` is true for a model the user switched off (Models & servers, Use this model). Off models leave `models` and `backends`;
   // `modelOff` marks a chosen Live model that is off, `backendOff` names a saved tool model that is off (it is not used, so the session talks only),
-  // `transcribeOff` names a saved transcription model that is off (it is not used: `transcribe` is empty and the engine refuses to start).
-  // `modelMissing` marks a saved Live model that is not added (it is not used either). Gemini has no model rows, so it is always on.
+  // Realtime only: `transcribe` (a server model or LIVE_WHISPER) and the lists of `transcription`. `modelMissing` marks a saved Live model that is not added (it is not used either). Gemini has no model rows, so it is always on.
   const view=(c,off=()=>false)=>{
     const {model,format,missing}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},isOff=c.preset==='gemini'?()=>false:name=>off(c.id+'/'+name);
     let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
     const models=liveModels(c).filter(m=>!isOff(m.name));
-    const all=format==='gpt-live'?backendsOf(c):[],backends=all.filter(name=>!isOff(name)),transcribeDefault=transcribeOf(c,format,isOff);
-    const transcribeOff=format==='realtime'&&o.transcribe!==undefined&&isOff(o.transcribe);
-    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:transcribeOff?undefined:o.transcribe??transcribeDefault,transcribeDefault,...(transcribeOff?{transcribeOff:o.transcribe}:{}),route:d.route,short:d.short,host,models,voices:d.voices,
+    const all=format==='gpt-live'?backendsOf(c):[],backends=all.filter(name=>!isOff(name));
+    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,...(format==='realtime'?transcription(c,isOff):{}),route:d.route,short:d.short,host,models,voices:d.voices,
       backends,...(backends.includes(o.backend)?{backend:o.backend}:{}),...(all.includes(o.backend)&&isOff(o.backend)?{backendOff:o.backend}:{}),...(missing?{modelMissing:true}:model&&isOff(model)?{modelOff:true}:{})};
   };
   return {
@@ -336,6 +376,7 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
       if(!after)throw Error('This model has no Live format on this server. Add it under Models and choose a Live API format first.');
       if(patch.backend&&(after!=='gpt-live'||!backendsOf(c).includes(patch.backend)))throw Error('The tools backend must be a Responses model of this server, and only Azure gpt-live uses one.');
       if(patch.transcribe&&after!=='realtime')throw Error('Only OpenAI Realtime uses a transcription model.');
+      if(patch.transcribe&&patch.transcribe!==LIVE_WHISPER&&!sttOf(c).includes(patch.transcribe))throw Error('This transcription model is not a speech-to-text model of this server. Add it under Models & servers first, or choose Whisper on this PC.');
       if(after!==before){if(patch.voice===undefined)delete live.voice;if(patch.transcribe===undefined)delete live.transcribe;}
       settings.save(next);
       return view(settings.get(id));

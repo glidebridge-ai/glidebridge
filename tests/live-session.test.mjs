@@ -6,7 +6,7 @@ import {setTimeout as sleep,setImmediate as tick} from 'node:timers/promises';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {LiveSession,createLive,liveInstructions,LIVE_FORMATS} from '../app/live.mjs';
+import {LiveSession,createLive,liveInstructions,LIVE_FORMATS,LIVE_WHISPER} from '../app/live.mjs';
 import {decode,toolset} from '../app/tools.mjs';
 import {Assistant} from '../app/engine.mjs';
 import {demoAdapter,demoLive,DemoRealtimeSocket,demoSafeStorage,demoFetch} from '../app/demo.mjs';
@@ -232,7 +232,7 @@ test('createLive: lists only enabled OpenAI-key providers with a key; defaults a
   settings.save({id:'oa',preset:'openai',label:'OA',models:{[LIVE_FORMATS.realtime.model]:{format:'realtime'}},options:{live:{voice:'cedar'}}});
   settings.save({id:'chat',preset:'ollama',label:'Chat',baseURL:'http://127.0.0.1:1/v1'});
   const [one]=live.list();
-  assert.deepEqual([live.list().length,one.id,one.model,one.voice,one.transcribe],[1,'oa',LIVE_FORMATS.realtime.model,'cedar',LIVE_FORMATS.realtime.transcribe]);
+  assert.deepEqual([live.list().length,one.id,one.model,one.voice,one.transcribe],[1,'oa',LIVE_FORMATS.realtime.model,'cedar',LIVE_WHISPER],'no speech-to-text model on the server: Whisper on this PC');
   assert.equal(typeof live.adapter('oa').connect,'function');
   await assert.rejects(live.test('chat'),/does not offer Live/);
 });
