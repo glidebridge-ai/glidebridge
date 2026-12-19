@@ -46,6 +46,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 **Diagnostics and docs**
 - Live writes debug counts and server error names (names only, no content) to the local diagnostics.
 - The request trace is now one **Record request trace** On/Off switch. On records every chat (redacted text included) with no time limit, also after a restart. Each request row has the chat ID. The file rolls at 512 KB to one previous file, and the files stay until **Clear trace**.
+- The request trace folder is now `request-trace` in the Glidebridge profile folder. An old `temporary-trace` folder is not used any more: you can delete it by hand.
 - New guide `docs/MODELS.md` (model types), "Add models" recipes in the README, and these release notes.
 
 **Build**

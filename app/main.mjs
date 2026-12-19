@@ -618,7 +618,7 @@ async function boot(){
   diagnostics=new Diagnostics({dir:base});diagnostics.record({stage:'app-start'});
   if(cursorRepair)diagnostics.record({stage:'app-error'});
   store=new SessionStore({root:base});
-  trace=new RequestTrace({dir:join(base,'temporary-trace')});
+  trace=new RequestTrace({dir:join(base,'request-trace')});
   // Phase 3 On this PC: the opt-in Whisper large-v3-turbo file lives in this profile (demo and smoke profiles too). The demo uses an offline fake file with its own pin.
   whisperModels=new ModelStore({dir:join(base,'models','whisper'),...(demo?demoModel():{}),
     record:e=>diagnostics.record({stage:'model-download',...e}),

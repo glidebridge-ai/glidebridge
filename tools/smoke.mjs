@@ -499,7 +499,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await queryClick('#traceOn');
   await until(()=>!agent.snapshot().trace.on&&agent.snapshot().trace.hasFile,'trace off keeps the local file');
   assert.equal('requestTrace' in JSON.parse(readFileSync(agent.settingsPath,'utf8')),false);
-  const traces=readFileSync(join(dir,'temporary-trace','request-trace.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  const traces=readFileSync(join(dir,'request-trace','request-trace.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
   assert.ok(traces.some(r=>r.event==='request'&&r.route==='offline'&&r.chat===agent.sessionId),'request rows carry the chat ID');
   assert.ok(traces.some(r=>r.event==='request'&&r.prefix?.sharedItems>=2));
   assert.ok(traces.some(r=>r.event==='completed'));
@@ -512,7 +512,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await until(()=>run('!document.querySelector("#traceConfirmDelete").closest("#traceClearConfirm").hidden'),'explicit trace deletion confirmation');
   await click('traceConfirmDelete');
   await until(()=>!agent.snapshot().trace.hasFile,'trace cleared locally');
-  assert.equal(existsSync(join(dir,'temporary-trace','request-trace.jsonl')),false);
+  assert.equal(existsSync(join(dir,'request-trace','request-trace.jsonl')),false);
   await click('close');
 
   // Tool rows (tool-status): label and length only, visible while the call is written or runs, gone after the turn.
