@@ -1961,6 +1961,8 @@ $('modelsDialogClose').onclick = () => modelsDialog.close();
 // Choose models (E5) and add a model by URL (E4). "Get models" asks the server for its list (nothing is saved); the choice is saved only with Save choice.
 const chatLike = /embed|whisper|tts|transcri|rerank|moderation|dall-e|image|audio|realtime/i;
 const isChatItem = item => item.chat === true || (item.chat == null && !chatLike.test(item.remoteId));
+// The short list shows chat, Live and speech-to-text models (speech-to-text only when the server type has a speech-to-text API). Text-to-speech names are left out (checklistRows).
+const listable = (item, preset) => isChatItem(item) || item.kind === 'live' || (item.kind === 'stt' && preset.formats.some(f => sttFormats.includes(f)));
 const modelNameRule = /^[\x21-\x7e]{1,200}$/;
 const MAX_CHOSEN = 300;
 function checklistProvider() { return providerData.providers.find(p => p.id === checklist?.id); }
@@ -2056,7 +2058,7 @@ function renderChecklist() {
   const counts = node('p', null, 'providerNote'); counts.id = 'checklistCounts';
   const search = providerInput('text', c.search, 100); search.id = 'checklistSearch'; search.placeholder = 'Search the list'; search.setAttribute('aria-label', 'Search the list');
   const chatOnly = document.createElement('input'); chatOnly.type = 'checkbox'; chatOnly.checked = c.chatOnly; chatOnly.id = 'checklistChatOnly';
-  const chatRow = node('label', null, 'check'); chatRow.append(chatOnly, node('span', 'Chat models only')); chatRow.hidden = speechOnly;
+  const chatRow = node('label', null, 'check'); chatRow.append(chatOnly, node('span', 'Chat, Live and speech-to-text models only')); chatRow.hidden = speechOnly;
   const list = node('div', null, 'checkList'); list.id = 'checklistRows';
   const advice = node('p', null, 'providerNote'); advice.id = 'checklistAdvice';
   let visible = [];
@@ -2072,7 +2074,7 @@ function renderChecklist() {
     const label = () => { text.textContent = [r.remoteId, r.deprecated && '(retiring)', r.live && 'Live', r.added && 'added by name', c.picked.get(r.remoteId) && formatNames[c.picked.get(r.remoteId)]].filter(Boolean).join(' · '); };
     box.onchange = () => {
       if (box.checked && c.picked.size >= MAX_CHOSEN) { box.checked = false; c.message = 'You can choose up to ' + MAX_CHOSEN + ' models for one server.'; message.textContent = c.message; return; }
-      if (box.checked) c.picked.set(r.remoteId, null); else c.picked.delete(r.remoteId);
+      if (box.checked) c.picked.set(r.remoteId, r.format ?? null); else c.picked.delete(r.remoteId);
       label(); drawCounts();
     };
     label();
@@ -2096,7 +2098,7 @@ function renderChecklist() {
   };
   const draw = () => {
     const rows = checklistRows(), needle = c.search.trim().toLowerCase();
-    visible = rows.filter(r => (!c.chatOnly || isChatItem(r) || c.picked.has(r.remoteId)) && (!needle || (r.remoteId + ' ' + r.label).toLowerCase().includes(needle)));
+    visible = rows.filter(r => (!c.chatOnly || listable(r, preset) || c.picked.has(r.remoteId)) && (!needle || (r.remoteId + ' ' + r.label).toLowerCase().includes(needle)));
     drawCounts(rows);
     list.replaceChildren(...visible.slice(0, c.shown).map(rowOf));
     if (visible.length > c.shown) list.append(moreButton());
@@ -2104,7 +2106,7 @@ function renderChecklist() {
   };
   const all = node('button', 'Select all shown'); all.type = 'button'; all.id = 'checklistAll';
   all.onclick = () => {
-    for (const r of visible) { if (c.picked.size >= MAX_CHOSEN) break; if (!r.deprecated && !c.picked.has(r.remoteId)) c.picked.set(r.remoteId, null); }
+    for (const r of visible) { if (c.picked.size >= MAX_CHOSEN) break; if (!r.deprecated && !c.picked.has(r.remoteId)) c.picked.set(r.remoteId, r.format ?? null); }
     draw();
   };
   const none = node('button', 'Clear'); none.type = 'button'; none.id = 'checklistNone';

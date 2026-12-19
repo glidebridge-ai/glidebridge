@@ -282,6 +282,8 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await run('document.getElementById("checklistChatOnly").click()');
   assert.equal(await run('document.getElementById("checklistRows").querySelectorAll("input").length>0'),true,'all kinds shown with the filter off');
   await run('document.getElementById("checklistChatOnly").click()');
+  await setValue('checklistSearch','demo-whisper-0007');
+  assert.equal(await run('(()=>{const r=document.querySelectorAll("#checklistRows label");return r.length===1&&r[0].querySelector(".kindPill").textContent})()'),'Speech-to-text','the filter shows speech-to-text models with their type');
   await setValue('checklistSearch','demo-chat');
   await run('document.querySelector("#checklistRows input").click()');
   await setValue('checklistSearch','demo-model-0001');

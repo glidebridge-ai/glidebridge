@@ -3,7 +3,7 @@ import {describe} from '../provider.mjs';
 import {safeText} from '../history.mjs';
 import {ProviderError,plainInput} from './common.mjs';
 import {MODEL_NAME} from './formats.mjs';
-import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,hasStt,modelKind,sectionFor,viewFor} from './formats.mjs';
+import {CHAT_FORMATS,FORMATS,PRESETS,hasChat,hasStt,listedFormat,modelKind,sectionFor,viewFor} from './formats.mjs';
 import {ROUTE as ANTHROPIC_ROUTE} from './anthropic.mjs';
 
 const MAX_LIST=1000,MAX_CHECK=50;
@@ -192,9 +192,12 @@ export function createRouter({chatgpt,settings,fetch=globalThis.fetch,trace=null
       const format=CHAT_FORMATS.has(config.defaultFormat)?config.defaultFormat:preset.formats.find(f=>CHAT_FORMATS.has(f));
       const listed=await adapterFor(config,format).models(undefined,{all:true,limit:MAX_LIST+1});
       // `kind`: the type badge of the checklist row (a saved entry's format and Type count; a Live hint is live).
-      const items=listed.slice(0,MAX_LIST).map(({remoteId,label,chat,deprecated,live,context})=>({remoteId,label,chat:typeof chat==='boolean'?chat:null,
-        kind:live?'live':modelKind(remoteId,config.models[remoteId]?.format??format,config.models[remoteId]?.kind),
-        ...(deprecated?{deprecated:true}:{}),...(live?{live:true}:{}),...(context?{context}:{})}));
+      // `format`: the saved format, or the Live format the name fits (formats.mjs listedFormat); a ticked row is saved with it.
+      const items=listed.slice(0,MAX_LIST).map(({remoteId,label,chat,deprecated,live,context})=>{
+        const saved=config.models[remoteId],fmt=saved?saved.format:listedFormat(remoteId,preset);
+        return {remoteId,label,chat:typeof chat==='boolean'?chat:null,kind:live?'live':modelKind(remoteId,fmt??format,saved?.kind),
+          ...(fmt?{format:fmt}:{}),...(deprecated?{deprecated:true}:{}),...(live?{live:true}:{}),...(context?{context}:{})};
+      });
       return {items,truncated:listed.length>MAX_LIST,source:'models'};
     }
   };

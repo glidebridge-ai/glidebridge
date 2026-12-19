@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {KINDS,KIND_CHOICES,kindFits,kindsOf,modelKind} from '../app/providers/formats.mjs';
+import {KINDS,KIND_CHOICES,PRESETS,kindFits,kindsOf,listedFormat,modelKind} from '../app/providers/formats.mjs';
 import {ProviderSettings} from '../app/providers/settings.mjs';
 import {createRouter} from '../app/providers/router.mjs';
 import {createLive} from '../app/live.mjs';
@@ -93,6 +93,23 @@ test('router.list: every row has a type badge; a saved Type and a Live hint coun
   const fetch=async()=>Response.json({data:[{id:'gpt-4o'},{id:'gpt-realtime-1'},{id:'whisper-1'},{id:'gpt-4o-transcribe'},{id:'tts-1'}]});
   const list=await createRouter({chatgpt,settings:s,fetch}).list('oa');
   assert.deepEqual(list.items.map(i=>[i.remoteId,i.kind]),[['gpt-4o','chat'],['gpt-realtime-1','live'],['whisper-1','chat'],['gpt-4o-transcribe','stt'],['tts-1','tts']]);
+  assert.deepEqual(list.items.map(i=>i.format),[undefined,'realtime',undefined,undefined,undefined],'a realtime name gets the Realtime format; speech names keep the server format');
+});
+
+test('listedFormat: a listed Live name gets a Live format only when the server type offers it',()=>{
+  const rows=[['gpt-realtime','azure','realtime'],['gpt-4o-mini-realtime-preview','openai','realtime'],['gpt-live-1','azure','gpt-live'],['gpt-live-1','openai',undefined],
+    ['gpt-realtime','ollama',undefined],['gpt-4o','azure',undefined],['whisper-1','azure',undefined],['gpt-realtime-transcribe','azure',undefined],['realtime-tts','litellm',undefined],[undefined,'azure',undefined]];
+  for(const [name,preset,format] of rows)assert.equal(listedFormat(name,PRESETS[preset]),format,String(name)+' '+preset);
+});
+
+test('router.list: Azure lists Live and speech-to-text names with a type badge and a fitting format; nothing is filtered',async t=>{
+  const s=store(temp(t));
+  s.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'chat',models:{saved:{added:true,format:'responses'}}});s.setKey('az','azure-key-12345');
+  const no={chat_completion:false};
+  const fetch=async()=>Response.json({data:[{id:'gpt-4o',capabilities:{chat_completion:true}},{id:'gpt-realtime',capabilities:no},{id:'gpt-live-1',capabilities:no},{id:'whisper',capabilities:no},{id:'tts-hd',capabilities:no},{id:'saved',capabilities:{chat_completion:true}}]});
+  const list=await createRouter({chatgpt,settings:s,fetch}).list('az');
+  assert.deepEqual(list.items.map(i=>[i.remoteId,i.chat,i.kind,i.format]),[['gpt-4o',true,'chat',undefined],['gpt-realtime',false,'live','realtime'],['gpt-live-1',false,'live','gpt-live'],
+    ['whisper',false,'stt',undefined],['tts-hd',false,'tts',undefined],['saved',true,'chat','responses']]);
 });
 
 test('Live: the gpt-live tool model list has only chat-type Responses models',t=>{

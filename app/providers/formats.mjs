@@ -50,6 +50,12 @@ export function modelKind(name,format,kind){
   const text=String(name??'');
   return TTS_NAME.test(text)?'tts':STT_NAME.test(text)?'stt':'chat';
 }
+// Get models (router.list): the Live format a listed name fits, only when the server type offers it (gpt-live → gpt-live, realtime → realtime). A speech name keeps the server format (stt by name).
+export function listedFormat(name,preset){
+  const text=String(name??''),offered=preset?.formats??[];
+  if(TTS_NAME.test(text)||STT_NAME.test(text))return undefined;
+  return /gpt-live/i.test(text)&&offered.includes('gpt-live')?'gpt-live':/realtime/i.test(text)&&offered.includes('realtime')?'realtime':undefined;
+}
 // The kind of every saved model entry, per server ({serverId:{remoteId:kind}}). Listed models that are not saved are chat (the router lists only chat models).
 export const kindsOf=providers=>Object.fromEntries(providers.map(p=>[p.id,Object.fromEntries(Object.entries(p.models??{}).map(([name,m])=>[name,modelKind(name,m.format??p.defaultFormat,m.kind)]))]));
 export const isFixed=preset=>Boolean(preset.base)&&!preset.editable;
