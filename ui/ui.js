@@ -410,6 +410,7 @@ function controls() {
   setText('steering', steering ? 'Steering queued' : waitingAsk ? 'Enter to answer the question' : 'Enter to steer this task');
   $('askSend').disabled = pending.has('answerAsk') || !askChoices().length;
   $('model').disabled = locked || !connected || pending.has('model');
+  lockRoleChat();
   $('thinking').disabled = locked || !connected;
   if ($('thinking').disabled) closeThinking();
   $('attachFiles').disabled = !ready || editingChat || pending.has('send') || pending.has('attachFiles') || attachments.length >= 6;
@@ -3154,7 +3155,12 @@ function renderRoles() {
     $('roleChat').replaceChildren(...(items.length ? items : [['', state.connected ? 'No chat model' : 'Sign in or add a server first']]).map(([id, text]) => new Option(text, id)));
   }
   $('roleChat').value = items.some(([id]) => id === state.model) ? state.model : items[0]?.[0] ?? '';
-  $('roleChat').disabled = !chatReady || pending.has('model') || pending.has('refresh') || state.authBusy;
+  lockRoleChat();
+}
+// Locked while a model change or a refresh runs. controls() calls it again when each request ends: the state push of `model` arrives before the reply,
+// so renderRoles alone would leave the list locked until the next push.
+function lockRoleChat() {
+  $('roleChat').disabled = !(state.connected && state.models.length > 0) || pending.has('model') || pending.has('refresh') || state.authBusy;
 }
 $('roleChat').onchange = async () => {
   const id = $('roleChat').value;

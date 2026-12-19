@@ -371,8 +371,10 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   const chatBefore=agent.state.model;
   await run('(()=>{const s=document.getElementById("roleChat");s.value="demo-server/demo-chat";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.model==='demo-server/demo-chat','Chat model chosen in Use models for');
+  await until(()=>run('!document.getElementById("roleChat").disabled'),'the Chat list is usable again after a change (no Save needed)');
   await run('(()=>{const s=document.getElementById("roleChat");s.value='+JSON.stringify(chatBefore)+';s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.model===chatBefore,'Chat model restored');
+  await until(()=>run('!document.getElementById("roleChat").disabled'),'the Chat list is usable again after the second change');
   await screen('prefs-roles');
   await tab('voice');
   assert.equal(await sections(),'sec-voice');
