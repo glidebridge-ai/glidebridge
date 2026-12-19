@@ -14,6 +14,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
 - Model settings has **Save** and **Save and close**.
 - **Get models** also lists Live and speech-to-text models, each with its type. A Live name (for example `gpt-realtime` or `gpt-live-1`) is saved with its Live API format, so you do not need to add it by URL. Text-to-speech models are still left out.
+- When you add a model by name or by URL, you see its guessed type (Chat, Live voice or Speech-to-text) and can change it before you save.
 
 **Desktop**
 - A blue border glows around every screen while Live or hands-free listens, pulses faster while Glidebridge works, and gets strong while it uses the mouse or keyboard. Screenshots, screen recordings and screen sharing do not show it. Turn it off in **Preferences → Desktop**. Needs Windows 10 version 2004 or newer.

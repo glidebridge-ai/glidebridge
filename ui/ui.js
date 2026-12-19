@@ -1628,6 +1628,28 @@ const checkText = {works: ['Works', 'ok'], 'no-tools': ['Works without tools onl
 const kindNames = {chat: 'Chat', live: 'Live voice', stt: 'Speech-to-text'};
 const ttsName = /(?:^|[^a-z0-9])tts(?:[^a-z0-9]|$)|text[-_ ]?to[-_ ]?speech|mai-voice/i;
 const kindOf = (provider, remoteId) => provider ? providerData.kinds?.[provider.id]?.[remoteId] ?? 'chat' : 'chat';
+// The type Auto gives a model that is not saved yet (formats.mjs modelKind with no saved Type). sttName is formats.mjs STT_NAME (a test keeps both names in step).
+const sttName = /transcri|whisper|speech[-_ ]?to[-_ ]?text|(?:^|[^a-z0-9])(?:stt|asr)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])nova-?\d/i;
+const liveFormats = ['realtime', 'gpt-live', 'gemini-live'];
+const guessKind = (name, format) => liveFormats.includes(format) ? 'live' : sttFormats.includes(format) ? 'stt' : ttsName.test(name) ? 'tts' : sttName.test(name) ? 'stt' : 'chat';
+// The types an API format allows (formats.mjs kindFits): a Live format only Live voice, a chat format Chat or Speech-to-text, a speech-to-text format only Speech-to-text. '' = Auto.
+const typeChoices = format => sttFormats.includes(format) ? [['', 'Auto'], ['stt', 'Speech-to-text']] : chatFormats.includes(format) ? [['', 'Auto'], ['chat', 'Chat'], ['stt', 'Speech-to-text']] : [['', 'Auto'], ['live', 'Live voice']];
+// Type when a model is added (by name or by URL): the guessed type and a select to correct it before the model is saved. The choice is saved as `kind`, like Model settings.
+function addTypeControl(id) {
+  const type = document.createElement('select'), note = node('p', null, 'providerNote');
+  type.id = id; type.setAttribute('aria-label', 'Type'); note.id = id + 'Note';
+  let wanted = '', last = ['', 'chat'];
+  const sync = (name = last[0], format = last[1]) => {
+    last = [name, format];
+    const choices = typeChoices(format);
+    type.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
+    type.value = choices.some(([value]) => value === wanted) ? wanted : '';
+    const guess = guessKind(name, format);
+    note.textContent = type.value ? 'Type: ' + kindNames[type.value] + ' (your choice).' : guess === 'tts' ? 'Type: Text-to-speech (guessed from the name and API format). Text-to-speech models are not supported. Choose another type if the guess is wrong.' : 'Type: ' + kindNames[guess] + ' (guessed from the name and API format). Change it here if it is wrong.';
+  };
+  type.onchange = () => { wanted = type.value; sync(); };
+  return {type, note, sync, reset: () => { wanted = ''; sync(); }};
+}
 // Use this model (Models & servers): state.picker.models lists the ids that are switched off. Gemini Live has no rows, so it is always on.
 const modelOn = id => !(state.picker?.models || []).includes(id);
 function kindPill(kind) { const known = kindNames[kind] ? kind : 'chat'; return node('span', kindNames[known], 'kindPill ' + known); }
@@ -1994,21 +2016,21 @@ function initialPicks(provider) {
   if (provider.modelMode === 'all') for (const m of state.models || []) if (m.provider === provider.id && picked.size < MAX_CHOSEN && !picked.has(m.remoteId)) picked.set(m.remoteId, null);
   return picked;
 }
-function openChecklist(provider, listed, result, picked) {
-  checklist = {id: provider.id, token: {}, busy: false, listed, items: result?.items ?? [], truncated: result?.truncated === true, picked: picked ?? initialPicks(provider), search: '', chatOnly: true, shown: 200, message: ''};
+function openChecklist(provider, listed, result, picked, kinds) {
+  checklist = {id: provider.id, token: {}, busy: false, listed, items: result?.items ?? [], truncated: result?.truncated === true, picked: picked ?? initialPicks(provider), kinds: kinds ?? new Map(), search: '', chatOnly: true, shown: 200, message: ''};
   checklistRev++;
 }
 async function getModels(id) {
   if (modelsBusy()) return;
   const provider = providerData.providers.find(p => p.id === id);
   if (!provider) return;
-  const token = {}, picked = checklist?.id === id ? checklist.picked : initialPicks(provider);
-  checklist = {id, token, busy: true, listed: false, items: [], truncated: false, picked, search: '', chatOnly: true, shown: 200, message: 'Asking the server…'};
+  const token = {}, picked = checklist?.id === id ? checklist.picked : initialPicks(provider), kinds = checklist?.id === id ? checklist.kinds : new Map();
+  checklist = {id, token, busy: true, listed: false, items: [], truncated: false, picked, kinds, search: '', chatOnly: true, shown: 200, message: 'Asking the server…'};
   checklistRev++; renderChecklist(); renderProviders();
   try {
     const result = await app.call('listServerModels', {id});
     if (checklist?.token !== token) return;
-    openChecklist(provider, true, result, picked);
+    openChecklist(provider, true, result, picked, kinds);
     renderChecklist(); renderProviders();
     $('checklistSearch')?.focus();
   } catch (error) {
@@ -2029,8 +2051,8 @@ async function saveChoice() {
   if (!c || c.busy || !provider) return;
   const old = provider.models ?? {}, models = {};
   for (const [name, format] of c.picked) {
-    const {hidden, format: oldFormat, ...rest} = old[name] ?? {added: true};
-    models[name] = {...rest, ...(format ? {format} : {})};
+    const {hidden, format: oldFormat, ...rest} = old[name] ?? {added: true}, kind = c.kinds.get(name);
+    models[name] = {...rest, ...(format ? {format} : {}), ...(kind ? {kind} : {})};
   }
   for (const [name, entry] of Object.entries(old)) if (!c.picked.has(name) && Object.keys(entry).some(k => k !== 'added' && k !== 'format')) models[name] = {...entry, hidden: true};
   const {hasKey, ...saved} = provider;
@@ -2080,7 +2102,8 @@ function renderChecklist() {
     label();
     // A name picked with a speech-to-text format (or on a speech-to-text server) is a speech-to-text model.
     const picked = c.picked.get(r.remoteId) ?? (c.picked.has(r.remoteId) && r.added ? provider.defaultFormat : null);
-    const kind = speechOnly || sttFormats.includes(picked) ? 'stt' : r.kind ?? kindOf(provider, r.remoteId);
+    // A type chosen with Add wins; a name added by name and not saved yet shows the guess.
+    const kind = c.kinds.get(r.remoteId) || (speechOnly || sttFormats.includes(picked) ? 'stt' : r.kind ?? (provider.models?.[r.remoteId] ? kindOf(provider, r.remoteId) : guessKind(r.remoteId, picked ?? provider.defaultFormat)));
     const row = node('label', null, 'check'); row.append(box, text, kindPill(kind));
     return row;
   };
@@ -2120,21 +2143,25 @@ function renderChecklist() {
   const format = document.createElement('select'); format.id = 'checklistFormat'; format.setAttribute('aria-label', 'API format');
   for (const f of preset.formats) format.append(new Option(formatNames[f], f));
   format.value = provider.defaultFormat ?? preset.formats[0]; format.hidden = preset.formats.length < 2;
+  const kindPick = addTypeControl('checklistKind');
+  name.oninput = format.onchange = () => kindPick.sync(name.value.trim(), format.value);
   const add = node('button', 'Add'); add.type = 'button'; add.id = 'checklistAdd';
   add.onclick = () => {
     const text = name.value.trim();
     if (!modelNameRule.test(text)) { c.message = 'Enter the model name: 1 to 200 characters, with no spaces.'; message.textContent = c.message; return; }
     if (c.picked.size >= MAX_CHOSEN && !c.picked.has(text)) { c.message = 'You can choose up to ' + MAX_CHOSEN + ' models for one server.'; message.textContent = c.message; return; }
     c.picked.set(text, format.value === (provider.defaultFormat ?? preset.formats[0]) ? null : format.value);
-    name.value = ''; c.message = '"' + text + '" is chosen. Press Save choice to keep it.'; message.textContent = c.message;
+    if (kindPick.type.value) c.kinds.set(text, kindPick.type.value); else c.kinds.delete(text);
+    name.value = ''; kindPick.reset(); kindPick.sync('', format.value); c.message = '"' + text + '" is chosen. Press Save choice to keep it.'; message.textContent = c.message;
     draw();
   };
-  const nameRow = node('div', null, 'row'); nameRow.append(name, format, add);
+  kindPick.sync('', format.value);
+  const nameRow = node('div', null, 'row'); nameRow.append(name, format, kindPick.type, add);
   const save = node('button', 'Save choice', 'primary'); save.type = 'button'; save.id = 'checklistSave'; save.dataset.busyLock = '1'; save.onclick = saveChoice;
   const close = node('button', wizard ? 'Skip for now' : 'Close'); close.type = 'button'; close.id = 'checklistClose';
   close.onclick = () => modelsDialog.close();
   const buttons = node('div', null, 'providerActions'); buttons.append(save, close);
-  holder.append(counts, search, tools, advice, list, nameRow, busyNote(), buttons);
+  holder.append(counts, search, tools, advice, list, nameRow, kindPick.note, busyNote(), buttons);
   draw();
 }
 function renderUrlForm() {
@@ -2153,9 +2180,12 @@ function renderUrlForm() {
   const add = node('button', 'Add model', 'primary'); add.type = 'submit'; add.id = 'urlAdd'; add.disabled = true;
   const cancel = node('button', 'Cancel'); cancel.type = 'button';
   const nameRow = providerField('Model name', name, 'urlName'), keyRow = providerField('Key (optional)', key, 'urlKey');
+  const kindPick = addTypeControl('urlKind'), typeRow = providerField('Type', kindPick.type, 'urlKind');
+  typeRow.append(kindPick.note);
   // Add model saves a server, so it is locked while a check or a listing runs.
-  const sync = () => { add.dataset.busyLock = parsed ? '1' : '0'; add.disabled = !parsed || modelsBusy(); nameRow.hidden = keyRow.hidden = !parsed; remoteRow.hidden = !parsed?.needsRemote; };
+  const sync = () => { add.dataset.busyLock = parsed ? '1' : '0'; add.disabled = !parsed || modelsBusy(); nameRow.hidden = keyRow.hidden = typeRow.hidden = !parsed; remoteRow.hidden = !parsed?.needsRemote; if (parsed) kindPick.sync(name.value.trim(), parsed.format); };
   url.oninput = () => { parsed = null; preview.textContent = ''; sync(); };
+  name.oninput = () => { if (parsed) kindPick.sync(name.value.trim(), parsed.format); };
   check.onclick = async () => {
     parsed = null; sync();
     try {
@@ -2170,11 +2200,11 @@ function renderUrlForm() {
   };
   cancel.onclick = () => modelsDialog.close();
   form.append(node('p', 'Paste the full address of the model, for example https://my-resource.openai.azure.com/openai/v1/chat/completions. A speech-to-text address ends with /audio/transcriptions. No request is sent.', 'providerNote'),
-    providerField('Model address', url, 'urlAddress'), preview, nameRow, keyRow, remoteRow, busyNote(), (() => { const row = node('div', null, 'providerActions'); row.append(check, add, cancel); return row; })());
+    providerField('Model address', url, 'urlAddress'), preview, nameRow, typeRow, keyRow, remoteRow, busyNote(), (() => { const row = node('div', null, 'providerActions'); row.append(check, add, cancel); return row; })());
   form.onsubmit = async event => {
     event.preventDefault();
     if (!parsed) return;
-    const payload = {url: url.value, name: name.value.trim(), serverId: parsed.server?.id ?? null, remote: remote.checked, ...(key.value.trim() ? {key: key.value.trim()} : {})};
+    const payload = {url: url.value, name: name.value.trim(), serverId: parsed.server?.id ?? null, remote: remote.checked, ...(kindPick.type.value ? {kind: kindPick.type.value} : {}), ...(key.value.trim() ? {key: key.value.trim()} : {})};
     key.value = '';
     if (await call('addModelByURL', payload, result => { providerData = result; })) {
       modelsDialog.close(); renderProviders();
@@ -2229,7 +2259,7 @@ function renderModelForm() {
   const typeRow = providerField('Type', type, 'modelKind');
   typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. The type decides where the model is listed in Use models for.', 'providerNote'));
   const syncType = () => {
-    const choices = sttFormats.includes(format.value) ? [['', 'Auto'], ['stt', 'Speech-to-text']] : chatFormats.includes(format.value) ? [['', 'Auto'], ['chat', 'Chat'], ['stt', 'Speech-to-text']] : [['', 'Auto'], ['live', 'Live voice']];
+    const choices = typeChoices(format.value);
     type.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
     type.value = choices.some(([value]) => value === typeValue) ? typeValue : '';
     syncLanguage();

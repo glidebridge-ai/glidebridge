@@ -2,7 +2,7 @@
 // Only chat models reach the chat picker, the workers' models tool and the Check; a stale non-chat model id falls back to the first chat model. Offline.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {KINDS,KIND_CHOICES,PRESETS,kindFits,kindsOf,listedFormat,modelKind} from '../app/providers/formats.mjs';
@@ -74,6 +74,28 @@ test('router: only chat models reach the model list; Check skips speech models w
   assert.deepEqual(asked.results.map(r=>r.code),['unsupported','unsupported']);
   assert.equal(asked.failed,0,'unsupported is not a failure');
   assert.ok(!sent.includes('gpt-4o-transcribe')&&!sent.includes('gpt-4o-mini-tts'),'no request for a speech model');
+});
+
+test('settings: addByURL saves the Type chosen in the form when it fits the format; empty is Auto',t=>{
+  const s=store(temp(t)),url='https://r1.openai.azure.com/openai/v1/chat/completions';
+  s.addByURL({url,name:'my-dep'});
+  const id=s.list()[0].id;
+  assert.equal(s.get(id).models['my-dep'].kind,undefined);
+  s.addByURL({url,name:'asr-dep',serverId:id,kind:'stt'});
+  s.addByURL({url,name:'plain',serverId:id,kind:''});
+  assert.deepEqual([s.get(id).models['asr-dep'].kind,s.get(id).models.plain.kind],['stt',undefined]);
+  assert.throws(()=>s.addByURL({url,name:'x',serverId:id,kind:'live'}),/Live API format/);
+  assert.throws(()=>s.addByURL({url,name:'y',serverId:id,kind:'tts'}),/chat, live or stt/);
+  assert.equal(s.addByURL({url:'wss://r1.openai.azure.com/openai/v1/realtime?model=rt',serverId:id,kind:'live'}).providers[0].models.rt.kind,'live');
+  assert.ok(!s.get(id).models.x&&!s.get(id).models.y,'a refused Type saves nothing');
+});
+
+test('ui.js: the speech name rules are the same as formats.mjs',()=>{
+  const ui=readFileSync(new URL('../ui/ui.js',import.meta.url),'utf8'),formats=readFileSync(new URL('../app/providers/formats.mjs',import.meta.url),'utf8');
+  const source=(text,re)=>re.exec(text)?.[1];
+  assert.equal(source(ui,/const sttName = (\/.+\/i);/),source(formats,/const STT_NAME=(\/.+\/i);/));
+  assert.equal(source(ui,/const ttsName = (\/.+\/i);/),source(formats,/const TTS_NAME=(\/.+\/i);/));
+  assert.ok(source(ui,/const sttName = (\/.+\/i);/));
 });
 
 test('settings: a text-to-speech model cannot be saved or added by URL; a saved one is dropped when the file is read',t=>{

@@ -291,6 +291,10 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await setValue('checklistSearch','demo-model-0002');
   await run('document.querySelector("#checklistRows input").click()');
   assert.equal(await run('document.getElementById("checklistCounts").textContent.includes(" 3 chosen")'),true);
+  // Add by name shows the guessed type before anything is added.
+  await setValue('checklistName','my-transcribe');
+  assert.equal(await run('document.getElementById("checklistKindNote").textContent'),'Type: Speech-to-text (guessed from the name and API format). Change it here if it is wrong.');
+  await setValue('checklistName','');
   await screen('prefs-models-checklist');
   await click('checklistSave');
   await until(()=>agent.state.models.some(m=>m.id==='demo-catalog/demo-chat')&&agent.state.models.some(m=>m.id==='demo-catalog/demo-model-0001')&&!agent.state.authBusy,'the picker shows the chosen models');
@@ -331,6 +335,8 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await click('urlCheck');
   await until(()=>run('document.getElementById("urlPreview").textContent.includes("Chat Completions")&&document.getElementById("urlPreview").textContent.includes("r-smoke.openai.azure.com")&&!document.getElementById("urlAdd").disabled'),'format and host shown');
   assert.equal(await run('document.getElementById("urlName").value'),'dep-1');
+  assert.equal(await run('JSON.stringify([document.getElementById("urlKindNote").textContent,[...document.getElementById("urlKind").options].map(o=>o.value).join(",")])'),
+    JSON.stringify(['Type: Chat (guessed from the name and API format). Change it here if it is wrong.',',chat,stt']),'the guessed type and the allowed types');
   await click('urlAdd');
   await until(()=>run('window.bridge.call("providers").then(v=>v.providers.some(p=>p.resource==="r-smoke"&&p.models["dep-1"]&&p.modelMode==="chosen"))'),'model added to a new Azure server');
   assert.equal(demoRequests.some(x=>x.includes('azure')),false,'adding by URL sent no request to the new host');

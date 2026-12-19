@@ -186,18 +186,20 @@ export class ProviderSettings {
     return this.publicView();
   }
   // Add a model by URL (E4): the address is read again here (the renderer's reading is never trusted). It joins the matching server, or makes a new one with chosen models. No request is sent.
-  addByURL({url,name,key,remote,serverId}){
+  // `kind`: the Type chosen in the form (empty = Auto); this.save checks that it fits the format.
+  addByURL({url,name,key,remote,serverId,kind}){
     const parsed=parseModelURL(url,this.providers),model=name===undefined||name===''?parsed.name:name;
     typeof model==='string'&&MODEL_NAME.test(model)||fail('Enter the model name: 1 to 200 characters, with no spaces.');
     key===undefined||key===''||typeof key==='string'&&/^[\x21-\x7e]{8,512}$/.test(key)||fail('A key is 8 to 512 characters, with no spaces.');
     serverId===undefined||serverId===(parsed.server?.id??null)||fail('The server for this address changed. Check the address again.');
+    const type=kind===undefined||kind===''?{}:{kind};
     const given=typeof key==='string'&&key!=='',def=PRESETS[parsed.preset],found=parsed.server&&this.get(parsed.server.id);
     let id;
     if(found){
       id=found.id;
       given&&found.auth!=='key'&&fail('This server is saved without a key. Edit the server to use a key.');
       const old=found.models[model]??{},{format:_f,kind:_k,...rest}=old;
-      this.save({...found,models:{...found.models,[model]:{...rest,added:true,...(parsed.format!==found.defaultFormat?{format:parsed.format}:{})}}});
+      this.save({...found,models:{...found.models,[model]:{...rest,added:true,...(parsed.format!==found.defaultFormat?{format:parsed.format}:{}),...type}}});
     }else{
       id=this.newId(parsed.host);
       const free=Boolean(def.editable);
@@ -205,7 +207,7 @@ export class ProviderSettings {
       // A speech-to-text address keeps a chat format as the server default (when the preset has one), so later chat models need no format of their own.
       const defaultFormat=FORMATS[parsed.format].stt&&hasChat(def)?def.formats.find(f=>CHAT_FORMATS.has(f)):parsed.format;
       this.save({id,label:parsed.host.slice(0,60),preset:parsed.preset,...(parsed.resource?{resource:parsed.resource}:{}),...(free?{baseURL:parsed.base,remote:parsed.needsRemote}:{}),
-        auth:free&&!given?'none':'key',defaultFormat,modelMode:'chosen',models:{[model]:{added:true,...(parsed.format!==defaultFormat?{format:parsed.format}:{})}}});
+        auth:free&&!given?'none':'key',defaultFormat,modelMode:'chosen',models:{[model]:{added:true,...(parsed.format!==defaultFormat?{format:parsed.format}:{}),...type}}});
     }
     if(given)this.setKey(id,key);
     return {...this.publicView(),added:{id,name:model}};
