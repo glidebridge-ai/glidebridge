@@ -2225,7 +2225,7 @@ function renderModelForm() {
   const syncLanguage = () => { languageRow.hidden = kindNow() !== 'stt'; chatOnly.hidden = kindNow() === 'stt'; };
   type.onchange = () => { typeValue = type.value; syncLanguage(); };
   const typeRow = providerField('Type', type, 'modelKind');
-  typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. Only Chat models are in the chat model picker.', 'providerNote'));
+  typeRow.append(node('p', 'Auto guesses the type from the API format and the name. Now: ' + kindNames[model ? 'chat' : kindOf(provider, remoteId)] + '. The type decides where the model is listed in Use models for.', 'providerNote'));
   const syncType = () => {
     const choices = sttFormats.includes(format.value) ? [['', 'Auto'], ['stt', 'Speech-to-text']] : chatFormats.includes(format.value) ? [['', 'Auto'], ['chat', 'Chat'], ['stt', 'Speech-to-text']] : [['', 'Auto'], ['live', 'Live voice']];
     type.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
