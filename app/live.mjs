@@ -297,18 +297,21 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   // The tools backend of an Azure gpt-live server: a Responses model of the same server. A name that is no longer one means talk only.
   const backendsOf=c=>Object.entries(c.models??{}).filter(([name,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden&&modelKind(name,'responses',m.kind)==='chat').map(([name])=>name);
   // The default transcription model of a realtime server: an added model whose name contains `transcribe` (an Azure deployment name), else the format default.
-  const transcribeOf=(c,format)=>format==='realtime'?Object.entries(c.models??{}).find(([name,m])=>/transcribe/i.test(name)&&!m.hidden)?.[0]??LIVE_FORMATS.realtime.transcribe:undefined;
+  // A model that is off (Use this model) is skipped; with every one off there is no default (nothing is sent, so the chat gets no text of your words).
+  const transcribeOf=(c,format,isOff=()=>false)=>format==='realtime'?[...Object.entries(c.models??{}).filter(([name,m])=>/transcribe/i.test(name)&&!m.hidden).map(([name])=>name),LIVE_FORMATS.realtime.transcribe].find(name=>!isOff(name)):undefined;
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
   const usable=c=>c.enabled&&resolve(c).format&&settings.hasKey(c.id);
   // `off(serverId/model)` is true for a model the user switched off (Models & servers, Use this model). Off models leave `models` and `backends`;
-  // `modelOff` marks a chosen Live model that is off, `backendOff` names a saved tool model that is off (it is not used, so the session talks only).
+  // `modelOff` marks a chosen Live model that is off, `backendOff` names a saved tool model that is off (it is not used, so the session talks only),
+  // `transcribeOff` names a saved transcription model that is off (it is not used: `transcribe` is empty and the engine refuses to start).
   // Gemini has no model rows, so it is always on.
   const view=(c,off=()=>false)=>{
     const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live,isOff=c.preset==='gemini'?()=>false:name=>off(c.id+'/'+name);
     let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
     const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i&&!isOff(m.name));
-    const all=format==='gpt-live'?backendsOf(c):[],backends=all.filter(name=>!isOff(name)),transcribeDefault=transcribeOf(c,format);
-    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:o.transcribe??transcribeDefault,transcribeDefault,route:d.route,short:d.short,host,models,voices:d.voices,
+    const all=format==='gpt-live'?backendsOf(c):[],backends=all.filter(name=>!isOff(name)),transcribeDefault=transcribeOf(c,format,isOff);
+    const transcribeOff=format==='realtime'&&o.transcribe!==undefined&&isOff(o.transcribe);
+    return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:transcribeOff?undefined:o.transcribe??transcribeDefault,transcribeDefault,...(transcribeOff?{transcribeOff:o.transcribe}:{}),route:d.route,short:d.short,host,models,voices:d.voices,
       backends,...(backends.includes(o.backend)?{backend:o.backend}:{}),...(all.includes(o.backend)&&isOff(o.backend)?{backendOff:o.backend}:{}),...(model&&isOff(model)?{modelOff:true}:{})};
   };
   return {

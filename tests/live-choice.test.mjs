@@ -130,6 +130,39 @@ test('Azure realtime Check opens a session without audio and closes it; the key 
   assert.deepEqual(await p,{code:'works'});
   assert.deepEqual(ws.sent.map(m=>m.type),['session.update']);assert.equal(ws.opts.headers['api-key'],KEY);
 });
+test('Use this model: a transcription model that is off is never the default; a saved one that is off is not used',t=>{
+  const {settings,live}=rig(t);
+  settings.save({...azure,models:{...azure.models,'tr-a-transcribe':{},'tr-b-transcribe':{}}});settings.setKey('az',KEY);
+  live.setOptions('az',{model:'rt-prod'});
+  assert.equal(live.list()[0].transcribeDefault,'tr-a-transcribe');
+  let v=live.list(id=>id==='az/tr-a-transcribe')[0];
+  assert.deepEqual([v.transcribeDefault,v.transcribe,v.transcribeOff],['tr-b-transcribe','tr-b-transcribe',undefined]);
+  v=live.list(id=>['az/tr-a-transcribe','az/tr-b-transcribe','az/gpt-4o-mini-transcribe'].includes(id))[0];
+  assert.deepEqual([v.transcribeDefault,v.transcribe],[undefined,undefined],'every one off: no default, nothing is sent');
+  live.setOptions('az',{transcribe:'tr-b-transcribe'});
+  v=live.list(id=>id==='az/tr-b-transcribe')[0];
+  assert.deepEqual([v.transcribe,v.transcribeOff,v.transcribeDefault],[undefined,'tr-b-transcribe','tr-a-transcribe']);
+});
+test('engine: an off transcription model is refused in setLive and at start; with none on, Live starts and says your words are not written',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-live-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {settings}=rig(t);
+  settings.save(demoLive);settings.setKey('demo-live','demo-live-key-0000');
+  const adapter=demoAdapter();
+  const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,
+    live:createLive({settings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true})});
+  await a.connect();t.after(()=>a.stop({quiet:true}));
+  a.setLive({provider:'demo-live'});a.setLive({transcribe:'gpt-4o-transcribe'});
+  a.setPicker({models:['demo-live/gpt-4o-transcribe']});
+  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeOff],[undefined,'gpt-4o-transcribe']);
+  assert.throws(()=>a.setLive({transcribe:'gpt-4o-transcribe'}),/transcription model is off/);
+  assert.throws(()=>a.microphone('live'),/transcription model gpt-4o-transcribe is off/);assert.equal(a.live,null);
+  a.setLive({transcribe:''});a.setPicker({models:['demo-live/gpt-4o-mini-transcribe']});
+  assert.deepEqual([a.state.liveOptions[0].transcribe,a.state.liveOptions[0].transcribeOff],[undefined,undefined]);
+  a.microphone('live');
+  assert.equal(a.live.transcribe,undefined,'no off transcription model is sent');
+  assert.equal(a.state.notice,'No transcription model is on, so Live does not write your words in the chat.');
+  a.stop({quiet:true});
+});
 test('engine: setLive changes the model and voice of the chosen provider only while the microphone is off; a bad name is refused',async t=>{
   const root=mkdtempSync(join(tmpdir(),'glide-live-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const {settings,live}=rig(t);

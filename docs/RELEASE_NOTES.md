@@ -10,7 +10,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Choose the models of each server, add one model by its URL, and test models with **Check**.
 - The model picker has search, server groups, a Recent list and keyboard support.
 - Every model has a type: Chat, Live voice or Speech-to-text. The new **Use models for** page says which model does which job.
-- **Use this model**: switch a chat, Live voice or speech-to-text model off, and it is used nowhere (model button, workers, Use models for). If your chat model is off, the chat moves to the first model that is on and tells you. Text-to-speech models are not supported and cannot be added.
+- **Use this model**: switch a chat, Live voice or speech-to-text model off, and it is used nowhere (model button, workers, Use models for). If your chat model is off, the chat moves to the first model that is on and tells you. A speech-to-text, Live voice or transcription model that is off is never shown: its list is empty and a warning tells you to switch it on or choose another one. Text-to-speech models are not supported and cannot be added.
 - Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
 - Model settings has **Save** and **Save and close**.
 

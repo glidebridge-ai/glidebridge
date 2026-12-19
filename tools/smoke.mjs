@@ -379,6 +379,13 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await run('(()=>{const s=document.getElementById("roleChat");s.value='+JSON.stringify(chatBefore)+';s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.model===chatBefore,'Chat model restored');
   await until(()=>run('!document.getElementById("roleChat").disabled'),'the Chat list is usable again after the second change');
+  // Use this model: the chosen Live voice model switched off is never shown (not in the list, not under Other…); the empty choice is selected and the page says why.
+  const liveNow=agent.state.liveOptions.find(o=>o.id===agent.state.livePrefs.provider),liveId=liveNow.id+'/'+liveNow.model;
+  await run('window.bridge.call("setPicker",{models:['+JSON.stringify(liveId)+']})');
+  await until(()=>run('(renderLive(),renderRoles(),(()=>{const s=document.getElementById("liveModelSelect");return s.value===""&&![...s.options].some(o=>o.value==='+JSON.stringify(liveNow.id+'\n'+liveNow.model)+')&&document.getElementById("liveModelOther").hidden&&document.getElementById("liveChoices").hidden'+
+    '&&document.getElementById("liveModel").textContent.startsWith("Live voice model "+'+JSON.stringify(liveNow.model)+'+" is off, so Live cannot start.")&&document.getElementById("roleChips").textContent.includes("Live: model "+'+JSON.stringify(liveNow.model)+'+" is off")})())'),'an off Live voice model is not shown; the page says why');
+  await run('window.bridge.call("setPicker",{models:[]})');
+  await until(()=>agent.state.picker.models.length===0&&!agent.state.liveOptions.some(o=>o.modelOff),'Live voice model on again');
   await screen('prefs-roles');
   await tab('voice');
   assert.equal(await sections(),'sec-voice');
@@ -399,10 +406,11 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(await run('(()=>{const r=document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\']");return JSON.stringify([r.querySelector(".kindPill").textContent,r.querySelector(".modelName small").textContent.includes("Audio transcriptions")])})()'),'["Speech-to-text",true]');
   await run('window.bridge.call("checkModels",{id:"demo-speech",models:["demo-whisper"]})');
   await until(()=>run('document.querySelector("#providerList [data-model=\'demo-speech/demo-whisper\'] .checkPill")?.textContent==="Works"'),'speech-to-text model check');
-  // Use this model: the chosen speech-to-text model switched off stays in its list as "(off)" with a warn chip; it is not changed to Whisper and cannot be chosen again.
+  // Use this model: off models are never shown. The chosen speech-to-text model switched off leaves the list; the empty choice is selected with a warning
+  // (#sttStatus and a chip); it is not changed to Whisper and cannot be chosen again.
   await queryClick('[data-switch="demo-speech/demo-whisper"]');
   await until(()=>agent.state.picker.models.includes('demo-speech/demo-whisper'),'speech-to-text model switched off');
-  await until(()=>run('(renderSttSelect(),renderRoles(),[...document.getElementById("sttSelect").options].find(o=>o.value==="demo-speech/demo-whisper")?.textContent==="demo-whisper · Demo speech server (off)"&&document.getElementById("roleChips").textContent.includes("Speech-to-text: demo-whisper · Demo speech server is off"))'),'the off speech-to-text model is marked');
+  await until(()=>run('(renderSttSelect(),renderRoles(),(()=>{const s=document.getElementById("sttSelect");return ![...s.options].some(o=>o.value==="demo-speech/demo-whisper")&&s.value===""&&s.selectedOptions[0].textContent==="Choose a speech-to-text model"&&[...s.options].some(o=>o.value==="whisper")})()&&document.getElementById("sttStatus").textContent==="demo-whisper · Demo speech server is off. Switch it on under Models & servers, or choose another speech-to-text model."&&document.getElementById("roleChips").textContent.includes("Speech-to-text: demo-whisper · Demo speech server is off"))'),'the off speech-to-text model is marked');
   assert.equal(agent.state.sttProvider,'demo-speech/demo-whisper','no silent switch to Whisper');
   assert.match(await run('window.bridge.call("setSttProvider",{id:"demo-speech/demo-whisper"}).then(()=>"chosen",e=>String(e?.message??e))'),/model is off/);
   await queryClick('[data-switch="demo-speech/demo-whisper"]');

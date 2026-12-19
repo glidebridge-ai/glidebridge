@@ -657,9 +657,10 @@ export class Assistant {
   }
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
-  // Off models (Use this model) leave `models` and `backends`; `modelOff` marks a saved Live model that is off, `backendOff` names a saved tool model that is off.
+  // Off models (Use this model) leave `models` and `backends`; `modelOff` marks a saved Live model that is off, `backendOff` names a saved tool model that is off,
+  // `transcribeOff` names a saved transcription model that is off.
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff}));}
+    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff,transcribeOff})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff,transcribeOff}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -680,6 +681,7 @@ export class Assistant {
       requireThat(next.provider&&this.refreshLive().some(o=>o.id===next.provider),'Choose a Live provider first.');
       requireThat(!p.model||this.modelOn(next.provider+'/'+p.model),'This Live voice model is off. Switch it on under Preferences → Models & servers first.');
       requireThat(!p.backend||this.modelOn(next.provider+'/'+p.backend),'This tool model is off. Switch it on under Preferences → Models & servers first.');
+      requireThat(!p.transcribe||this.modelOn(next.provider+'/'+p.transcribe),'This transcription model is off. Switch it on under Preferences → Models & servers first.');
       this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,backend:p.backend,transcribe:p.transcribe});this.refreshLive();
     }
     if(p.echo!==undefined){requireThat(['speakers','headset'].includes(p.echo),'Echo protection is speakers or headset.');next.echo=p.echo;}
@@ -693,8 +695,9 @@ export class Assistant {
     refuse(!this.state.authBusy&&!this.voiceControl&&!this.live,'busy','Turn off the current microphone mode first.');
     refuse(!this.main,'busy','Wait for the current task to finish, or press Stop.');
     const {provider:id,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id,m=>!this.modelOn(m)),info=chosen.info;
-    // An off Live model is not used (no switch to another one); an off tool model is never sent, so the session talks only (note below).
+    // An off Live model or transcription model is not used (no switch to another one); an off tool model is never sent, so the session talks only (note below).
     requireThat(!info.modelOff,'The Live voice model '+info.model+' is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
+    requireThat(!info.transcribeOff,'The transcription model '+info.transcribeOff+' is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
     // gpt-live listens while it talks and streams audio all the time, so the speakers guard would keep the microphone muted: always headset there.
     // The saved choice is not changed, so Realtime and Gemini keep it.
     const echo=info.format==='gpt-live'?'headset':this.state.livePrefs.echo;
@@ -747,6 +750,8 @@ export class Assistant {
     this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,live:true};
     this.state.live={provider:{id:info.id,label:info.label,kind:info.kind},model:info.model,startedAt:null,expiresAt:null,status:'starting',echo};
     if(info.backendOff)this.note('Tool model '+info.backendOff+' is off. Switch it on or choose another. Live talks only.');
+    // Realtime with every transcription model off: nothing is sent for it, so your words are not written in the chat. Said once, not silent.
+    else if(info.format==='realtime'&&!info.transcribe)this.note('No transcription model is on, so Live does not write your words in the chat.');
     else this.push();
     void session.start().then(()=>{
       if(this.live!==session||session.ended)return;
