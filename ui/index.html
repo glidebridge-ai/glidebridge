@@ -191,7 +191,7 @@
                 <div class="field">
                   <label for="sttSelect">Speech-to-text</label>
                   <select id="sttSelect" aria-describedby="sttNote"><option value="whisper">Whisper base · on this PC</option></select>
-                  <p id="sttNote">Turns your voice into text for the mic button and Hands-free. Whisper runs on this computer. A speech-to-text model on a server gets your microphone audio.</p>
+                  <p id="sttNote">Turns your voice into text for the mic button and Hands-free. Whisper runs on this computer. A speech-to-text model on a server gets your microphone audio. Not used by Live: Live sends your audio to the Live voice model.</p>
                   <p id="sttLocalHint" hidden>More accurate, but much slower: Whisper large-v3-turbo. Download it under Models &amp; servers → On this PC.</p>
                   <p id="sttStatus" role="status"></p>
                   <p><button id="sttServersLink" class="linkButton" type="button">Add a speech-to-text model under Models &amp; servers</button></p>
@@ -207,7 +207,6 @@
                 <div class="field">
                   <label for="liveModelSelect">Live voice model</label>
                   <select id="liveModelSelect" aria-describedby="liveModelHelp"></select>
-                  <input id="liveModelOther" type="text" maxlength="100" placeholder="Model or deployment name" aria-label="Other Live model name" autocomplete="off" spellcheck="false" hidden>
                   <p id="liveModelHelp">Talks with you. Full-duplex models listen while they talk; turn-based models wait for you to finish.</p>
                 </div>
                 <div id="liveChoices" hidden>
@@ -308,7 +307,7 @@
             <p id="voiceRolesHint">Choose the speech-to-text engine, spoken replies and the Live voice model under <button id="voiceRolesLink" class="linkButton" type="button">Use models for</button>.</p>
             <p id="voiceFallback">You can always type in the draft. If you choose to use Windows voice typing (<kbd>Win + H</kbd>), it’s a separate online service. Glidebridge doesn’t switch to it.</p>
             <p id="voiceInputHelp">Uses the Windows default microphone. Change it under Settings → System → Sound → Input.</p>
-            <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes.</p>
+            <p>Dictation adds text to the draft. Hands-free sends speech after a pause, including a screenshot with the first message. The mic stops after 20 minutes. Live does not use the speech-to-text setting; it sends your audio to the Live voice model.</p>
             </div>
             </section>
             <section role="tabpanel" id="sec-desktop" aria-labelledby="tab-desktop" tabindex="-1" hidden>

@@ -22,6 +22,8 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Speech-to-text models on a server: OpenAI-compatible audio transcriptions (OpenAI, Azure, Groq, local servers) and a Deepgram server type. They are in **Models & servers** like every other model. Old speech servers move there once by themselves.
 - New **On this PC** card in Models & servers. You can download Whisper large-v3-turbo (574 MB) from Hugging Face. It makes fewer mistakes but is much slower than the built-in Whisper base. Glidebridge checks its SHA-256 before it uses it.
 - Live voice: talk with a realtime model (OpenAI Realtime, Azure realtime, Azure gpt-live-1, Google Gemini Live). It can run the same guarded desktop tools.
+- The **Live voice model** list shows only Live models that you added under Models & servers and that are on (Google Gemini Live needs no model row). It has no **Other…** any more. A model typed there earlier that is not added is not shown: the list is empty, a warning says it is not added, and Live does not start until you add it or choose another one.
+- The speech-to-text help says that Live does not use it: Live sends your audio to the Live voice model.
 - gpt-live: your words stay on one line until you are quiet, replies end when the transcript is quiet, and the headset echo mode is always used.
 - Optional spoken Hands-free replies with a Windows voice.
 - A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.

@@ -658,9 +658,9 @@ export class Assistant {
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
   // Off models (Use this model) leave `models` and `backends`; `modelOff` marks a saved Live model that is off, `backendOff` names a saved tool model that is off,
-  // `transcribeOff` names a saved transcription model that is off.
+  // `transcribeOff` names a saved transcription model that is off, `modelMissing` marks a saved Live model that is not added (only added Live models are used).
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff,transcribeOff})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,backendOff,transcribeOff}));}
+    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,modelMissing,backendOff,transcribeOff})=>({id,label,kind,format,model,voice,transcribe,transcribeDefault,host,models,voices,backend,backends,modelOff,modelMissing,backendOff,transcribeOff}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -695,7 +695,8 @@ export class Assistant {
     refuse(!this.state.authBusy&&!this.voiceControl&&!this.live,'busy','Turn off the current microphone mode first.');
     refuse(!this.main,'busy','Wait for the current task to finish, or press Stop.');
     const {provider:id,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id,m=>!this.modelOn(m)),info=chosen.info;
-    // An off Live model or transcription model is not used (no switch to another one); an off tool model is never sent, so the session talks only (note below).
+    // An off or not added Live model or an off transcription model is not used (no switch to another one); an off tool model is never sent, so the session talks only (note below).
+    requireThat(!info.modelMissing,'The Live voice model '+info.model+' is not added. Add it under Preferences → Models & servers, or choose another one in Use models for.');
     requireThat(!info.modelOff,'The Live voice model '+info.model+' is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
     requireThat(!info.transcribeOff,'The transcription model '+info.transcribeOff+' is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
     // gpt-live listens while it talks and streams audio all the time, so the speakers guard would keep the microphone muted: always headset there.

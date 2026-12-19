@@ -228,7 +228,8 @@ test('createLive: lists only enabled OpenAI-key providers with a key; defaults a
   settings.save({id:'oa',preset:'openai',label:'OA'});
   assert.deepEqual(live.list(),[]);assert.equal(live.adapter('oa'),null);
   settings.setKey('oa','sk-test-0000');
-  settings.save({id:'oa',preset:'openai',label:'OA',options:{live:{voice:'cedar'}}});
+  assert.deepEqual(live.list(),[],'a key but no added Live model');
+  settings.save({id:'oa',preset:'openai',label:'OA',models:{[LIVE_FORMATS.realtime.model]:{format:'realtime'}},options:{live:{voice:'cedar'}}});
   settings.save({id:'chat',preset:'ollama',label:'Chat',baseURL:'http://127.0.0.1:1/v1'});
   const [one]=live.list();
   assert.deepEqual([live.list().length,one.id,one.model,one.voice,one.transcribe],[1,'oa',LIVE_FORMATS.realtime.model,'cedar',LIVE_FORMATS.realtime.transcribe]);

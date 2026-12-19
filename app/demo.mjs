@@ -44,7 +44,8 @@ export function demoModel({delayMs=120}={}){
   return {pin,fetch};
 }
 // #19: an offline stand-in for a Live provider (OpenAI key) and its WebSocket. Used only by the demo's own Live factory, never by the chat router.
-export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)'};
+// Only added Live models are used, so it has one Live model row.
+export const demoLive={id:'demo-live',preset:'openai',label:'Demo Live (offline)',models:{'gpt-realtime-2.1':{format:'realtime'}}};
 // Speaks like the Realtime server for one scripted exchange: one heard phrase, one PowerShell call, one spoken answer. No network, no sound.
 export class DemoRealtimeSocket{
   constructor(){

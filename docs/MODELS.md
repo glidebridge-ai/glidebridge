@@ -178,7 +178,8 @@ Live is a spoken conversation with a cloud voice model. Your microphone audio, a
 
 In **Preferences → Use models for → Voice – Live conversation**:
 
-- **Live voice model**: one list with every Live voice model, shown as model and server. It also has **Other…** to type a model name for the chosen server. Only models with the **Live voice** type are in this list.
+- **Live voice model**: one list with the Live voice models you added, shown as model and server. Only added models with the **Live voice** type that are on are in this list. There is no **Other…**: to use another model, add it to the server under **Models & servers** first. A server with a key but no Live model is not in the list. Google Gemini Live has no model rows, so `gemini-live-1` is always in the list when the key is saved. If you typed a model under **Other…** in an earlier version and it is not added, it is not shown: the list shows an empty choice, a warning says "is not added", and Live does not start until you add it or choose another one.
+- Live does not use the **Speech-to-text** setting; it sends your audio to the Live voice model.
 - **Voice**. The list has **Other…** for a name that is not listed.
 - **Transcription model**: only for OpenAI Realtime. It writes what you say as text in the chat. If you did not choose one, Glidebridge uses a model on the same server whose name contains `transcribe` (for Azure, your transcription deployment). If there is none, it uses `gpt-4o-mini-transcribe`. The list marks this one with **(default)**. **On Azure it must be a deployment name**: if your deployment has another name, choose **Other…** and type it.
 - **Tool model** (was **Backend for tools**): only for Azure gpt-live. Choose a **Responses** model on the same Azure server. The tools then run through that model. With **None - talk only (no tools)**, Live only talks. The **tools** switch in **Model settings** does not change this.

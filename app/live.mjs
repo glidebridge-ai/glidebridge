@@ -285,14 +285,15 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   const offered=(c,format)=>Boolean(LIVE_FORMATS[format]&&PRESETS[c.preset]?.formats.includes(format));
   // The Live models the user added to this server: entries whose API format is a Live format of its preset.
   const entriesOf=c=>Object.entries(c.models??{}).filter(([,m])=>offered(c,m.format)&&!m.hidden).map(([name,m])=>({name,format:m.format}));
-  // Model and Live format of a server: the chosen entry, else the preset's default, else (Azure, a gateway) its first Live entry.
+  // The Live models of a server: only the added ones. Gemini has no model rows, so its preset default counts as added (and is always on).
+  const liveModels=c=>{const def=PRESETS[c.preset]?.live,gemini=c.preset==='gemini'&&def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[];return [...gemini,...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i);};
+  // Model and Live format of a server: the chosen Live model, else its first one. A chosen name that is not an added Live model (typed earlier, removed)
+  // is `missing`: the view keeps the first model's format, but the name is never used (no switch to another model; the engine refuses to start).
   const resolve=c=>{
-    const chosen=c.options?.live?.model,entry=chosen&&c.models?.[chosen],preset=PRESETS[c.preset],def=preset?.live&&offered(c,preset.live)?preset.live:undefined;
-    if(entry&&offered(c,entry.format))return {model:chosen,format:entry.format};
-    if(chosen)return {model:chosen,format:def};
-    if(def)return {model:LIVE_FORMATS[def].model,format:def};
-    const first=entriesOf(c)[0];
-    return {model:first?.name,format:first?.format};
+    const chosen=c.options?.live?.model,all=liveModels(c),entry=all.find(m=>m.name===chosen);
+    if(entry)return {model:entry.name,format:entry.format};
+    if(chosen)return {model:chosen,format:all[0]?.format,missing:true};
+    return {model:all[0]?.name,format:all[0]?.format};
   };
   // The tools backend of an Azure gpt-live server: a Responses model of the same server. A name that is no longer one means talk only.
   const backendsOf=c=>Object.entries(c.models??{}).filter(([name,m])=>(m.format??c.defaultFormat)==='responses'&&!m.hidden&&modelKind(name,'responses',m.kind)==='chat').map(([name])=>name);
@@ -300,27 +301,29 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   // A model that is off (Use this model) is skipped; with every one off there is no default (nothing is sent, so the chat gets no text of your words).
   const transcribeOf=(c,format,isOff=()=>false)=>format==='realtime'?[...Object.entries(c.models??{}).filter(([name,m])=>/transcribe/i.test(name)&&!m.hidden).map(([name])=>name),LIVE_FORMATS.realtime.transcribe].find(name=>!isOff(name)):undefined;
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
-  const usable=c=>c.enabled&&resolve(c).format&&settings.hasKey(c.id);
+  // A server with a key but no added Live model is not a Live choice.
+  const usable=c=>c.enabled&&liveModels(c).length>0&&settings.hasKey(c.id);
   // `off(serverId/model)` is true for a model the user switched off (Models & servers, Use this model). Off models leave `models` and `backends`;
   // `modelOff` marks a chosen Live model that is off, `backendOff` names a saved tool model that is off (it is not used, so the session talks only),
   // `transcribeOff` names a saved transcription model that is off (it is not used: `transcribe` is empty and the engine refuses to start).
-  // Gemini has no model rows, so it is always on.
+  // `modelMissing` marks a saved Live model that is not added (it is not used either). Gemini has no model rows, so it is always on.
   const view=(c,off=()=>false)=>{
-    const {model,format}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},def=PRESETS[c.preset].live,isOff=c.preset==='gemini'?()=>false:name=>off(c.id+'/'+name);
+    const {model,format,missing}=resolve(c),d=LIVE_FORMATS[format],o=c.options?.live??{},isOff=c.preset==='gemini'?()=>false:name=>off(c.id+'/'+name);
     let host=null;try{host=offline?null:new URL(viewFor(c,format).baseURL).host;}catch{/* no host to show */}
-    const models=[...(def&&offered(c,def)?[{name:LIVE_FORMATS[def].model,format:def}]:[]),...entriesOf(c)].filter((m,i,all)=>all.findIndex(x=>x.name===m.name)===i&&!isOff(m.name));
+    const models=liveModels(c).filter(m=>!isOff(m.name));
     const all=format==='gpt-live'?backendsOf(c):[],backends=all.filter(name=>!isOff(name)),transcribeDefault=transcribeOf(c,format,isOff);
     const transcribeOff=format==='realtime'&&o.transcribe!==undefined&&isOff(o.transcribe);
     return {id:c.id,label:c.label,preset:c.preset,kind:format,format,model,voice:o.voice??d.voice,transcribe:transcribeOff?undefined:o.transcribe??transcribeDefault,transcribeDefault,...(transcribeOff?{transcribeOff:o.transcribe}:{}),route:d.route,short:d.short,host,models,voices:d.voices,
-      backends,...(backends.includes(o.backend)?{backend:o.backend}:{}),...(all.includes(o.backend)&&isOff(o.backend)?{backendOff:o.backend}:{}),...(model&&isOff(model)?{modelOff:true}:{})};
+      backends,...(backends.includes(o.backend)?{backend:o.backend}:{}),...(all.includes(o.backend)&&isOff(o.backend)?{backendOff:o.backend}:{}),...(missing?{modelMissing:true}:model&&isOff(model)?{modelOff:true}:{})};
   };
   return {
     list:off=>settings.list().filter(usable).map(c=>view(c,off)),
-    adapter(id,off){const c=settings.get(id);return c&&usable(c)?{info:view(c,off),connect:o=>make(c,resolve(c).format).connect(o)}:null;},
-    // Voice settings: the Live model, voice, (realtime) transcription model and (gpt-live) tools backend of one server. A model that has no Live format on this server is refused. A new format drops the old voice and transcription model unless the same change sets them.
+    adapter(id,off){const c=settings.get(id);return c&&usable(c)?{info:view(c,off),connect:o=>{if(resolve(c).missing)throw Error('This Live voice model is not added. Add it under Models & servers, or choose another one.');return make(c,resolve(c).format).connect(o);}}:null;},
+    // Voice settings: the Live model, voice, (realtime) transcription model and (gpt-live) tools backend of one server. A model that is not an added Live model of this server is refused. A new format drops the old voice and transcription model unless the same change sets them.
     setOptions(id,patch){
       const c=settings.get(id);
       if(!c||!usable(c))throw Error('Choose a provider that offers Live voice and has a saved key.');
+      if(typeof patch.model==='string'&&patch.model&&!liveModels(c).some(m=>m.name===patch.model))throw Error('This model is not an added Live model on this server, so it has no Live format here. Add it under Models & servers with a Live API format first.');
       const live={...(c.options?.live??{})},before=resolve(c).format;
       for(const k of ['model','voice','backend','transcribe']){
         if(patch[k]===undefined)continue;

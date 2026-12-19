@@ -35,9 +35,9 @@ let voiceModeRequested;
 let handsfreeDisclosed = false;
 let liveDisclosed = false;
 let liveSignature = '';
-const liveOther = {model: false, voice: false, transcribe: false};
-// The list and Other… box of each Live choice; the transcription model is OpenAI Realtime only.
-const LIVE_IDS = {model: ['liveModelSelect','liveModelOther'], voice: ['liveVoice','liveVoiceOther'], transcribe: ['liveTranscribe','liveTranscribeOther']};
+const liveOther = {voice: false, transcribe: false};
+// The list and Other… box of the Live voice and transcription choices; the transcription model is OpenAI Realtime only. The Live voice model has no Other… (only added models).
+const LIVE_IDS = {voice: ['liveVoice','liveVoiceOther'], transcribe: ['liveTranscribe','liveTranscribeOther']};
 const LIVE_TRANSCRIBE = ['gpt-4o-mini-transcribe','gpt-4o-transcribe'];
 const liveAutoTried = new Set();
 const voiceLabels = {off:'Microphone off', starting:'Starting microphone…', dictate:'Dictation on', handsfree:'Hands-free on', live:'Live on'};
@@ -3075,30 +3075,28 @@ $('cancelLive').onclick = () => panel.close();
 const LIVE_ECHO_HELP = $('liveEchoHelp').textContent;
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends,o.modelOff,o.backendOff,o.transcribeOff]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.transcribeDefault,o.host,o.models,o.voices,o.format,o.backend,o.backends,o.modelOff,o.modelMissing,o.backendOff,o.transcribeOff]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
-  // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model; Other… names a model of the chosen server.
+  // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model. There is no Other…:
+  // main lists only added Live models that are on (Use this model; Gemini's preset default counts as added). A saved model that is off (`modelOff`)
+  // or not added (`modelMissing`, typed earlier) is not shown: the empty choice is selected, the text below and a chip on Use models for say why, and Live refuses to start with it.
   const select = $('liveModelSelect'), duplex = format => format === 'gpt-live' ? 'full-duplex' : 'turn-based';
-  // Main lists only models that are on (Use this model). Off models are never shown: a saved one that is off is not listed and not put under Other…;
-  // the empty choice is selected, the text below and a chip on Use models for say why, and Live refuses to start with it.
   const items = options.flatMap(option => option.models.map(m => [option.id + '\n' + m.name, m.name + ' · ' + option.label + ' (' + duplex(m.format) + ')']));
-  const modelOff = Boolean(chosen?.modelOff), empty = !chosen || modelOff;
-  const placeholder = !options.length ? 'No Live voice model (add an OpenAI, Google Gemini or Azure key under Models & servers)' : !items.length ? 'No Live voice model is on. Switch one on under Models & servers.' : 'Choose a Live voice model';
-  const current = empty ? '' : chosen.id + '\n' + chosen.model, otherModel = Boolean(chosen) && (liveOther.model || (!modelOff && !items.some(([value]) => value === current)));
-  select.replaceChildren(...(empty ? [new Option(placeholder,'')] : []),
-    ...items.map(([value, text]) => new Option(text,value)),...(chosen ? [new Option('Other model on ' + chosen.label + '…','\u0000other')] : []));
-  select.value = otherModel ? '\u0000other' : current;
-  $('liveModelOther').value = otherModel && !modelOff ? chosen.model || '' : '';
-  show('liveModelOther',otherModel);
+  const modelOff = Boolean(chosen?.modelOff), modelMissing = Boolean(chosen?.modelMissing), unusable = modelOff || modelMissing;
+  const current = chosen ? chosen.id + '\n' + chosen.model : '', empty = !items.some(([value]) => value === current);
+  const placeholder = !items.length ? (options.length ? 'No Live voice model is on. Switch one on under Models & servers.' : 'No Live voice model yet. Add a Live model (or a Google Gemini key) under Models & servers.') : 'Choose a Live voice model';
+  select.replaceChildren(...(empty ? [new Option(placeholder,'')] : []),...items.map(([value, text]) => new Option(text,value)));
+  select.value = empty ? '' : current;
   // gpt-live listens while it talks, so the engine always uses Headset for it; the saved choice stays for the other formats.
   const fullDuplex = chosen?.format === 'gpt-live';
   $('liveEcho').value = fullDuplex || state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
   setText('liveEchoHelp',fullDuplex ? 'gpt-live listens while it talks, so the microphone stays open. Use headphones.' : LIVE_ECHO_HELP);
   $('liveLimit').value = String(state.livePrefs?.limitMin ?? 10);
-  // A Live model that is off hides the rows that belong to it (voice, transcription, tool model).
-  show('liveChoices',Boolean(chosen) && !modelOff);
+  // A Live model that is off or not added hides the rows that belong to it (voice, transcription, tool model).
+  show('liveChoices',Boolean(chosen) && !unusable);
   if (chosen && modelOff) setText('liveModel','Live voice model ' + chosen.model + ' is off, so Live cannot start. Switch it on under Models & servers, or choose another Live voice model.');
+  else if (chosen && modelMissing) setText('liveModel','Live voice model ' + chosen.model + ' is not added, so Live cannot start. Add it under Models & servers, or choose another Live voice model.');
   else if (chosen) {
     liveChoice('voice',chosen.voices,chosen.voice);
     const realtime = chosen.format === 'realtime';
@@ -3118,11 +3116,11 @@ function renderLive() {
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveModelSelect','liveModelOther','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveModelSelect','liveVoice','liveVoiceOther','liveTranscribe','liveTranscribeOther','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
   if (fullDuplex) $('liveEcho').disabled = true;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
-// A model, voice or transcription list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
+// A voice or transcription list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
 // `empty` (a saved model that is off, or none on): an empty first choice with this text is selected instead; the off name is not shown under Other.
 function liveChoice(kind, names, current, label = name => name, empty = '') {
   const select = $(LIVE_IDS[kind][0]), text = $(LIVE_IDS[kind][1]);
@@ -3150,14 +3148,11 @@ function liveText(kind) {
 // The combined list sets the server and its model in one setLive call; the empty choice clears the server.
 $('liveModelSelect').onchange = () => {
   const value = $('liveModelSelect').value;
-  if (value === '\u0000other') return liveSelect('model');
-  liveOther.model = false;
   if (!value) return saveLive({provider: null});
   const at = value.indexOf('\n');
   return saveLive({provider: value.slice(0, at), model: value.slice(at + 1)});
 };
 $('liveVoice').onchange = () => liveSelect('voice');
-$('liveModelOther').onchange = () => liveText('model');
 $('liveVoiceOther').onchange = () => liveText('voice');
 $('liveTranscribe').onchange = () => liveSelect('transcribe');
 $('liveTranscribeOther').onchange = () => liveText('transcribe');
@@ -3173,7 +3168,7 @@ function renderRoles() {
   const onModels = state.models.filter(m => modelOn(m.id));
   const chips = [!chatReady ? ['⚠ Chat: not ready', 'warn'] : onModels.length ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: no chat model is on', 'warn'],
     stt === 'whisper' ? ['✓ Speech-to-text: on this PC (base)', 'ok'] : stt === TURBO_STT ? (turboModel()?.state === 'installed' ? ['✓ Speech-to-text: on this PC (turbo)', 'ok'] : ['⚠ Speech-to-text: turbo not downloaded, base is used', 'warn']) : !server ? ['⚠ Speech-to-text: model not available', 'warn'] : modelOn(stt) ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: ' + server.label + ' is off', 'warn'],
-    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: model ' + live.model + ' is off', 'warn'] : live.transcribeOff ? ['⚠ Live: transcription model ' + live.transcribeOff + ' is off', 'warn'] : live.backendOff ? ['⚠ Live: Tool model ' + live.backendOff + ' is off, talk only', 'warn'] : live.format === 'realtime' && !live.transcribe ? ['⚠ Live: no transcription model is on', 'warn'] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
+    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: model ' + live.model + ' is off', 'warn'] : live.modelMissing ? ['⚠ Live: model ' + live.model + ' is not added', 'warn'] : live.transcribeOff ? ['⚠ Live: transcription model ' + live.transcribeOff + ' is off', 'warn'] : live.backendOff ? ['⚠ Live: Tool model ' + live.backendOff + ' is off, talk only', 'warn'] : live.format === 'realtime' && !live.transcribe ? ['⚠ Live: no transcription model is on', 'warn'] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
   const items = onModels.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
   const signature = JSON.stringify([chips, items, state.model]);
   if (signature !== rolesSignature) {

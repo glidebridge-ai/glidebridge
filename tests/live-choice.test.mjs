@@ -30,9 +30,12 @@ test('the voice lists are the ones from the design',()=>{
   assert.deepEqual(GEMINI_VOICES,['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr']);
   assert.equal(LIVE_FORMATS.realtime.voices,OPENAI_VOICES);assert.equal(LIVE_FORMATS['gemini-live'].voices,GEMINI_VOICES);
 });
-test('OpenAI and Gemini servers list the default Live model, their voices and the real host',t=>{
+test('an OpenAI server lists only its added Live models (no preset default); Gemini keeps its default; both list their voices and the real host',t=>{
   const {settings,live}=rig(t);
   settings.save({id:'oa',preset:'openai'});settings.setKey('oa','sk-test-key-123456');
+  assert.deepEqual(live.list(),[],'a key but no added Live model: not a Live choice');assert.equal(live.adapter('oa'),null);
+  assert.throws(()=>live.setOptions('oa',{voice:'cedar'}),/Choose a provider/);
+  settings.save({id:'oa',preset:'openai',models:{'gpt-5':{},'gpt-realtime-2.1':{format:'realtime'}}});
   settings.save({id:'gm',preset:'gemini'});settings.setKey('gm','AIza-test-key-123456');
   const [oa,gm]=live.list();
   assert.deepEqual(oa.models,[{name:'gpt-realtime-2.1',format:'realtime'}]);assert.equal(oa.voices,OPENAI_VOICES);assert.equal(oa.host,'api.openai.com');assert.equal(oa.voice,'marin');
@@ -55,6 +58,7 @@ test('setOptions saves a listed model and a voice, refuses a bad voice or a mode
   assert.throws(()=>live.setOptions('az',{voice:'bad voice!'}),/voice/i);
   assert.throws(()=>live.setOptions('az',{voice:5}),/not valid/);
   assert.throws(()=>live.setOptions('az',{model:'unknown-deployment'}),/no Live format/);
+  assert.throws(()=>live.setOptions('az',{model:'rt-old'}),/not an added Live model/,'a hidden (removed) entry is refused');
   assert.throws(()=>live.setOptions('az',{model:'two words'}),/model/i);
   assert.throws(()=>live.setOptions('nope',{voice:'cedar'}),/Choose a provider/);
   const saved=JSON.parse(readFileSync(file,'utf8')).providers[0];
@@ -62,11 +66,19 @@ test('setOptions saves a listed model and a voice, refuses a bad voice or a mode
   assert.ok(settings.hasKey('az'));assert.doesNotMatch(readFileSync(file,'utf8'),/azure-key/);
   assert.equal(live.setOptions('az',{voice:null}).voice,'marin');
 });
-test('an OpenAI server accepts a typed model ("Other…") because its preset has a Live format',t=>{
-  const {settings,live}=rig(t);
-  settings.save({id:'oa',preset:'openai'});settings.setKey('oa','sk-test-key-123456');
-  const v=live.setOptions('oa',{model:'gpt-realtime-mini'});
-  assert.equal(v.model,'gpt-realtime-mini');assert.equal(v.format,'realtime');assert.deepEqual(v.models,[{name:'gpt-realtime-2.1',format:'realtime'}]);
+test('a typed model that is not added is refused, even on OpenAI; a saved one (typed earlier) is modelMissing and never connects',async t=>{
+  const {settings,file,live}=rig(t);
+  settings.save({id:'oa',preset:'openai',models:{'gpt-realtime-2.1':{format:'realtime'}}});settings.setKey('oa','sk-test-key-123456');
+  assert.throws(()=>live.setOptions('oa',{model:'gpt-realtime-mini'}),/not an added Live model/);
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).providers[0].options?.live?.model,undefined);
+  settings.save({id:'oa',preset:'openai',models:{'gpt-realtime-2.1':{format:'realtime'}},options:{live:{model:'gpt-realtime-mini'}}});
+  const [v]=live.list();
+  assert.deepEqual([v.model,v.format,v.modelMissing,v.modelOff,v.models.map(m=>m.name)],['gpt-realtime-mini','realtime',true,undefined,['gpt-realtime-2.1']]);
+  assert.throws(()=>live.adapter('oa').connect({model:v.model,instructions:'I',tools:[],onEvent:()=>{}}),/not added/);
+  // Gemini: the preset default counts as added; another name is refused
+  settings.save({id:'gm',preset:'gemini'});settings.setKey('gm','AIza-test-key-123456');
+  assert.equal(live.setOptions('gm',{model:'gemini-live-1'}).model,'gemini-live-1');
+  assert.throws(()=>live.setOptions('gm',{model:'gemini-other'}),/not an added Live model/);
 });
 test('setOptions saves a realtime transcription model; another format refuses it and a format change drops it',async t=>{
   const {settings,file,live}=rig(t);
@@ -166,7 +178,7 @@ test('engine: an off transcription model is refused in setLive and at start; wit
 test('engine: setLive changes the model and voice of the chosen provider only while the microphone is off; a bad name is refused',async t=>{
   const root=mkdtempSync(join(tmpdir(),'glide-live-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const {settings,live}=rig(t);
-  settings.save(demoLive);settings.setKey('demo-live','demo-live-key-0000');
+  settings.save({...demoLive,models:{...demoLive.models,'gpt-realtime-mini':{format:'realtime'}}});settings.setKey('demo-live','demo-live-key-0000');
   const adapter=demoAdapter();
   const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,
     live:createLive({settings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true})});
@@ -174,7 +186,7 @@ test('engine: setLive changes the model and voice of the chosen provider only wh
   assert.throws(()=>a.setLive({voice:'cedar'}),/Choose a Live provider first/);
   a.setLive({provider:'demo-live'});
   const o=a.state.liveOptions[0];
-  assert.deepEqual([o.model,o.voice,o.host,o.models.map(m=>m.name),o.voices.length],['gpt-realtime-2.1','marin',null,['gpt-realtime-2.1'],10]);
+  assert.deepEqual([o.model,o.voice,o.host,o.models.map(m=>m.name),o.voices.length],['gpt-realtime-2.1','marin',null,['gpt-realtime-2.1','gpt-realtime-mini'],10]);
   a.setLive({voice:'cedar'});
   assert.equal(a.state.liveOptions[0].voice,'cedar');
   assert.throws(()=>a.setLive({voice:'bad voice!'}),/short name/);
@@ -185,6 +197,23 @@ test('engine: setLive changes the model and voice of the chosen provider only wh
   a.setLive({transcribe:'gpt-4o-transcribe'});
   assert.equal(a.state.liveOptions[0].transcribe,'gpt-4o-transcribe');
   assert.throws(()=>a.setLive({transcribe:'two words'}),/transcription model/);
+  assert.throws(()=>a.setLive({model:'gpt-realtime-typed'}),/not an added Live model/);
+  assert.equal(a.state.liveOptions[0].model,'gpt-realtime-mini');
   a.microphone('live');
   assert.throws(()=>a.setLive({voice:'ash'}),/Turn the microphone off/);
+});
+test('engine: a saved Live model that is not added is shown as missing and Live refuses to start (no switch to another model)',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-live-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {settings}=rig(t);
+  settings.save({...demoLive,options:{live:{model:'gpt-realtime-typed'}}});settings.setKey('demo-live','demo-live-key-0000');
+  const adapter=demoAdapter();
+  const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,
+    live:createLive({settings,WebSocket:DemoRealtimeSocket,fetch:demoFetch(),offline:true})});
+  await a.connect();t.after(()=>a.stop({quiet:true}));
+  a.setLive({provider:'demo-live'});
+  const o=a.state.liveOptions[0];
+  assert.deepEqual([o.model,o.modelMissing,o.modelOff,o.models.map(m=>m.name)],['gpt-realtime-typed',true,undefined,['gpt-realtime-2.1']]);
+  assert.throws(()=>a.microphone('live'),/Live voice model gpt-realtime-typed is not added/);assert.equal(a.live,null);
+  a.setLive({model:'gpt-realtime-2.1'});
+  assert.equal(a.state.liveOptions[0].modelMissing,undefined);
 });

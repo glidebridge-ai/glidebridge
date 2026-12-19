@@ -379,10 +379,10 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await run('(()=>{const s=document.getElementById("roleChat");s.value='+JSON.stringify(chatBefore)+';s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.model===chatBefore,'Chat model restored');
   await until(()=>run('!document.getElementById("roleChat").disabled'),'the Chat list is usable again after the second change');
-  // Use this model: the chosen Live voice model switched off is never shown (not in the list, not under Other…); the empty choice is selected and the page says why.
+  // Use this model: the chosen Live voice model switched off is never shown (not in the list; there is no Other…); the empty choice is selected and the page says why.
   const liveNow=agent.state.liveOptions.find(o=>o.id===agent.state.livePrefs.provider),liveId=liveNow.id+'/'+liveNow.model;
   await run('window.bridge.call("setPicker",{models:['+JSON.stringify(liveId)+']})');
-  await until(()=>run('(renderLive(),renderRoles(),(()=>{const s=document.getElementById("liveModelSelect");return s.value===""&&![...s.options].some(o=>o.value==='+JSON.stringify(liveNow.id+'\n'+liveNow.model)+')&&document.getElementById("liveModelOther").hidden&&document.getElementById("liveChoices").hidden'+
+  await until(()=>run('(renderLive(),renderRoles(),(()=>{const s=document.getElementById("liveModelSelect");return s.value===""&&![...s.options].some(o=>o.value==='+JSON.stringify(liveNow.id+'\n'+liveNow.model)+')&&!document.getElementById("liveModelOther")&&document.getElementById("liveChoices").hidden'+
     '&&document.getElementById("liveModel").textContent.startsWith("Live voice model "+'+JSON.stringify(liveNow.model)+'+" is off, so Live cannot start.")&&document.getElementById("roleChips").textContent.includes("Live: model "+'+JSON.stringify(liveNow.model)+'+" is off")})())'),'an off Live voice model is not shown; the page says why');
   await run('window.bridge.call("setPicker",{models:[]})');
   await until(()=>agent.state.picker.models.length===0&&!agent.state.liveOptions.some(o=>o.modelOff),'Live voice model on again');
@@ -397,7 +397,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   // In the migrated profile the old demo server is an Other server, which has a transcription API, so its speech-to-text model is a choice too.
   const sttChoices='whisper=Whisper base · on this PC,'+(process.argv.includes('--migrated')?'demo-server/demo-transcribe=demo-transcribe · Demo server,':'')+'demo-speech/demo-whisper=demo-whisper · Demo speech server';
   await until(async()=>await run('[...document.getElementById("sttSelect").options].map(o=>o.value+"="+o.textContent).join()')===sttChoices,'speech select lists the demo speech model');
-  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttServersLink").textContent'),'Add a speech-to-text model under Models & servers');
+  assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttNote").textContent.includes("Not used by Live")&&document.getElementById("sttServersLink").textContent'),'Add a speech-to-text model under Models & servers');
   await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech/demo-whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.sttProvider==='demo-speech/demo-whisper','speech-to-text model chosen');
   // Check model on a speech-to-text model sends half a second of silence (the demo server answers offline).
@@ -676,7 +676,7 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(await run('document.querySelector("#liveHint").hidden'),true);
   // P6: the Live model and voice are chosen in Preferences → Use models for and saved with the provider. One list over all Live servers: "model · server (turn-based)".
   assert.equal(await run('document.querySelector("#liveModelSelect").value+"|"+document.querySelector("#liveVoice").value'),'demo-live\ngpt-realtime-2.1|marin');
-  assert.equal(await run('[...document.querySelectorAll("#liveModelSelect option")].map(o=>o.textContent).join("|")'),'gpt-realtime-2.1 · Demo Live (offline) (turn-based)|Other model on Demo Live (offline)…');
+  assert.equal(await run('[...document.querySelectorAll("#liveModelSelect option")].map(o=>o.textContent).join("|")'),'gpt-realtime-2.1 · Demo Live (offline) (turn-based)','only added Live models; no Other…');
   assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
   // The transcription model shows for OpenAI Realtime only (the demo has no gpt-live or Gemini server, so the hidden case is a unit test).
   assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
