@@ -53,8 +53,9 @@ test('editableFocused false or unreadable is a hint: the batch types on; wait_un
   assert.equal(r.status,'complete');assert.equal(r.results[1].value,false);assert.deepEqual(w.acts,['click','type']);
 });
 test('other guards still stop the batch, with separate false and unknown messages',async()=>{
-  for(const [answer,text] of [[{cursorStable:false},/Guard false: cursorStable is false/],[{},/Guard unknown: cursorStable could not be read/]]){
-    const w=fake({inspect:()=>answer}),r=await run([{kind:'check',guard:'cursorStable'},click],w);
+  for(const [answer,text,expected] of [[{cursorStable:false},/^Check failed: cursorStable is false, expected true\.$/],[{cursorStable:true},/^Check failed: cursorStable is true, expected false\.$/,false],
+    [{},/Guard unknown: cursorStable could not be read/]]){
+    const w=fake({inspect:()=>answer}),r=await run([{kind:'check',guard:'cursorStable',...(expected===undefined?{}:{expected})},click],w);
     assert.equal(r.status,'failed');assert.deepEqual(w.acts,[]);assert.match(r.results[0].message,text);assert.equal(r.results[0].effect,'none');
   }
 });

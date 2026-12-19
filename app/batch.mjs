@@ -293,7 +293,7 @@ export async function runSteps({source,arm,watching=false,frame,windows,signal,h
             'Windows does not report a writable text field here (canvas or custom text boxes often do not). Check the image after typing.':'Could not read the field.';
         }else{
           if(value===null)throw Error('Guard unknown: '+step.guard+' could not be read.');
-          if(value!==expected)throw Error('Guard false: '+step.guard+' is '+value+'.');
+          if(value!==expected)throw Error('Check failed: '+step.guard+' is '+value+', expected '+expected+'.');
           message='Guard passed: '+step.guard+'.';
         }
       }else if(kind==='screenshot'){

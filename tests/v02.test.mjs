@@ -279,7 +279,7 @@ test('failed desktop checks and unknown effect reach the model without authorizi
           arguments:JSON.stringify({frame:info.frame,steps:ambiguous?[click,type]:[{kind:'check',guard:'focusOutsideAssistant'},click]})}]};
       }
       const output=input.find(i=>i.type==='function_call_output');
-      assert.match(output.output,ambiguous?/focus unverified.*Replan from this image/s:/Guard false: focusOutsideAssistant is false/);
+      assert.match(output.output,ambiguous?/focus unverified.*Replan from this image/s:/Check failed: focusOutsideAssistant is false, expected true\./);
       assert.equal(tools.length,1); // tools stay offered; only the stale frame is dropped
       return {text:'Explained after the batch stopped.'};
     };
