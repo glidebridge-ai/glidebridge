@@ -30,7 +30,7 @@ const codes=new Set([
   'ENOTFOUND','EAI_AGAIN','ABORT_ERR','ERR_ABORTED','ERR_NETWORK','UND_ERR_CONNECT_TIMEOUT',
   'UND_ERR_SOCKET','auth','timeout','network','aborted','interrupted','rate-limit','low-confidence','no-match','too-long','language','microphone','model','runtime','cpu','asset-integrity','engine','helper','startup-timeout',
   'bad-response','busy','unavailable','unexpected','unknown','expired','queue-full','soft-tail',
-  'start','restart','crash','fallback','user-active','failed','idle','go-away','step-limit',
+  'start','restart','crash','fallback','user-active','failed','idle','go-away','step-limit','context',
   'no-provider','not-confirmed','widget-active','not-visible','setup-stopped','closing',
   'host','http','too-big','size','hash','disk','damaged'
 ]);

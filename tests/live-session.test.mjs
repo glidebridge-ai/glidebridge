@@ -202,6 +202,13 @@ test('idle and time limit end the session; a dropped socket and a fatal error en
   assert.equal(d.diag.at(-1).errorName,'context_length_exceeded');assert.deepEqual(d.diag.at(-1).errorNames,{context_length_exceeded:1});
   const e=await started();e.emit({type:'error',code:'invalid_request',fatal:false});assert.equal(e.endedWith.length,0);e.s.end();
 });
+test('a too-long conversation ends Live with its own reason in the chat line, the end code `context` and the server name only',async()=>{
+  const r=await started();
+  r.emit({type:'error',code:'context',name:'context_length_exceeded',message:'The Live conversation got too long for the model.',fatal:true});
+  assert.deepEqual([r.endedWith[0].reason,r.endedWith[0].code],['error','context']);
+  assert.match(r.records.at(-1).text,/^Live session ended: the conversation got too long for the model, \d+:\d\d\.$/);
+  const end=r.diag.at(-1);assert.deepEqual([end.code,end.errorName],['context','context_length_exceeded']);
+});
 test('speaking keeps a session from going idle; sendText and note reach the socket',async()=>{
   const r=await started({idleMs:40});
   r.speaker.playing=true;

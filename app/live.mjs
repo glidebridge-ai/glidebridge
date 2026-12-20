@@ -8,7 +8,7 @@ import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
 import {PRESETS,STT_UNSUPPORTED,modelKind,viewFor} from './providers/formats.mjs';
 
-// Live formats (OpenAI Realtime, Azure gpt-live and Gemini Live). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
+// Live formats (OpenAI Realtime, gpt-live on Azure or OpenAI, and Gemini Live). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
 export const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
 export const GEMINI_VOICES=['Puck','Charon','Kore','Fenrir','Aoede','Leda','Orus','Zephyr'];
 export const LIVE_FORMATS={
@@ -27,7 +27,9 @@ export const LIVE_LIMITS=[5,10,15];
 const MAX_CALLS=6,MAX_STEPS=24,MAX_OUTPUT=32000,MAX_REPLY=8000,CONTEXT_CHARS=4000,WIRE_TYPES=30,SOFT_CODES=10,WORDS_WAIT=3000,TASK_CHARS=4000;
 const WIRE_TYPE=/^[A-Za-z][\w.-]{0,63}$/;
 const REASONS={closing:'the provider is closing the session',stopped:'stopped',limit:'time limit reached',idle:'no activity',dropped:'connection lost',error:'error'};
-const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',
+// An end code with its own words in the chat line (before the general reason).
+const CODE_REASONS={'step-limit':'step limit reached',context:'the conversation got too long for the model'};
+const CODES={auth:'auth',rate_limit:'rate-limit',server_error:'unavailable',network_error:'network',invalid_request:'bad-response',context:'context',
   'go-away':'go-away','step-limit':'step-limit',cancelled:'aborted',microphone:'microphone',helper:'helper','startup-timeout':'startup-timeout','queue-full':'queue-full','bad-response':'bad-response'};
 const END_CODES={stopped:'aborted',limit:'expired',idle:'idle',dropped:'network'};
 const diagCode=(reason,code)=>CODES[code]??END_CODES[reason]??(reason==='error'?'unexpected':undefined);
@@ -294,7 +296,7 @@ export class LiveSession{
     this.wordsWake?.();
     if(this.held){this.host.record('assistant',this.held,{origin:'live'});this.held=null;}
     if(this.began){
-      this.host.record('system','Live session ended: '+(code==='step-limit'?'step limit reached':REASONS[reason]??reason)+', '+clock(durationSec*1000)+'.');
+      this.host.record('system','Live session ended: '+(CODE_REASONS[code]??REASONS[reason]??reason)+', '+clock(durationSec*1000)+'.');
       this.host.ended?.({reason,code:diagCode(reason,code),durationSec});
     }
   }

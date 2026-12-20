@@ -125,6 +125,19 @@ test('errors after ready: harmless ones are non-fatal; others carry only our tex
   assert.equal(events.filter(e=>e.type==='closed').length,1);
   assert.equal(FakeSocket.last,ws,'no second socket was opened');
 });
+test('a too-long conversation (error event by code or message, or a failed response.done) is one fatal `context` error with our text only',async()=>{
+  const {ws,events}=await ready();
+  ws.say({type:'error',error:{type:'invalid_request_error',code:'context_length_exceeded',message:'sk-secret'}});
+  ws.say({type:'error',error:{type:'invalid_request_error',message:'This model\'s maximum context length is 32000 tokens. sk-secret'}});
+  ws.say({type:'response.done',response:{status:'failed',status_details:{type:'failed',error:{type:'invalid_request_error',code:'context_length_exceeded',message:'sk-secret'}}}});
+  const errors=events.filter(e=>e.type==='error');
+  assert.deepEqual(errors.map(e=>[e.code,e.fatal,e.name]),[['context',true,'context_length_exceeded'],['context',true,'invalid_request_error'],['context',true,'context_length_exceeded']]);
+  assert.ok(errors.every(e=>e.message==='The Live conversation got too long for the model. Start Live again to continue; your chat is kept.'));
+  assert.equal(events.some(e=>e.type==='turn-done'),false,'a context failure is not a normal turn');
+  assert.doesNotMatch(JSON.stringify(events),/secret|32000/);
+  ws.say({type:'error',error:{type:'invalid_request_error',code:'bad_value'}});
+  assert.equal(events.at(-1).code,'invalid_request','other request errors keep their code');
+});
 test('abort before ready closes and rejects; test() lists models with the key in the header',async()=>{
   const c=new AbortController(),p=make().connect({...params,signal:c.signal});
   const ws=FakeSocket.last;c.abort();

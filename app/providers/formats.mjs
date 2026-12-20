@@ -10,7 +10,7 @@ export const FORMATS={
   responses:{name:'Responses',create:createResponses,route:RESPONSES_ROUTE,path:'/responses'},
   anthropic:{name:'Anthropic Messages',create:createAnthropic,route:ANTHROPIC_ROUTE,path:'/messages'},
   realtime:{name:'OpenAI Realtime (Live)',live:true},
-  'gpt-live':{name:'Azure gpt-live (Live)',live:true},
+  'gpt-live':{name:'gpt-live (Live)',live:true},
   'gemini-live':{name:'Google Gemini Live',live:true},
   transcriptions:{name:'Audio transcriptions (speech-to-text)',stt:true,path:'/audio/transcriptions'},
   deepgram:{name:'Deepgram (speech-to-text)',stt:true,path:'/listen'}
@@ -22,7 +22,7 @@ const FREE_HEADER={default:'bearer',anthropic:'x-api-key'};
 const LOCAL=['chat','responses','anthropic'];
 // `base` is the pinned address of a fixed preset, or the suggested address of an editable one. `live` is the Live format a server of this preset offers without a chosen entry.
 export const PRESETS={
-  openai:{label:'OpenAI',base:'https://api.openai.com/v1',formats:['responses','chat','realtime','transcriptions'],header:{default:'bearer'},live:'realtime',help:'Your messages and screenshots go to api.openai.com with your key.'},
+  openai:{label:'OpenAI',base:'https://api.openai.com/v1',formats:['responses','chat','realtime','gpt-live','transcriptions'],header:{default:'bearer'},live:'realtime',help:'Your messages and screenshots go to api.openai.com with your key.'},
   anthropic:{label:'Anthropic',base:'https://api.anthropic.com/v1',formats:['anthropic'],header:{default:'x-api-key'},help:'Your messages and screenshots go to api.anthropic.com with your key.'},
   gemini:{label:'Google Gemini (Live)',base:'https://generativelanguage.googleapis.com/v1beta',formats:['gemini-live'],header:{default:'goog'},live:'gemini-live',help:'Used only for Live voice. It does not appear in the model list.'},
   azure:{label:'Azure (Microsoft Foundry)',base:null,azure:true,formats:['chat','responses','anthropic','realtime','gpt-live','transcriptions'],header:{default:'api-key',anthropic:'x-api-key'},help:'Enter the resource name. Add each deployment by name.'},

@@ -1,7 +1,7 @@
 // OpenAI Realtime over a WebSocket (#19 Live mode): wire mapping only. The key goes only in the upgrade header, never in the address.
 // Everything outside (the socket class, the key reader, fetch) is injected, so tests and the demo never touch the network.
 // Never retries and never reconnects: a lost socket is reported once as `closed`. Our own error texts only; a server message is dropped.
-import {ProviderError,endpoint,errorName,keyHeaders,liveCheck,send} from './common.mjs';
+import {ProviderError,contextFull,endpoint,errorName,keyHeaders,liveCheck,send} from './common.mjs';
 import {toTools} from './openai-responses.mjs';
 import {LIVE_RATE,toBase64Chunks,upsample16to24,upsampleState} from '../live-audio.mjs';
 
@@ -16,18 +16,18 @@ export function realtimeUsage(u){
   return {input_tokens:input,output_tokens:output,...(cached!==undefined&&cached<=input?{input_tokens_details:{cached_tokens:cached}}:{})};
 }
 // An error event or close becomes one of our own errors; the server text is never passed on.
-// `errorName` keeps the server's code (else type) name for the diagnostics end row; the message stays our own text.
-export function failure(label,code='',type=''){
-  const err=failureOf(label,code,type),name=errorName(code,type);
+// `errorName` keeps the server's code (else type) name for the diagnostics end row; the message stays our own text. The server `message` is only matched (a too-long conversation).
+export function failure(label,code='',type='',message=''){
+  const err=failureOf(label,code,type,message),name=errorName(code,type);
   if(name)err.errorName=name;
   return err;
 }
-function failureOf(label,code,type){
+function failureOf(label,code,type,message){
   const c=String(code)+' '+String(type);
   if(/invalid_api_key|authentication|unauthorized|permission|forbidden/i.test(c))return new ProviderError('auth',label+' refused the request. Check the key and access rights.');
   if(/rate_limit|quota|insufficient/i.test(c))return new ProviderError('rate_limit',label+' is rate limiting requests. Try again later.',{retryable:true});
   if(/server_error|overloaded|unavailable|timeout/i.test(c))return new ProviderError('server_error',label+' had a server error.',{retryable:true});
-  return new ProviderError('invalid_request',label+' rejected the request.');
+  return contextFull(code,type,message)??new ProviderError('invalid_request',label+' rejected the request.');
 }
 // Errors that only say a request did not fit the moment (an answer while a response runs, a truncate or delete that missed). They do not end Live.
 const harmless=/active_response|cancel_not_active|item_truncate|item_delete|item_not_found|invalid_item/i;
@@ -135,12 +135,15 @@ export function createOpenAiRealtime({config,getKey=()=>undefined,WebSocket=glob
           case 'response.done':{
             responseActive=false;
             const usage=realtimeUsage(msg.response?.usage);
-            const error=msg.response?.status_details?.error,name=statusOf(msg.response?.status)==='failed'?errorName(error?.code,error?.type,msg.response?.status_details?.reason):undefined;
+            const error=msg.response?.status_details?.error,failed=statusOf(msg.response?.status)==='failed',name=failed?errorName(error?.code,error?.type,msg.response?.status_details?.reason):undefined;
+            // A response that failed because the conversation is too long for the model ends Live like an error event, with our own text.
+            const full=failed?contextFull(error?.code,error?.type,error?.message):undefined;
+            if(full){emit({type:'error',code:full.code,message:full.message,fatal:true,...(name?{name}:{})});break;}
             emit({type:'turn-done',status:statusOf(msg.response?.status),...(usage?{usage}:{}),...(name?{errorName:name}:{})});
             break;
           }
           case 'error':{
-            const err=failure(label,msg.error?.code,msg.error?.type);
+            const err=failure(label,msg.error?.code,msg.error?.type,msg.error?.message);
             if(!ready)return fail(err);
             emit({type:'error',code:err.code,message:err.message,fatal:!harmless.test(String(msg.error?.code)+' '+String(msg.error?.type)),...(err.errorName?{name:err.errorName}:{})});
             break;

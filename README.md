@@ -103,7 +103,7 @@ Glidebridge works with ChatGPT sign-in alone. You can also add models from other
 Three ideas are enough:
 
 - A **server** is an **address plus a key**. You add it once with **＋ Add → New server…**.
-- Each **model** has an **API format**: Chat Completions, Responses, Anthropic Messages, OpenAI Realtime (Live) or Azure gpt-live (Live). The format says how Glidebridge talks to that model. Most servers use Chat Completions. Presets pick the format for you.
+- Each **model** has an **API format**: Chat Completions, Responses, Anthropic Messages, OpenAI Realtime (Live) or gpt-live (Live). The format says how Glidebridge talks to that model. Most servers use Chat Completions. Presets pick the format for you.
 - **Only the models you choose show** in the model picker. You can show all of a server's models, or only a few. The switch at the start of a model row hides or shows that one model in the picker only.
 - Each model has a **type badge**: **Chat**, **Live voice**, **Speech-to-text** or **Not supported yet**. Only Chat models go to the model picker; only Live voice models go to Live. If the guess is wrong, change **Type** in **Model settings**. See [Model types](docs/MODELS.md).
 
@@ -148,7 +148,7 @@ The **API format** for each deployment:
 | A normal chat model (for example a GPT model) | **Chat Completions** (or **Responses** if you want that API) |
 | A Claude model | **Anthropic Messages** |
 | A realtime voice model, for Live | **OpenAI Realtime (Live)** |
-| `gpt-live-1`, for Live | **Azure gpt-live (Live)** |
+| `gpt-live-1`, for Live | **gpt-live (Live)** |
 
 For chat models and realtime, Glidebridge uses `https://<resource>.openai.azure.com/openai/v1`. For Claude it uses `https://<resource>.services.ai.azure.com/anthropic/v1`. Azure uses the `api-key` header (the app does this for you).
 
@@ -179,7 +179,7 @@ Use **One model by URL…** when someone gave you a full model address.
 3. Choose **Check address**. The app shows the **API format** and the **Host** it found, and says whether the model joins one of your servers or makes a new one. **No request is sent.**
 4. Type the model or deployment name (and the key if it is a new server), then choose **Add model**.
 
-The format comes from the end of the address: `/chat/completions`, `/responses`, `/v1/messages`, `/realtime` (the model name is in `?model=`) or `/live/sessions` (Azure gpt-live). Nothing is sent to the host until you use the model or press **Check**.
+The format comes from the end of the address: `/chat/completions`, `/responses`, `/v1/messages`, `/realtime` (the model name is in `?model=`) or `/live/sessions` (gpt-live, on Azure or OpenAI). Nothing is sent to the host until you use the model or press **Check**.
 
 ### 8. Choose models, Check and settings
 
@@ -197,10 +197,11 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 1. Add an OpenAI, Google Gemini or Azure key (recipes 2 and 4). Gemini is **Google Gemini (Live)** with `https://generativelanguage.googleapis.com/v1beta`.
 2. **Preferences → Use models for → Voice – Live conversation**: choose the **Live voice model** (model and server in one list) and the **Voice**. The Live voice model list shows only Live models that you added and that are on (Gemini's `gemini-live-1` needs no row). To use another one, add it under **Models & servers** first, for example by URL `https://api.openai.com/v1/realtime?model=gpt-realtime-2.1`. The **Voice** list has **Other…** if yours is not there. Set **Microphone during replies** (**Muted while it speaks (speakers)** or **Always open (headset)**) and the **Time limit**.
 3. Voices for OpenAI and Azure: marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse. Voices for Gemini: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. Gemini uses `gemini-live-1`. For OpenAI, add a Live model such as `gpt-realtime-2.1`; a key alone is not enough.
-4. For Azure `gpt-live-1`, tasks run with the chat model selected on the main page. Its tokens are charged as usual.
+4. For `gpt-live-1`, tasks run with the chat model selected on the main page. Its tokens are charged as usual. gpt-live works on Azure and on OpenAI. On OpenAI, add `gpt-live-1` with the **gpt-live (Live)** format (or by URL `wss://api.openai.com/v1/live/sessions`); your OpenAI key goes in the `Authorization: Bearer` header. gpt-live on OpenAI is not yet tested with a real key.
 5. For OpenAI Realtime (OpenAI, and Azure realtime deployments), choose the **Transcription model**. It writes what you say as text in the chat. The list starts with Whisper on this PC, named as in **Speech-to-text** (**Whisper base · on this PC**, or **Whisper large-v3-turbo · on this PC** when that is your Speech-to-text choice and it is downloaded). Then come the speech-to-text models of the same server that are on, as "model · server" (for example `gpt-4o-transcribe`, or your Azure transcription deployment). A `MAI-Transcribe` model is shown with **(not supported yet)** and cannot be chosen. With a server model, the server writes your words. With Whisper on this PC, your words are written on this computer and nothing extra is sent. If you choose nothing, the first server model is used; with none, Whisper on this PC. To use a new server model, add it under **Models & servers** first.
 6. The line under the lists shows the model, the voice, the transcription model (OpenAI Realtime) and where the audio goes. There is no voice preview, because it would cost money.
 7. If the **Live** button is gray, a short line under the message box says why (for example the microphone is on). See [Model types](docs/MODELS.md) for more help.
+8. If the talk gets too long for the Live model, Live ends and says so. Start Live again to continue; your chat is kept.
 
 ### What is sent where
 
@@ -211,7 +212,7 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 | **Check** | One tiny request per chosen model (Live: a session, no audio) | That server |
 | **Check address** (URL form) | Nothing | Nowhere |
 | Use Live | Microphone audio and screenshots | The Live provider |
-| A task in Azure gpt-live Live | The task turn (your Live words, tool output, screenshots) | The server of the chat model selected on the main page |
+| A task in gpt-live Live | The task turn (your Live words, tool output, screenshots) | The server of the chat model selected on the main page |
 | Any of the above | Your key | Only in a request header to that server, never in the address |
 
 A server on this PC (`127.0.0.1`, `localhost`) stays on this PC. Another computer needs `https` and the "another computer" tick. Glidebridge never follows a redirect and never switches to another model by itself. When you change a server's address or key header, the saved key is **cleared** for safety, and you type it again.

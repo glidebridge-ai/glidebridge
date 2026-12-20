@@ -23,6 +23,7 @@ test('parseModelURL: every path row, host to preset, and the base',()=>{
     ['wss://r1.openai.azure.com/openai/v1/realtime?model=rt-dep&api-version=x','azure','realtime','https://r1.openai.azure.com/openai/v1','rt-dep'],
     ['wss://r1.openai.azure.com/openai/v1/live/sessions','azure','gpt-live','https://r1.openai.azure.com/openai/v1','gpt-live-1'],
     ['https://api.openai.com/v1/responses','openai','responses','https://api.openai.com/v1',''],
+    ['wss://api.openai.com/v1/live/sessions','openai','gpt-live','https://api.openai.com/v1','gpt-live-1'],
     ['https://api.anthropic.com/v1/messages','anthropic','anthropic','https://api.anthropic.com/v1',''],
     ['https://openrouter.ai/api/v1/chat/completions','openrouter','chat','https://openrouter.ai/api/v1',''],
     ['https://api.groq.com/openai/v1/chat/completions/','groq','chat','https://api.groq.com/openai/v1',''],
@@ -45,7 +46,6 @@ test('parseModelURL: refusals',()=>{
   refuse('https://r1.openai.azure.com/openai/v1/embeddings',/known API path/);
   refuse('https://r1.openai.azure.com/openai/v1',/known API path/);
   refuse('https://api.openai.com/v1/messages',/does not offer/);
-  refuse('https://api.openai.com/v1/live/sessions',/does not offer/);
   refuse('https://api.anthropic.com/v1/chat/completions',/does not offer/);
   refuse('https://gw.example.com/v1/live/sessions',/does not offer/);
   refuse('https://user:pw@gw.example.com/v1/chat/completions',/user name/);

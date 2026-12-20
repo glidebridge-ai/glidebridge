@@ -13,6 +13,7 @@ import {TurnTiming} from './turn-timing.mjs';
 import {speechTuning,DICTATION_LIMIT_MS} from './voice.mjs';
 import {LiveSession,liveInstructions,LIVE_LIMITS,LIVE_WHISPER} from './live.mjs';
 import {STT_UNSUPPORTED} from './providers/formats.mjs';
+import {CONTEXT_TEXT} from './providers/common.mjs';
 import {WHISPER_ID} from './stt.mjs';
 import {TURBO_ID} from './whisper-models.mjs';
 const TURBO_FALLBACK='Whisper large-v3-turbo is missing or damaged, so Whisper base on this PC is used now. Download it again under Preferences → Models & servers → On this PC.';
@@ -845,7 +846,8 @@ export class Assistant {
         this.live=null;this.state.live=null;this.voiceControl?.abort();this.voiceControl=null;this.closeAsk();this.stopLiveTask();
         const bad=reason==='error'||reason==='dropped';
         this.state.voice='off';this.state.voiceDetail={status:bad?'error':'stopped',code,level:0,live:true};
-        if(bad)this.note(reason==='dropped'?'Live lost its connection to '+info.label+'.':'Live stopped: '+info.label+' reported a problem.','error','Live uses '+info.label+'. Glidebridge does not reconnect or switch to another engine by itself. Start Live again when you are ready.');
+        if(code==='context')this.note(CONTEXT_TEXT,'error');
+        else if(bad)this.note(reason==='dropped'?'Live lost its connection to '+info.label+'.':'Live stopped: '+info.label+' reported a problem.','error','Live uses '+info.label+'. Glidebridge does not reconnect or switch to another engine by itself. Start Live again when you are ready.');
         else if(reason==='closing')this.note('Live ended: '+info.label+' is closing the session. Start it again to continue.');
         else if(reason==='limit')this.note(code==='step-limit'?'Live ended: the model kept asking for actions after the step limit. Start it again to continue.':'Live ended: the time limit was reached. Start it again to continue.');
         else if(reason==='idle')this.note('Live ended after 2 minutes without activity.');

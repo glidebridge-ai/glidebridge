@@ -115,14 +115,14 @@ test('settings: a text-to-speech model cannot be saved or added by URL; a saved 
 test('router.list: every row has a type badge; a saved Type and a Live hint count',async t=>{
   const s=store(temp(t));
   s.save({id:'oa',preset:'openai',label:'OA',models:{'whisper-1':{kind:'chat'}}});s.setKey('oa','sk-test-key-1234');
-  const fetch=async()=>Response.json({data:[{id:'gpt-4o'},{id:'gpt-realtime-1'},{id:'whisper-1'},{id:'gpt-4o-transcribe'},{id:'tts-1'}]});
+  const fetch=async()=>Response.json({data:[{id:'gpt-4o'},{id:'gpt-realtime-1'},{id:'gpt-live-1'},{id:'whisper-1'},{id:'gpt-4o-transcribe'},{id:'tts-1'}]});
   const list=await createRouter({chatgpt,settings:s,fetch}).list('oa');
-  assert.deepEqual(list.items.map(i=>[i.remoteId,i.kind]),[['gpt-4o','chat'],['gpt-realtime-1','live'],['whisper-1','chat'],['gpt-4o-transcribe','stt'],['tts-1','tts']]);
-  assert.deepEqual(list.items.map(i=>i.format),[undefined,'realtime',undefined,undefined,undefined],'a realtime name gets the Realtime format; speech names keep the server format');
+  assert.deepEqual(list.items.map(i=>[i.remoteId,i.kind]),[['gpt-4o','chat'],['gpt-realtime-1','live'],['gpt-live-1','live'],['whisper-1','chat'],['gpt-4o-transcribe','stt'],['tts-1','tts']]);
+  assert.deepEqual(list.items.map(i=>i.format),[undefined,'realtime','gpt-live',undefined,undefined,undefined],'a realtime or gpt-live name gets its Live format; speech names keep the server format');
 });
 
 test('listedFormat: a listed Live name gets a Live format only when the server type offers it',()=>{
-  const rows=[['gpt-realtime','azure','realtime'],['gpt-4o-mini-realtime-preview','openai','realtime'],['gpt-live-1','azure','gpt-live'],['gpt-live-1','openai',undefined],
+  const rows=[['gpt-realtime','azure','realtime'],['gpt-4o-mini-realtime-preview','openai','realtime'],['gpt-live-1','azure','gpt-live'],['gpt-live-1','openai','gpt-live'],['gpt-live-1','litellm',undefined],
     ['gpt-realtime','ollama',undefined],['gpt-4o','azure',undefined],['whisper-1','azure',undefined],['gpt-realtime-transcribe','azure',undefined],['realtime-tts','litellm',undefined],[undefined,'azure',undefined]];
   for(const [name,preset,format] of rows)assert.equal(listedFormat(name,PRESETS[preset]),format,String(name)+' '+preset);
 });

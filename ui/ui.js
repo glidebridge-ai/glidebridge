@@ -1673,7 +1673,7 @@ $('modelsPanel').onkeydown = event => {
 };
 // Model servers (#17). Provider data enters the page only through textContent or input values; a key is never shown, stored or prefilled.
 // Server presets: the same ids as app/providers/formats.mjs (a test keeps them in step). `base` is pinned for a vendor preset and only suggested for a free one.
-const formatNames = {chat: 'Chat Completions', responses: 'Responses', anthropic: 'Anthropic Messages', realtime: 'OpenAI Realtime (Live)', 'gpt-live': 'Azure gpt-live (Live)', 'gemini-live': 'Google Gemini Live', transcriptions: 'Audio transcriptions (speech-to-text)', deepgram: 'Deepgram (speech-to-text)'};
+const formatNames = {chat: 'Chat Completions', responses: 'Responses', anthropic: 'Anthropic Messages', realtime: 'OpenAI Realtime (Live)', 'gpt-live': 'gpt-live (Live)', 'gemini-live': 'Google Gemini Live', transcriptions: 'Audio transcriptions (speech-to-text)', deepgram: 'Deepgram (speech-to-text)'};
 const chatFormats = ['chat', 'responses', 'anthropic'], sttFormats = ['transcriptions', 'deepgram'];
 // The speech-to-text API format of a saved speech-to-text model (the same rule as app/stt.mjs sttFormatOf): its own format, else the first one of its server type.
 function sttFormatOf(provider, remoteId) {
@@ -1682,7 +1682,7 @@ function sttFormatOf(provider, remoteId) {
 }
 const sttOnly = preset => Boolean(preset) && !preset.formats.some(f => chatFormats.includes(f)) && preset.formats.some(f => sttFormats.includes(f));
 const providerPresets = {
-  openai: {name: 'OpenAI', url: 'https://api.openai.com/v1', formats: ['responses', 'chat', 'realtime', 'transcriptions'], help: 'Your messages and screenshots go to api.openai.com with your key.'},
+  openai: {name: 'OpenAI', url: 'https://api.openai.com/v1', formats: ['responses', 'chat', 'realtime', 'gpt-live', 'transcriptions'], help: 'Your messages and screenshots go to api.openai.com with your key.'},
   anthropic: {name: 'Anthropic', url: 'https://api.anthropic.com/v1', formats: ['anthropic'], help: 'Your messages and screenshots go to api.anthropic.com with your key.'},
   gemini: {name: 'Google Gemini (Live)', url: 'https://generativelanguage.googleapis.com/v1beta', formats: ['gemini-live'], help: 'Used only for Live voice. It does not appear in the model list.'},
   azure: {name: 'Azure (Microsoft Foundry)', azure: true, formats: ['chat', 'responses', 'anthropic', 'realtime', 'gpt-live', 'transcriptions'], help: 'Enter the resource name. Add each deployment by name.'},

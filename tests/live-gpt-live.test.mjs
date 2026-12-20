@@ -203,6 +203,39 @@ test('test() lists models with the api-key header; check() opens a session with 
   const bad=a.check({model:'x'});FakeSocket.last.open();FakeSocket.last.say({type:'error',error:{code:'unauthorized'}});
   assert.deepEqual(await bad,{code:'auth'});
 });
+test('OpenAI server type: wss://api.openai.com/v1/live/sessions with a Bearer key, the model in session.start; test() and check() use the same base and header',async()=>{
+  const openai={id:'oa',label:'My OpenAI',preset:'openai',headerStyle:'auto',remote:true,auth:'key'};
+  let seen;
+  const a=createGptLive({config:viewFor(openai,'gpt-live'),getKey:()=>'sk-test-key-123456',WebSocket:FakeSocket,closeWait:30,
+    fetch:async(url,init)=>{seen={url,init};return new Response('{"data":[]}',{status:200});}});
+  const p=a.connect({...params,onEvent:()=>{}}),ws=FakeSocket.last;ws.open();ws.say({type:'session.started'});await p;
+  assert.equal(ws.url,'wss://api.openai.com/v1/live/sessions');assert.doesNotMatch(ws.url,/\?|sk-test/);
+  assert.equal(ws.opts.headers.authorization,'Bearer sk-test-key-123456');assert.equal(ws.opts.headers['api-key'],undefined);
+  assert.deepEqual(ws.sent[0].session,{model:'gpt-live-1',instructions:'Be brief.',audio:{output:{voice:'marin'}},delegation:{type:'client'}});
+  assert.deepEqual(await a.test(),{ok:true});
+  assert.equal(seen.url,'https://api.openai.com/v1/models');assert.equal(seen.init.headers.authorization,'Bearer sk-test-key-123456');
+  const c=a.check({model:'gpt-live-1'}),cs=FakeSocket.last;cs.open();cs.say({type:'session.started'});
+  assert.deepEqual(await c,{code:'works'});assert.equal(cs.url,'wss://api.openai.com/v1/live/sessions');
+});
+test('createLive: a gpt-live entry on an OpenAI server is a Live model and its check uses the OpenAI address',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'gb-gptlive-oa-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const settings=new ProviderSettings({file:join(dir,'p.json'),keyFile:join(dir,'k.json'),safeStorage:demoSafeStorage});
+  settings.save({id:'oa',label:'My OpenAI',preset:'openai',models:{'gpt-live-1':{format:'gpt-live'}}});settings.setKey('oa','sk-test-key-123456');
+  const live=createLive({settings,WebSocket:FakeSocket,fetch:async()=>{throw Error('no network');}});
+  const v=live.list()[0];
+  assert.deepEqual([v.format,v.model,v.host],['gpt-live','gpt-live-1','api.openai.com']);
+  const p=live.check('oa','gpt-live-1','gpt-live'),ws=FakeSocket.last;ws.open();ws.say({type:'session.started'});
+  assert.deepEqual(await p,{code:'works'});
+  assert.equal(ws.url,'wss://api.openai.com/v1/live/sessions');assert.equal(ws.opts.headers.authorization,'Bearer sk-test-key-123456');
+});
+test('a too-long conversation error is fatal with our own code and text; the server name is kept, never its message',async()=>{
+  const events=[],{ws}=await ready({},{},events);
+  ws.say({type:'error',error:{type:'invalid_request_error',code:'context_length_exceeded',message:'leaks '+KEY}});
+  const e=events.at(-1);
+  assert.deepEqual([e.type,e.code,e.fatal,e.name],['error','context',true,'context_length_exceeded']);
+  assert.equal(e.message,'The Live conversation got too long for the model. Start Live again to continue; your chat is kept.');
+  assert.ok(!JSON.stringify(events).includes(KEY));
+});
 
 // ---- createLive wiring: no tool model choice, Check and the tool flow through LiveSession and decode ----
 function rig(t,models={'live-dep':{format:'gpt-live'},'resp-dep':{format:'responses'},'rt-dep':{format:'realtime'},'chat-dep':{}}){

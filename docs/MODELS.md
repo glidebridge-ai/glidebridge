@@ -38,7 +38,7 @@ You can also add a **server**. A server is an **address plus a key**. Each model
 | **Responses** | OpenAI API key, Azure, some local servers |
 | **Anthropic Messages** | Anthropic API key, Claude on Azure, some gateways |
 | **OpenAI Realtime (Live)** | Live voice only (see part 4) |
-| **Azure gpt-live (Live)** | Live voice only (see part 4) |
+| **gpt-live (Live)** | Live voice only (see part 4) |
 
 ### Server types (presets)
 
@@ -46,10 +46,10 @@ Choose **Preferences → Models & servers → ＋ Add → New server…** and pi
 
 | Tile | Address | Formats |
 | --- | --- | --- |
-| OpenAI | `https://api.openai.com/v1` (fixed) | Responses, Chat Completions, OpenAI Realtime |
+| OpenAI | `https://api.openai.com/v1` (fixed) | Responses, Chat Completions, OpenAI Realtime, gpt-live |
 | Anthropic | `https://api.anthropic.com/v1` (fixed) | Anthropic Messages |
 | Google Gemini (Live) | `https://generativelanguage.googleapis.com/v1beta` (fixed) | Live only, no chat models |
-| Azure (Microsoft Foundry) | Your resource name | Chat Completions, Responses, Anthropic Messages, OpenAI Realtime, Azure gpt-live |
+| Azure (Microsoft Foundry) | Your resource name | Chat Completions, Responses, Anthropic Messages, OpenAI Realtime, gpt-live |
 | OpenRouter, Groq | Fixed | Chat Completions |
 | Ollama, LM Studio, llama.cpp, vLLM | On this PC (`127.0.0.1`), you can change it | Chat Completions, and Responses or Anthropic Messages on some |
 | LiteLLM / company gateway, Other | You type it | Chat Completions, Responses, Anthropic Messages, OpenAI Realtime |
@@ -78,13 +78,13 @@ Text-to-speech models (`tts`) are not supported: they are not shown, **Get model
 How Glidebridge finds the type (`modelKind` in `app/providers/formats.mjs`):
 
 1. If you chose a **Type** in **Model settings** and it fits the API format, that type is used.
-2. A model with a Live format (OpenAI Realtime, Azure gpt-live) is **Live voice**. A model with a speech-to-text format (Audio transcriptions, Deepgram) is always **Speech-to-text**.
+2. A model with a Live format (OpenAI Realtime, gpt-live) is **Live voice**. A model with a speech-to-text format (Audio transcriptions, Deepgram) is always **Speech-to-text**.
 3. Else the name is checked: `tts`, `text-to-speech` or `mai-voice` → text-to-speech (not supported, see above); `transcri…`, `whisper`, `speech-to-text`, `stt`, `asr` or `nova-<number>` → **Speech-to-text**.
 4. Everything else is **Chat**. ChatGPT models and models that are only listed (not saved) are always **Chat**.
 
 The name check is only a guess. If it is wrong, open **⚙** on the row and change **Type**. **Check models** sends half a second of silence to a Speech-to-text model (no microphone is needed).
 
-**Use this model** is the switch at the start of each row (Chat, Live voice and Speech-to-text). A model that is **off** is used nowhere: not in the model button, not for workers, and not in any list under **Use models for**. If the chat model is switched off, the chat moves to the first chat model that is on (A to Z) and says so; if no chat model is on, you see an error until you switch one on. Off models are never shown in **Use models for**. If you chose a speech-to-text, Live voice or transcription model and then switch it off, its list shows an empty choice (for example **Choose a speech-to-text model**) and a warning says which model is off. Glidebridge does not change it to another model for you: the microphone or Live does not start until you switch it on or choose another one. The Live **Transcription model** is different: a chosen one that is off (or removed) is not used, and **Whisper on this PC** writes your words instead; the list shows it selected, a line under it says which model to switch on (or to add one), and Live says so when it starts. Azure gpt-live runs its tasks with the chat model of the main page: if that model is off, a task gets a short spoken answer that says so. Google Gemini Live has no model rows, so it is always on. The off list is saved as `picker.models` in `preferences.json`. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
+**Use this model** is the switch at the start of each row (Chat, Live voice and Speech-to-text). A model that is **off** is used nowhere: not in the model button, not for workers, and not in any list under **Use models for**. If the chat model is switched off, the chat moves to the first chat model that is on (A to Z) and says so; if no chat model is on, you see an error until you switch one on. Off models are never shown in **Use models for**. If you chose a speech-to-text, Live voice or transcription model and then switch it off, its list shows an empty choice (for example **Choose a speech-to-text model**) and a warning says which model is off. Glidebridge does not change it to another model for you: the microphone or Live does not start until you switch it on or choose another one. The Live **Transcription model** is different: a chosen one that is off (or removed) is not used, and **Whisper on this PC** writes your words instead; the list shows it selected, a line under it says which model to switch on (or to add one), and Live says so when it starts. gpt-live runs its tasks with the chat model of the main page: if that model is off, a task gets a short spoken answer that says so. Google Gemini Live has no model rows, so it is always on. The off list is saved as `picker.models` in `preferences.json`. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
 
 ### Model settings (one model)
 
@@ -173,7 +173,7 @@ Live is a spoken conversation with a cloud voice model. Your microphone audio, a
 | Live type | Server | How it works | Tools |
 | --- | --- | --- | --- |
 | **OpenAI Realtime** | OpenAI key, Azure realtime deployment, gateway | Turn-based: you speak, the model answers | Yes, the model calls them itself |
-| **Azure gpt-live** (`gpt-live-1`) | Azure | Full-duplex: it listens while it talks | Through the chat model of the main page |
+| **gpt-live** (`gpt-live-1`) | Azure, OpenAI (not yet tested with a real OpenAI key) | Full-duplex: it listens while it talks | Through the chat model of the main page |
 | **Google Gemini Live** | Gemini key | Turn-based, you can interrupt | Yes, the model calls them itself |
 
 In **Preferences → Use models for → Voice – Live conversation**:
@@ -182,8 +182,8 @@ In **Preferences → Use models for → Voice – Live conversation**:
 - Live does not use the **Speech-to-text** setting; it sends your audio to the Live voice model.
 - **Voice**. The list has **Other…** for a name that is not listed.
 - **Transcription model**: only for OpenAI Realtime. It writes what you say as text in the chat. The list starts with Whisper on this PC, named as in **Speech-to-text** (**Whisper base · on this PC**, or **Whisper large-v3-turbo · on this PC** when that is your Speech-to-text choice and it is downloaded). Then come the **Speech-to-text** models of the same server that are on, as "model · server". A `MAI-Transcribe` model is shown with **(not supported yet)** and cannot be chosen. With a server model, the server writes your words (on Azure, add your transcription **deployment name** as a model first). With Whisper on this PC, your words are written on this computer and nothing extra is sent. If you did not choose one, the first server model that can be used is used; if there is none, Whisper on this PC. If the server has speech-to-text models that are off, a line says "Switch on … under Models & servers to use the server."; if it has none that can be used: "Add a speech-to-text model (for example gpt-4o-transcribe) under Models & servers to use the server." If a saved model is gone or not supported, a line says so and Whisper on this PC is used.
-- **Tasks with Azure gpt-live**: gpt-live has no tools of its own. It hands each task to Glidebridge, and the chat model selected on the main page does it, with the same tools and checks as a typed message. The result is said aloud. There is no setting for this.
-- **Microphone during replies** (was **Echo guard**): **Muted while it speaks (speakers)** (the microphone is ignored while the voice speaks) or **Always open (headset)** (you can interrupt by voice). **Azure gpt-live always uses Always open**: it listens while it talks and sends audio all the time, so Muted would keep the microphone muted. Use headphones with gpt-live.
+- **Tasks with gpt-live**: gpt-live has no tools of its own. It hands each task to Glidebridge, and the chat model selected on the main page does it, with the same tools and checks as a typed message. The result is said aloud. There is no setting for this.
+- **Microphone during replies** (was **Echo guard**): **Muted while it speaks (speakers)** (the microphone is ignored while the voice speaks) or **Always open (headset)** (you can interrupt by voice). **gpt-live always uses Always open**: it listens while it talks and sends audio all the time, so Muted would keep the microphone muted. Use headphones with gpt-live.
 - **Time limit**: 5, 10 or 15 minutes.
 
 ## 6. When something does not work
@@ -192,6 +192,7 @@ In **Preferences → Use models for → Voice – Live conversation**:
 - **The first click on Live shows a notice.** This is on purpose. Read it and choose to start. It tells you that audio and screenshots go online.
 - **Check model works, but Live does nothing.** **Check** opens a session and sends **no audio**. So it cannot show sound problems. Try **Always open (headset)** in **Microphone during replies** (gpt-live always uses it). Then look at the `live` rows in the diagnostics log (**Preferences → Privacy & diagnostics → Show log file**). The end row counts the audio frames sent, the highest microphone level, the time the microphone was muted during replies and the names of the server events. It never holds audio or text.
 - **Live ended with an error.** The `live` end row has `errorName`: the server's own name for the error that ended the session (for example `invalid_api_key` or `INVALID_ARGUMENT`), and `errorNames`: a count of every server error name in the session (at most 10 names, also from failed turns). Only names are kept, never the error message.
+- **Live ended: the conversation got too long.** The Live model can only keep a limited amount of talk. When the server says the talk is too long, Live ends and says: "The Live conversation got too long for the model. Start Live again to continue; your chat is kept." Start Live again: the new session gets a short piece of the recent chat.
 - **Live did not start, with no message.** The diagnostics log has a `live` row with `phase: refused` and a short code (for example `busy` or `no-provider`).
 - **"Not found" on Azure.** The name is not a deployment. Add the exact **deployment name** and press **Check**.
 - **A screen task says the model cannot see.** Turn on **images** in **Model settings**, or pick a model that can see.

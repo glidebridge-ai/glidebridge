@@ -1,4 +1,5 @@
-// Azure gpt-live-1 over a WebSocket (#19 Live mode, Phase 4 P7): wire mapping only. The key goes only in the upgrade header (`api-key` for Azure), never in the address.
+// gpt-live-1 over a WebSocket (#19 Live mode, Phase 4 P7), on Azure or OpenAI (`<base>/live/sessions`): wire mapping only. The key goes only in the upgrade header
+// (`api-key` for Azure, Bearer for OpenAI; OpenAI is not yet tested with a real key), never in the address.
 // Everything outside (the socket class, the key reader, fetch) is injected, so tests never touch the network.
 // Tasks: the live model cannot name a tool call itself, so it delegates to the client (`delegation:{type:'client'}`, the only mode used). The app runs the task with
 // the chat model of the main page and returns a short result with `answer`. Never retries and never reconnects. Our own error texts only.
@@ -126,7 +127,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             if(closing||msg.reason==='close_requested')finish(1000);
             break;
           case 'error':{
-            const err=failure(label,msg.error?.code,msg.error?.type);
+            const err=failure(label,msg.error?.code,msg.error?.type,msg.error?.message);
             if(!ready)return fail(err);
             // One command that failed carries our event id; the session goes on.
             emit({type:'error',code:err.code,message:err.message,fatal:!str(msg.error?.client_event_id),...(err.errorName?{name:err.errorName}:{})});

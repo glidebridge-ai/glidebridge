@@ -115,6 +115,14 @@ test('errors after ready carry only our text; close is reported once; no reconne
   ws.close(1006);conn.close();
   assert.equal(events.filter(x=>x.type==='closed').length,1);assert.equal(FakeSocket.last,ws);
 });
+test('a too-long conversation error is a fatal `context` error with our text; the status name is kept, never the message',async()=>{
+  const {ws,events}=await ready();
+  ws.say({error:{code:400,status:'INVALID_ARGUMENT',message:'Request exceeds the token limit. AIza-secret'}});
+  const e=events.at(-1);assert.deepEqual([e.type,e.code,e.fatal,e.name],['error','context',true,'INVALID_ARGUMENT']);
+  assert.equal(e.message,'The Live conversation got too long for the model. Start Live again to continue; your chat is kept.');
+  ws.say({error:{code:400,status:'INVALID_ARGUMENT',message:'AIza-secret'}});assert.equal(events.at(-1).code,'invalid_request');
+  assert.doesNotMatch(JSON.stringify(events),/AIza|secret/);
+});
 test('binary frames are parsed too; test() lists models with the key in the header only',async()=>{
   const {ws,events}=await ready();
   ws.fire('message',{data:Buffer.from(JSON.stringify({serverContent:{turnComplete:true}}))});await flush();await flush();

@@ -9,6 +9,10 @@ export class ProviderError extends Error {
 // The server's error code or type name for the diagnostics (for example context_length_exceeded or INVALID_ARGUMENT): the first one that is a short identifier, else undefined. Never the message text.
 const ERROR_NAME=/^[A-Za-z][\w.-]{0,63}$/;
 export const errorName=(...names)=>names.find(n=>typeof n==='string'&&ERROR_NAME.test(n));
+// Live: the conversation got too long for the model. The server's code, type and message are only matched, never kept; the error has our own code and text.
+export const CONTEXT_TEXT='The Live conversation got too long for the model. Start Live again to continue; your chat is kept.';
+const CONTEXT_FULL=/context_length|context_window|too.?long|maximum context|token limit/i;
+export const contextFull=(...parts)=>CONTEXT_FULL.test(parts.filter(p=>typeof p==='string'||typeof p==='number').join(' '))?new ProviderError('context',CONTEXT_TEXT):undefined;
 // Messages are our own text: a server message can echo the request (screenshots, chat), so it is never passed on.
 export function statusError(status,label,{sentReasoning=false,body=''}={}){
   const opts={status};
