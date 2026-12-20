@@ -692,7 +692,7 @@ function render(next) {
   $('activity').title = usageLabel + ' · View usage and workers';
   composer.disabled = false;
   composer.placeholder = state.ask && !state.ask.expiresAt ? 'Type your answer…' : busy ? 'Add instructions to this task…' : demo ? 'Try a demo message…' : 'Message Glidebridge…';
-  const noticeKey = JSON.stringify([state.notice,state.noticeKind,state.noticeDetails]);
+  const noticeKey = JSON.stringify([state.notice,state.noticeKind,state.noticeDetails,state.noticeSeq]);
   if (noticeKey !== lastNotice) {
     lastNotice = noticeKey;
     notice(state.notice || '', state.noticeKind !== 'info', state.noticeDetails || '');
@@ -2055,6 +2055,8 @@ function openModelsDialog(kind, opener) {
 }
 modelsDialog.onclose = () => {
   if (modelsDialog.open) return;
+  // Model settings: a field still being typed in when the popup closes (Esc) is saved too.
+  modelFormFlush?.(); modelFormFlush = null;
   // A server saved in the wizard and then left is still saved; the model list is refreshed for it.
   if (wizard?.id && !wizard.applied) void applyProviders('Saved.');
   providerEdit = urlForm = modelEdit = wizard = providerConfirm = dialogKind = null;
@@ -2305,6 +2307,7 @@ function renderUrlForm() {
 }
 $('addByURL').onclick = () => { urlForm = {}; openModelsDialog('url', $('addModels')); };
 // One model of one server. Only a value the user changed, or one that was already saved, is written, so the listing and the built-in defaults keep working for the rest.
+let modelFormFlush = null;
 const thinkingLevels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 function renderModelForm() {
   const holder = $('modelForm');
@@ -2375,7 +2378,9 @@ function renderModelForm() {
   const check = node('button', 'Check model'); check.type = 'button'; check.id = 'modelCheck'; check.dataset.busyLock = '1';
   check.onclick = async () => {
     check.disabled = true; check.textContent = 'Checking…';
-    await checkModels(provider, [remoteId]);
+    // A field save that is still running goes first, so the check tests the saved settings.
+    if (saves) await saving;
+    await checkModels(current() ?? provider, [remoteId]);
     // The popup may be closed, or show another form, by now.
     if (!form.isConnected) return;
     drawPill(); check.textContent = 'Check model'; check.disabled = modelsBusy();
@@ -2383,13 +2388,7 @@ function renderModelForm() {
     if (r && modelsDialog.open) providerMessage(r.text, r.error === true);
   };
   drawPill();
-  const checkRow = node('div', null, 'row'); checkRow.append(pill, check);
   const buttons = node('div', null, 'providerActions');
-  // Save keeps the popup open, so Check model can test the saved settings at once. Save and close (also Enter) is the old Save model.
-  const stay = node('button', 'Save'); stay.type = 'button'; stay.id = 'modelSaveStay'; stay.dataset.busyLock = '1';
-  const save = node('button', 'Save and close', 'primary'); save.type = 'submit'; save.id = 'modelSave'; save.dataset.busyLock = '1';
-  const cancel = node('button', 'Cancel'); cancel.type = 'button';
-  cancel.onclick = () => modelsDialog.close();
   // Remove from list: the same rule as Save choice. An entry with settings, or one on an "all" server, is kept as hidden; else it is deleted.
   const remove = node('button', 'Remove from list'); remove.type = 'button'; remove.id = 'modelRemove'; remove.dataset.busyLock = '1';
   const sure = node('button', 'Confirm remove'); sure.type = 'button'; sure.id = 'modelRemoveConfirm'; sure.dataset.busyLock = '1'; sure.hidden = true;
@@ -2397,53 +2396,81 @@ function renderModelForm() {
   remove.onclick = () => { remove.hidden = true; sure.hidden = keep.hidden = false; keep.focus(); };
   keep.onclick = () => { remove.hidden = false; sure.hidden = keep.hidden = true; remove.focus(); };
   sure.onclick = async () => {
-    const {hasKey, ...saved} = provider, models = {...saved.models}, all = (provider.modelMode ?? 'all') === 'all' && !providerPresets[provider.preset]?.azure;
-    if (all || Object.keys(entry).some(k => k !== 'added' && k !== 'format')) models[remoteId] = {...entry, hidden: true}; else delete models[remoteId];
+    await saving;
+    const now = current() ?? provider, saved0 = now.models?.[remoteId] ?? {};
+    const {hasKey, ...saved} = now, models = {...saved.models}, all = (now.modelMode ?? 'all') === 'all' && !providerPresets[now.preset]?.azure;
+    if (all || Object.keys(saved0).some(k => k !== 'added' && k !== 'format')) models[remoteId] = {...saved0, hidden: true}; else delete models[remoteId];
     if (await call('saveProvider', {...saved, models}, result => { providerData = result; })) {
       modelsDialog.close(); renderProviders();
       await applyProviders('Removed from the list.');
     }
   };
-  buttons.append(stay, save, cancel, remove, sure, keep);
+  buttons.append(remove, sure, keep);
   chatOnly.append(imagesRow, toolsRow,
     providerField('Context size (tokens, 4096 to 2,000,000)', context, 'modelContext'),
     providerField('Reply limit (tokens, 256 to 1,000,000; empty = server default)', maxOutput, 'modelMaxOutput'), limitRow,
     node('p', 'Thinking levels the model accepts:', 'providerNote'), levelRow, providerField('Default thinking level', defaultLevel, 'modelDefaultLevel'));
-  form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'), checkRow,
+  // Check model is the last control: change the settings first, then check them.
+  const checkRow = node('div', null, 'row'); checkRow.append(pill, check);
+  form.append(node('p', provider.label + ' · ' + remoteId, 'providerNote'),
     providerField('Name in the list', label, 'modelLabel'), typeRow, formatRow, languageRow, chatOnly,
-    busyNote(), buttons);
-  const store = async close => {
-    const next = {...entry};
+    buttons, busyNote(), checkRow);
+  // Fields are locked while a check runs (main refuses a save then).
+  for (const el of form.querySelectorAll('input, select')) el.dataset.busyLock = '1';
+  // Every field applies on change, like Preferences (there is no Save button). A value that is not valid is not saved: the field goes back to the saved value and the message is shown.
+  const current = () => providerData.providers.find(p => p.id === provider.id);
+  const flat = value => JSON.stringify(Object.keys(value).sort().map(key => [key, value[key]]));
+  const store = async () => {
+    const now = current();
+    if (!now) return;
+    const base = now.models?.[remoteId] ?? {}, next = {...base};
+    let invalid = '';
+    // `entry` is the entry when the popup opened: a value set back to its start is removed again.
     const pin = (key, value, start) => { if (key in entry || value !== start) next[key] = value; else delete next[key]; };
-    const whole = (input, key, start) => {
-      const text = input.value.trim();
-      if (!text) { delete next[key]; return true; }
-      if (!/^\d+$/.test(text)) { providerMessage('Use whole numbers for the context size and the reply limit.', true); return false; }
-      pin(key, Number(text), start); return true;
+    const whole = (input, key, start, min, max, text) => {
+      const value = input.value.trim();
+      if (!value) { delete next[key]; return; }
+      if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) { invalid = text; input.value = String(base[key] ?? start); return; }
+      pin(key, Number(value), start);
     };
     const name = label.value.trim();
     if (!name) delete next.label; else pin('label', name, initial.label);
     pin('images', images.checked, initial.images); pin('tools', tools.checked, initial.tools);
-    if (!whole(context, 'context', initial.context) || !whole(maxOutput, 'maxOutput', initial.maxOutput)) return;
+    whole(context, 'context', initial.context, 4096, 2000000, 'The context size must be a whole number from 4096 to 2,000,000.');
+    whole(maxOutput, 'maxOutput', initial.maxOutput, 256, 1000000, 'The reply limit must be a whole number from 256 to 1,000,000.');
     if (format.value !== defaultFmt) next.format = format.value; else delete next.format;
     if (type.value) next.kind = type.value; else delete next.kind;
     const lang = languageRow.hidden ? '' : language.value.trim();
-    if (lang) next.language = lang; else delete next.language;
+    if (!lang) delete next.language;
+    else if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(lang)) next.language = lang;
+    else { invalid = 'The language is a short code such as en or fa.'; language.value = base.language ?? ''; }
     if (limitParam.value && format.value === 'chat') next.maxOutputParam = limitParam.value; else delete next.maxOutputParam;
     const levels = thinkingLevels.filter(level => levelBoxes.get(level).checked);
     if (!levels.length) delete next.reasoning;
     else { const value = {levels, default: defaultLevel.value || null}; if ('reasoning' in entry || JSON.stringify(value) !== JSON.stringify(reasoning && {levels: reasoning.levels, default: reasoning.default ?? null})) next.reasoning = value; else delete next.reasoning; }
-    const {hasKey, ...saved} = provider;
-    if (!(await call('saveProvider', {...saved, models: {...saved.models, [remoteId]: next}}, result => { providerData = result; }))) return;
-    if (close) modelsDialog.close();
-    // Save: draw the form again from the saved settings, so the next Save compares with them.
-    else if (form.isConnected) { renderModelForm(); syncDialogBusy(); $('modelSaveStay')?.focus(); }
+    if (invalid) { providerMessage(invalid, true); return; }
+    if (flat(next) === flat(base)) return;
+    const {hasKey, ...saved} = now;
+    try {
+      const result = await app.call('saveProvider', {...saved, models: {...saved.models, [remoteId]: next}});
+      if (result?.ok === false) throw Error(result.error || 'The model settings could not be saved.');
+      providerData = result;
+    } catch (error) {
+      // Main refused it (for example while a check runs): draw the saved values again and say why.
+      if (form.isConnected) { renderModelForm(); syncDialogBusy(); }
+      providerMessage(error.message || String(error), true);
+      return;
+    }
     renderProviders();
-    await applyProviders('Model saved.');
+    await applyProviders('Saved.');
   };
-  stay.onclick = () => void store(false);
-  form.onsubmit = event => { event.preventDefault(); void store(true); };
-  holder.append(form);
+  // Saves run one after another, so a fast second change is not lost.
+  let saving = Promise.resolve(), saves = 0;
+  const queue = () => { saves++; saving = saving.then(store).catch(() => {}).finally(() => { saves--; }); return saving; };
+  modelFormFlush = queue;
+  form.addEventListener('change', queue);
+  form.onsubmit = event => { event.preventDefault(); queue(); };
+    holder.append(form);
 }
 function providerField(text, control, id) {
   const row = node('div', null, 'field');

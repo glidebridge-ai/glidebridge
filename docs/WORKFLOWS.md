@@ -59,7 +59,7 @@ In Preferences → Use models for, turn on **Read hands-free replies aloud** (of
 
 ## Add a local model server
 
-Install Ollama or LM Studio and start it. In **Preferences → Models & servers** choose **＋ Add → New server…**, pick the **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) tile and choose **Next**. Choose **Test and continue**: it saves the server, lists the models and sends no chat. Choose **Skip for now** to keep all models, or tick some and choose **Save choice**. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, choose **⚙** on the model row, turn on **images** and choose **Save and close**. Choose the ChatGPT model again to go back.
+Install Ollama or LM Studio and start it. In **Preferences → Models & servers** choose **＋ Add → New server…**, pick the **Ollama** (`http://127.0.0.1:11434/v1`) or **LM Studio** (`http://127.0.0.1:1234/v1`) tile and choose **Next**. Choose **Test and continue**: it saves the server, lists the models and sends no chat. Choose **Skip for now** to keep all models, or tick some and choose **Save choice**. Open the model picker, search for a model and choose it. Ask a plain text question. Nothing leaves this PC. A model you did not set up is text only: for a screen task, choose **⚙** on the model row, turn on **images** (it is saved at once) and close the popup. Choose the ChatGPT model again to go back.
 
 ## Use an OpenAI or Anthropic key
 

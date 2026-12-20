@@ -60,6 +60,10 @@ function errorText(err) {
   if (err instanceof SyntaxError) return 'Invalid JSON received. No further actions were run.';
   return safeText(err?.message||'Request failed.').slice(0,400);
 }
+// A speech-to-text server failure says which step failed, so it is not read as "nothing was heard" (that has its own notice).
+function voiceErrorText(err){
+  return (err?.stt&&err.code!=='aborted'?'Speech-to-text failed: ':'')+errorText(err);
+}
 function errorCode(err){
   const code=typeof err?.code==='string'?err.code:'';
   if(/cancel|abort/i.test(code)||err?.name==='AbortError')return 'aborted';
@@ -353,7 +357,8 @@ export class Assistant {
   // Temporary tool rows: {calls:[{index,label,chars,phase:'writing'|'running'}]} or null. Label and length only; never saved, traced or sent to a model.
   setToolStatus(status){this.toolStatus=status;this.emit({type:'tool-status',status});}
   note(text,kind='info',details=''){
-    Object.assign(this.state,{notice:safeText(text).slice(0,500),noticeKind:kind,noticeDetails:safeText(details).slice(0,1200)});
+    // noticeSeq: the same text again (for example the same failure twice) is shown again, also after Dismiss.
+    Object.assign(this.state,{notice:safeText(text).slice(0,500),noticeKind:kind,noticeDetails:safeText(details).slice(0,1200),noticeSeq:(this.state.noticeSeq??0)+1});
     this.push();
   }
   log(stage,code,retryable,status){this.diagnostics?.record({stage,code,retryable,status});}
@@ -640,7 +645,11 @@ export class Assistant {
         catch(err){this.stop({quiet:true});this.note('Voice steering paused: '+errorText(err),'error');}
       }
     }})).catch(err=>{
-      if(this.voiceControl===control){voiceUpdate({status:'error',code:err?.code??'helper'});this.logError('voice-error',err);this.note(errorText(err),'error',stt?'Speech goes to the speech-to-text model chosen in Preferences → Use models for. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
+      if(this.voiceControl===control){
+        voiceUpdate({status:'error',code:err?.code??'helper'});
+        // A speech server error is also shown in the hands-free widget (main.mjs widgetState); the main window is minimized then.
+        if(err?.stt)this.state.voiceDetail.message=voiceErrorText(err);
+        this.logError('voice-error',err);this.note(voiceErrorText(err),'error',stt?'Speech goes to the speech-to-text model chosen in Preferences → Use models for. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Check Windows microphone permissions and the selected recording device. Local Whisper never sends audio to the cloud.');}
     }).finally(()=>{
       clearTimeout(noSignal);
       if(this.voiceControl===control){
@@ -741,7 +750,7 @@ export class Assistant {
       this.diagnostics?.record({stage:'voice',status:'error',decodeMs:Date.now()-started});
       this.logError('voice-error',err);this.micOff();
       this.state.voiceDetail={status:'error',code:err?.code??'helper',level:0,dictation:true};
-      this.note(errorText(err),'error',choice.stt?'The recording went to the speech-to-text model chosen in Preferences → Use models for. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Local Whisper never sends audio to the cloud.');
+      this.note(voiceErrorText(err)+' Nothing was added.','error',choice.stt?'The recording went to the speech-to-text model chosen in Preferences → Use models for. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Local Whisper never sends audio to the cloud.');
       return {added:false};
     }finally{pcm?.fill(0);}
   }

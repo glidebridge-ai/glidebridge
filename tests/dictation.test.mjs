@@ -11,6 +11,7 @@ import {join} from 'node:path';
 import {Voice,splitRecording,DICTATION_LIMIT_MS} from '../app/voice.mjs';
 import {Assistant} from '../app/engine.mjs';
 import {demoAdapter} from '../app/demo.mjs';
+import {SttError} from '../app/stt.mjs';
 
 const FRAME=3200;
 const block=rms=>{const frame=Buffer.alloc(FRAME);for(let i=0;i<FRAME;i+=2)frame.writeInt16LE(i%4?rms:-rms,i);return frame;};
@@ -212,6 +213,30 @@ test('a recording holds the microphone: hands-free, Live, the speech engine and 
   f.a.dictationCancel();
   f.a.microphone('handsfree',{firstScreenshot:true});await tick();
   assert.equal(f.a.state.voice,'handsfree','hands-free starts as before once the recording is gone');
+});
+// The user's case: a speech-to-text model that is not deployed (HTTP 404). An error notice, never an empty success or "No speech was found".
+const notDeployed=()=>new SttError('bad-response','The model "gpt-4o-transcribe" was not found on Azure (HTTP 404). Check that it is deployed there and takes audio files.',{status:404});
+test('a speech server error on Add is shown as "Speech-to-text failed" and nothing is added; the same error twice is shown twice',async t=>{
+  const f=recorder(t);
+  f.fail=notDeployed();
+  await recording(f);
+  assert.deepEqual(await f.a.dictationAdd(),{added:false});
+  assert.equal(f.a.state.notice,'Speech-to-text failed: The model "gpt-4o-transcribe" was not found on Azure (HTTP 404). Check that it is deployed there and takes audio files. Nothing was added.');
+  assert.equal(f.a.state.noticeKind,'error');assert.doesNotMatch(f.a.state.notice,/No speech was found/);
+  assert.equal(f.a.state.voice,'off');assert.equal(f.a.state.voiceDetail.status,'error');assert.deepEqual(f.dictated(),[]);
+  const seq=f.a.state.noticeSeq;
+  await recording(f);
+  await f.a.dictationAdd();
+  assert.equal(f.a.state.noticeSeq,seq+1,'a new number, so the page shows the same text again after Dismiss');
+});
+test('hands-free: a speech server error stops the microphone with "Speech-to-text failed" in the notice and in the voice detail (widget)',async t=>{
+  const f=recorder(t);
+  await f.a.connect();
+  f.voice.start=async o=>{o.onReady(o.culture);await tick();throw notDeployed();};
+  f.a.microphone('handsfree',{firstScreenshot:true});
+  await until(()=>f.a.state.voice==='off','hands-free stopped');
+  assert.match(f.a.state.notice,/^Speech-to-text failed: The model "gpt-4o-transcribe" was not found/);assert.equal(f.a.state.noticeKind,'error');
+  assert.equal(f.a.state.voiceDetail.status,'error');assert.equal(f.a.state.voiceDetail.message,f.a.state.notice);
 });
 test('a selected speech server that is switched off before Add refuses and discards the recording (no switch to Whisper)',async t=>{
   const f=recorder(t);

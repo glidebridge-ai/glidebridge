@@ -186,7 +186,7 @@ function widgetState(a){
     phase==='no-signal'||a?.state.voice==='off'?'paused':
     a?.state.speaking?'speaking':a?.main?'acting':talk.ignored?'ignored':a?.state.voice==='starting'?'starting':'listening';
   const detailText={
-    error:detail.live?'Live stopped. Restore Glidebridge for details.':'The local microphone stopped. Restore Glidebridge for details.',
+    error:detail.live?'Live stopped. Restore Glidebridge for details.':typeof detail.message==='string'?widgetText(detail.message,220):'The local microphone stopped. Restore Glidebridge for details.',
     'queue-full':'Voice stopped. Pending phrases cleared. Restore and restart.',
     expired:detail.live?'Live time limit reached. Restore to start again.':'20-minute limit reached. Restore to start again.',
     speech:'Listening. Pause to finish your instruction.',

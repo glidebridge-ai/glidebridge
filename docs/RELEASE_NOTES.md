@@ -14,7 +14,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Every model has a type: Chat, Live voice or Speech-to-text. The new **Use models for** page says which model does which job.
 - **Use this model**: switch a chat, Live voice or speech-to-text model off, and it is used nowhere (model button, workers, Use models for). If your chat model is off, the chat moves to the first model that is on and tells you. A speech-to-text or Live voice model that is off is never shown: its list is empty and a warning tells you to switch it on or choose another one. A Live transcription model that is off is not used: Whisper on this PC writes your words, and a line tells you what to switch on. Text-to-speech models are not supported and cannot be added.
 - Thinking level per model and per chat (Low is used for Hands-free, workers and summaries).
-- Model settings has **Save** and **Save and close**.
+- **Model settings** saves every field as soon as you change it and says **Saved.** The **Save**, **Save and close** and **Cancel** buttons are gone: close it with **✕** or Esc. A value that is not valid is not saved and the popup says why. **Check model** is now at the end.
 - **Get models** also lists Live and speech-to-text models, each with its type. A Live name (for example `gpt-realtime` or `gpt-live-1`) is saved with its Live API format, so you do not need to add it by URL. Text-to-speech models are still left out.
 - When you add a model by name or by URL, you see its guessed type (Chat, Live voice or Speech-to-text) and can change it before you save.
 
@@ -34,6 +34,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Optional spoken Hands-free replies with a Windows voice.
 - Dictation in the main window records first: the microphone shows a record bar with a waveform and a timer, **Add** turns the whole recording into text with your Speech-to-text model and adds it to the message box, and **✕** or **Esc** throws it away. Record again to add more. A recording can be up to 5 minutes. The red Stop button and the voice status pill no longer appear while you dictate. Hands-free and Live work as before.
 - A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.
+- When a speech-to-text model on a server fails, you now see why: "Speech-to-text failed: …" with the model name (for example a model that is not deployed on Azure, HTTP 404), in the main window and in the hands-free widget. The same error again is shown again, also after you close the notice. Silence still says that nothing was heard. MAI-Transcribe models on Azure use the Azure Speech API, which Glidebridge does not support yet.
 
 **Desktop**
 - Faster desktop actions with one resident helper. Glidebridge pauses when you take over the mouse or keyboard.

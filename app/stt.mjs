@@ -24,12 +24,16 @@ export class SttError extends Error {
     if(status!==undefined)this.status=status;
   }
 }
-function statusError(status,label){
+// MAI-Transcribe on Azure is not an audio transcriptions model: MAI-Transcribe-2 uses the Azure Speech fast transcription API, and
+// MAI-Transcribe-2-Streaming a Realtime WebSocket (/mai/v1/realtime). Neither is supported yet, so a 404 for such a name says so.
+const MAI_NOTE=' MAI-Transcribe models on Azure use the Azure Speech API, which Glidebridge does not support yet.';
+function statusError(status,label,model){
   if(status===401||status===403)return new SttError('auth',label+' refused the audio. Check the key and access rights.',{status});
   if(status===429)return new SttError('rate-limit',label+' is rate limiting requests. Try again later.',{status});
   if(status>=500)return new SttError('unavailable',label+' had a server error.',{status});
-  if(status===404)return new SttError('bad-response',label+' does not have this speech endpoint or model.',{status});
-  return new SttError('bad-response',label+' rejected the audio (HTTP '+status+').',{status});
+  // 404: the model (an Azure deployment) or the speech endpoint is not on the server. The model name is ours (saved), never server text.
+  if(status===404)return new SttError('bad-response','The model "'+model+'" was not found on '+label+' (HTTP 404). Check that it is deployed there and takes audio files.'+(/mai-transcribe/i.test(model)?MAI_NOTE:''),{status});
+  return new SttError('bad-response',label+' rejected the audio for "'+model+'" (HTTP '+status+').',{status});
 }
 function netError(err,signal,guard,label){
   if(err instanceof SttError)return err;
@@ -38,14 +42,14 @@ function netError(err,signal,guard,label){
   return new SttError('network','Could not reach '+label+'.');
 }
 // One request: no redirects (a redirect could forward the audio), no retries, a 30 s deadline, and the caller's signal aborts the fetch.
-async function post({fetch,url,headers,body,signal,label,timeout=30000}){
+async function post({fetch,url,headers,body,signal,label,model,timeout=30000}){
   const guard=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(timeout)]);
   let res;
   try{res=await fetch(url,{method:'POST',redirect:'error',signal:guard,headers,body});}
   catch(err){throw netError(err,signal,guard,label);}
   if(!res.ok){
     try{await res.body?.cancel();}catch{}
-    throw statusError(res.status,label);
+    throw statusError(res.status,label,model);
   }
   try{
     const text=await res.text();
@@ -81,7 +85,7 @@ export function createOpenAiStt({config,getKey=()=>undefined,fetch=globalThis.fe
     if(lang)form.append('language',lang);
     form.append('response_format','json');
     // The key header of the server (Bearer by default; api-key for Azure).
-    const data=await post({fetch,url,signal,label,headers:{accept:'application/json',...(key?keyHeaders(config.headerStyle,key):{})},body:form});
+    const data=await post({fetch,url,signal,label,model:config.model,headers:{accept:'application/json',...(key?keyHeaders(config.headerStyle,key):{})},body:form});
     if(typeof data?.text!=='string')throw new SttError('bad-response',label+' sent an answer without text.');
     return clean(data.text);
   }};
@@ -93,7 +97,7 @@ export function createDeepgram({config,getKey=()=>undefined,fetch=globalThis.fet
     const key=keyOf(config,getKey,label);
     const lang=config.language||(language&&language!=='auto'?language:'');
     const url=address(config,'/listen?model='+encodeURIComponent(config.model)+'&smart_format=true'+(lang?'&language='+encodeURIComponent(lang):''),label);
-    const data=await post({fetch,url,signal,label,headers:{accept:'application/json','content-type':'audio/wav',authorization:'Token '+key},body:wav(pcm)});
+    const data=await post({fetch,url,signal,label,model:config.model,headers:{accept:'application/json','content-type':'audio/wav',authorization:'Token '+key},body:wav(pcm)});
     const alternative=data?.results?.channels?.[0]?.alternatives?.[0];
     if(typeof alternative?.transcript!=='string')throw new SttError('bad-response',label+' sent an answer without text.');
     return clean(alternative.transcript);

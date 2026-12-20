@@ -224,18 +224,25 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await queryClick('#providerList [data-group=demo-server] .modelEditButton');
   await until(()=>run('document.getElementById("modelsDialog").open&&!document.getElementById("modelForm").hidden&&document.getElementById("modelLabel").value==="Demo Chat"&&document.getElementById("modelContext").value==="32768"'),'model settings popup with the saved values');
   assert.equal(await run('JSON.stringify([document.getElementById("modelTools").checked,document.getElementById("modelLevel-low").checked,!!document.getElementById("modelHidden"),!!document.getElementById("modelCheck"),!!document.getElementById("modelRemove")])'),'[true,false,false,true,true]');
-  // Check model locks the popup (one server request at a time) and shows its own Stop check; both are set before the request goes out.
-  assert.equal(await run('(()=>{document.getElementById("modelCheck").click();const b=document.querySelector("#modelForm .busyHint");return JSON.stringify([document.getElementById("modelSave").disabled,document.getElementById("modelCheck").disabled,!b.hidden,!b.querySelector(".busyStop").hidden])})()'),'[true,true,true,true]');
-  await until(()=>run('!document.getElementById("modelSave").disabled&&document.querySelector("#modelForm .busyHint").hidden&&document.getElementById("modelsDialogStatus").textContent.startsWith("Checked 1 model")'),'check model done, popup unlocked');
-  // Save keeps the popup open (so Check model can test the saved settings), draws the form again and updates the model list; Save and close closes it.
-  await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Stay";})()');
-  await click('modelSaveStay');
-  await until(()=>run('document.getElementById("modelsDialogStatus").textContent==="Model saved. The model list is updated."'),'Save keeps the popup open');
-  assert.equal(await run('JSON.stringify([document.getElementById("modelsDialog").open,!document.getElementById("modelForm").hidden,document.getElementById("modelLabel").value,document.activeElement.id])'),'[true,true,"Demo Chat Stay","modelSaveStay"]');
-  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers[0].models["demo-chat"].label)'),'Demo Chat Stay','Save stores the value');
-  assert.ok(agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Stay'),'Save updates the model list');
-  await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Renamed";})()');
-  await click('modelSave');
+  // No Save, Save and close or Cancel (the popup closes with X or Esc); Check model is the last control.
+  assert.equal(await run('(()=>{const f=document.querySelector("#modelForm form"),b=[...f.querySelectorAll("button")];return JSON.stringify([!!document.getElementById("modelSave"),!!document.getElementById("modelSaveStay"),b.some(e=>/^(Save|Save and close|Cancel)$/.test(e.textContent)),[...f.querySelectorAll("button,input,select")].at(-1).id])})()'),'[false,false,false,"modelCheck"]');
+  // Check model locks the popup fields (one server request at a time) and shows its own Stop check; both are set before the request goes out.
+  assert.equal(await run('(()=>{document.getElementById("modelCheck").click();const b=document.querySelector("#modelForm .busyHint");return JSON.stringify([document.getElementById("modelLabel").disabled,document.getElementById("modelCheck").disabled,!b.hidden,!b.querySelector(".busyStop").hidden])})()'),'[true,true,true,true]');
+  await until(()=>run('!document.getElementById("modelLabel").disabled&&document.querySelector("#modelForm .busyHint").hidden&&document.getElementById("modelsDialogStatus").textContent.startsWith("Checked 1 model")'),'check model done, popup unlocked');
+  // Every field applies on change (like Preferences): the popup stays open, the status says Saved. and the model list is updated.
+  await run('(()=>{const l=document.getElementById("modelLabel");l.value="Demo Chat Stay";l.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>run('document.getElementById("modelsDialogStatus").textContent==="Saved. The model list is updated."'),'a field applies on change');
+  assert.equal(await run('JSON.stringify([document.getElementById("modelsDialog").open,!document.getElementById("modelForm").hidden,document.getElementById("modelLabel").value])'),'[true,true,"Demo Chat Stay"]');
+  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers[0].models["demo-chat"].label)'),'Demo Chat Stay','the change is stored');
+  assert.ok(agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Stay'),'the change updates the model list');
+  // A value that is not valid is not saved: the field goes back to the saved value and its message is shown.
+  await run('(()=>{const c=document.getElementById("modelContext");c.value="100";c.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await until(()=>run('(()=>{const s=document.getElementById("modelsDialogStatus");return s.textContent==="The context size must be a whole number from 4096 to 2,000,000."&&s.classList.contains("error")})()'),'a bad value shows its message');
+  assert.equal(await run('document.getElementById("modelContext").value'),'32768');
+  assert.equal(await run('window.bridge.call("providers").then(v=>v.providers[0].models["demo-chat"].context)'),32768,'a bad value is not saved');
+  // A name still being typed when the popup closes is saved too.
+  await run('document.getElementById("modelLabel").value="Demo Chat Renamed"');
+  await click('modelsDialogClose');
   await until(()=>agent.state.models.some(m=>m.id==='demo-server/demo-chat'&&m.label==='Demo Chat Renamed'),'renamed model listed');
   // The model panel draws only while it is open, so draw it by hand here.
   await until(async()=>!await dialogOpen()&&await run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'popup closed, new name in the picker');
@@ -644,6 +651,22 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await click('recordCancel');
   await until(()=>run('document.querySelector("#recordBar").hidden')&&agent.state.voice==='off'&&!agent.dictation,'Cancel discards the recording');
   assert.equal(await run('document.querySelector("#composer").value'),dictated);
+  // TEMP-EXPERIMENT
+  // A speech-to-text failure is shown with the model name and is not read as silence. The same failure again shows the notice again, also after Dismiss.
+  {
+    const transcribe=agent.voice.transcribeRecording;
+    agent.voice.transcribeRecording=async()=>{const e=Error('The model "demo-transcribe" was not found on Demo server (HTTP 404). Check that it is deployed there and takes audio files.');e.stt=true;e.code='bad-response';e.status=404;throw e;};
+    for(const round of [1,2]){
+      await click('microphone');
+      await until(()=>run('!document.querySelector("#recordBar").hidden&&!document.querySelector("#recordAdd").disabled'),'failing recording '+round);
+      await click('recordAdd');
+      await until(async()=>agent.state.voice==='off'&&await run('!document.getElementById("feedback").hidden&&document.getElementById("notice").textContent==='+JSON.stringify('Speech-to-text failed: The model "demo-transcribe" was not found on Demo server (HTTP 404). Check that it is deployed there and takes audio files. Nothing was added.')),'speech-to-text failure shown '+round);
+      await click('dismiss');
+      await until(()=>run('document.getElementById("feedback").hidden'),'notice dismissed '+round);
+    }
+    agent.voice.transcribeRecording=transcribe;
+    assert.equal(await run('document.querySelector("#composer").value'),dictated,'a failed conversion does not change the draft');
+  }
   await draft('Keep this manual draft');
 
   if(!win.isVisible())win.show();

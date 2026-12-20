@@ -92,6 +92,16 @@ test('HTTP errors map to codes with our own text, never the server text',async()
   const net=await createOpenAiStt({config:openai(),fetch:async()=>{throw Error('connect ECONNREFUSED 10.1.2.3')}}).transcribe(pcm).catch(e=>e)
   assert.equal(net.code,'network');assert.doesNotMatch(net.message,/10\.1\.2\.3|ECONN/)
 })
+test('a 404 (model not deployed) names the model and the server; a MAI-Transcribe name says its API is not supported',async()=>{
+  const notFound={error:{code:'DeploymentNotFound',message:'SERVER-SECRET deployment'}}
+  const err=await createOpenAiStt({config:openai({model:'gpt-4o-transcribe'}),fetch:async()=>reply(notFound,404)}).transcribe(pcm).catch(e=>e)
+  assert.equal(err.message,'The model "gpt-4o-transcribe" was not found on Speech box (HTTP 404). Check that it is deployed there and takes audio files.')
+  const mai=await createOpenAiStt({config:openai({model:'MAI-Transcribe-2-Streaming'}),fetch:async()=>reply(notFound,404)}).transcribe(pcm).catch(e=>e)
+  assert.match(mai.message,/"MAI-Transcribe-2-Streaming" was not found .*MAI-Transcribe models on Azure use the Azure Speech API, which Glidebridge does not support yet\.$/)
+  const other=await createOpenAiStt({config:openai(),fetch:async()=>reply(notFound,400)}).transcribe(pcm).catch(e=>e)
+  assert.equal(other.message,'Speech box rejected the audio for "whisper-1" (HTTP 400).')
+  for(const e of [err,mai,other])assert.doesNotMatch(e.message,/SECRET|DeploymentNotFound/)
+})
 test('a remote http address and a missing key are refused before any request',async()=>{
   let calls=0
   const fetch=async()=>{calls++;return reply({text:'x'})}
