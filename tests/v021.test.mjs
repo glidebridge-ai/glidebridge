@@ -112,16 +112,16 @@ test('latest message usage excludes a late worker from an earlier message, canon
 test('ephemeral audio levels are distinct from words and are never written to the log or chat',async()=>{
   const tmp=await temporary(),diagnostics=new Diagnostics({dir:tmp}),fake=demoAdapter();
   let own;
-  fake.voice={start:options=>{own=options;options.onReady('en-CA');
-    return new Promise(r=>options.signal.addEventListener('abort',r,{once:true}));}};
+  fake.voice={record:options=>{own=options;options.onReady(Date.now()+300000);
+    return new Promise(r=>options.signal.addEventListener('abort',()=>r({pcm:Buffer.alloc(3200)}),{once:true}));},
+    transcribeRecording:async()=>'private dictation text'};
   const {agent,emitted}=await setup(fake,{diagnostics});
   agent.microphone('dictate');await wait(()=>agent.state.voice==='dictate');
   own.onStatus({status:'audio',level:42});
   own.onStatus({status:'speech'});
-  own.onStatus({status:'rejected',code:'low-confidence'});
-  assert.equal(agent.state.voiceDetail.status,'rejected');assert.equal(agent.state.voiceDetail.level,42);
-  assert.ok(emitted.some(e=>e.type==='voice'&&e.detail.level===42));
-  own.onStatus({status:'recognized'});own.onText('private dictation text');
+  assert.equal(agent.state.voiceDetail.status,'recording');assert.equal(agent.state.voiceDetail.level,42);
+  assert.ok(emitted.some(e=>e.type==='voice'&&e.detail.level===42&&e.detail.dictation===true));
+  await agent.dictationAdd();
   assert.ok(emitted.some(e=>e.type==='dictation'));
   assert.doesNotMatch(await readFile(diagnostics.path,'utf8'),/private|level|audio/);
   assert.equal(agent.messages.length,0);

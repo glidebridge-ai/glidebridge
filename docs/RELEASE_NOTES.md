@@ -30,6 +30,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - gpt-live: your words stay on one line until you are quiet, replies end when the transcript is quiet, and the headset echo mode is always used.
 - gpt-live tasks run with the chat model selected on the main page: gpt-live hands the task to Glidebridge, the chat model does it with the usual tools and checks, and gpt-live says the result. One task runs at a time; a correction stops the older task. The **Tool model** setting is gone.
 - Optional spoken Hands-free replies with a Windows voice.
+- Dictation in the main window records first: the microphone shows a record bar with a waveform and a timer, **Add** turns the whole recording into text with your Speech-to-text model and adds it to the message box, and **✕** or **Esc** throws it away. Record again to add more. A recording can be up to 5 minutes. The red Stop button and the voice status pill no longer appear while you dictate. Hands-free and Live work as before.
 - A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.
 
 **Desktop**

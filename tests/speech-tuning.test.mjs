@@ -88,15 +88,17 @@ test('Voice: shorter end only for hands-free; strategy and threads reach the dec
   const before=await listen(t,{handsFree:true,tuning:{threads:4}})
   assert.equal(before.resident.threads,4,'preferences can restore the earlier 4 threads')
 })
-test('preferences.json speechTuning reaches voice.start and is written back only when set',async t=>{
+test('preferences.json speechTuning reaches voice.start (and the dictation conversion) and is written back only when set',async t=>{
   const root=mkdtempSync(join(tmpdir(),'glide-tuning-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const make=()=>{const seen=[],adapter=demoAdapter()
     const a=new Assistant({root,emit:()=>{},provider:adapter.provider,windows:adapter.windows,voice:{async start(o){
-      seen.push(o);o.onReady(o.culture);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}))}}})
+      seen.push(o);o.onReady(o.culture);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}))},
+      async record(o){o.onReady(Date.now()+300000);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}));return {pcm:Buffer.alloc(3200)}},
+      async transcribeRecording(o){seen.push(o);return 'Words.'}}})
     return {a,seen}}
   const plain=make()
-  await plain.a.connect();plain.a.microphone('dictate');await tick()
+  await plain.a.connect();plain.a.microphone('dictate');await tick();await plain.a.dictationAdd()
   assert.deepEqual(plain.seen[0].tuning,{})
   plain.a.persist();plain.a.stop()
   assert.equal(Object.hasOwn(JSON.parse(readFileSync(join(root,'preferences.json'),'utf8')),'speechTuning'),false)

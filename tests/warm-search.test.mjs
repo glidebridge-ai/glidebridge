@@ -29,10 +29,11 @@ test('the assistant warms the connection when hands-free starts and when speech 
   let warms=0,status;
   const fake=demoAdapter();
   // start() stays pending until the microphone is turned off, like the real voice path.
-  const voice={start:({onReady,onStatus,signal})=>new Promise(res=>{status=onStatus;onReady('en');signal.addEventListener('abort',()=>res({status:'stopped'}));})};
-  const a=new Assistant({root:temp(t),emit:()=>{},windows:fake.windows,voice,provider:{...fake.provider,warm:async()=>{warms++;throw Error('ignored');}}});
+  const voice={start:({onReady,onStatus,signal})=>new Promise(res=>{status=onStatus;onReady('en');signal.addEventListener('abort',()=>res({status:'stopped'}));}),
+    record:({onReady,onStatus,signal})=>new Promise(res=>{status=onStatus;onReady(Date.now()+300000);signal.addEventListener('abort',()=>res({pcm:Buffer.alloc(0)}));})};
+  const a=new Assistant({root:temp(t),emit:()=>{},windows:fake.windows,voice:{...voice,transcribeRecording:async()=>''},provider:{...fake.provider,warm:async()=>{warms++;throw Error('ignored');}}});
   a.microphone('dictate');await tick();
-  status({status:'speech'});await tick();
+  status({status:'audio',level:60});await tick();
   assert.equal(warms,0,'not connected: no warm-up');
   a.microphone('off');
   await a.connect();

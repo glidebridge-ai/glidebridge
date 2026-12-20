@@ -586,14 +586,31 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await draft('Draft should remain');
   await click('attachFiles');
   await until(()=>agent.attachments.chips.length===1,'draft attachment');
+  // Main-app dictation records first (record bar with a waveform), then Add turns the whole recording into text in the composer.
   await click('microphone');
   assert.equal(await run('document.querySelector("#panel").open'),false);
-  await until(()=>agent.state.voiceDetail.culture==='en','selected recognition language');
-  await until(()=>run('document.querySelector("#composer").value.includes("Select the sample tab by voice")'),'editable speech');
+  await until(()=>run('!document.querySelector("#recordBar").hidden&&!document.querySelector("#recordAdd").disabled'),'record bar with Add');
+  assert.equal(agent.state.voiceDetail.culture,'en');
+  assert.equal(await run('document.querySelector("#voicePill").hidden&&document.querySelector("#liveHint").hidden&&document.querySelector("#microphone").disabled&&document.querySelector("#handsfreeEntry").title'),'Finish the recording first (Add or Cancel)');
+  if(!agent.main&&!agent.workers?.size)assert.equal(await run('document.querySelector("#stop").hidden'),true);
+  assert.ok(await run('document.querySelector("#recordWave").width>0'));
+  await screen('dictation-record');
+  await click('recordAdd');
+  await until(()=>run('document.querySelector("#composer").value.includes("Select the sample tab by voice")&&document.querySelector("#recordBar").hidden')&&agent.state.voice==='off','Add puts the recording into the draft');
+  assert.ok((await run('document.querySelector("#composer").value')).startsWith('Draft should remain'));
   assert.equal(agent.attachments.chips.length,1);
   assert.ok(!userTexts().includes('Select the sample tab by voice.'));
+  const dictated=await run('document.querySelector("#composer").value');
+  // Record again: Esc discards it, and so does Cancel. The draft does not change.
   await click('microphone');
-  await until(()=>agent.state.voice==='off','toggle mic off');
+  await until(()=>run('!document.querySelector("#recordBar").hidden&&!document.querySelector("#recordAdd").disabled'),'second recording');
+  await run('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true}))');
+  await until(()=>run('document.querySelector("#recordBar").hidden')&&agent.state.voice==='off'&&!agent.dictation,'Esc cancels the recording');
+  await click('microphone');
+  await until(()=>run('!document.querySelector("#recordBar").hidden&&!document.querySelector("#recordAdd").disabled'),'third recording');
+  await click('recordCancel');
+  await until(()=>run('document.querySelector("#recordBar").hidden')&&agent.state.voice==='off'&&!agent.dictation,'Cancel discards the recording');
+  assert.equal(await run('document.querySelector("#composer").value'),dictated);
   await draft('Keep this manual draft');
 
   if(!win.isVisible())win.show();
@@ -741,15 +758,16 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await until(()=>!widget()&&win.isVisible()&&!win.isMinimized()&&!agent.live&&!agent.state.live&&!agent.voiceControl&&agent.state.voice==='off','Live Stop ends Live and the microphone');
   assert.equal(await run('document.querySelector("#liveEntry").getAttribute("aria-pressed")'),'false');
   assert.ok(current().messages.some(m=>m.role==='system'&&m.text.startsWith('Live session ended')));
-  agent.voice.start=async ({onStatus})=>{
-    onStatus({status:'error',code:'microphone'});
+  const recordVoice=agent.voice.record;
+  agent.voice.record=async ({onStatus})=>{
+    onStatus?.({status:'error',code:'microphone'});
     throw Object.assign(Error('Default microphone not available.'),{code:'microphone'});
   };
   await click('microphone');
-  await until(()=>agent.state.voice==='off'&&agent.state.voiceDetail.status==='error','persistent mic fault');
+  await until(()=>agent.state.voice==='off'&&agent.state.voiceDetail.status==='error'&&!agent.dictation,'persistent mic fault');
   if(await run('document.querySelector("#panel").open'))await click('close');
-  await until(()=>run('document.querySelector("#voiceInline").textContent.includes("unavailable")'),'native diagnostic visible at composer');
-  agent.voice.start=startVoice;
+  await until(()=>run('document.querySelector("#recordBar").hidden&&!document.querySelector("#microphone").disabled&&document.querySelector("#notice").textContent.includes("microphone")'),'microphone fault notice at the composer');
+  agent.voice.record=recordVoice;agent.voice.start=startVoice;
   const initialId=agent.sessionId;
   await queryClick('.removeAttachment');
   await until(()=>agent.attachments.chips.length===0,'remove staged attachment before switching');
@@ -792,5 +810,5 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   if(await run('document.querySelector("#panel").open'))await click('close');
   await click('activity');
   await screen('usage');
-  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, direct dictation, hands-free widget Stop/Restore, Live disclosure/widget/transcript/Stop, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in request trace switch. Captures: '+dir);
+  console.log('PASS: real Electron Offline Demo: isolated Device check and Stop, first live reply chunk, run timing, built-in folder inspection, explicit screenshot with auto off, worker, attachments, Skills, monitor selection, ordered desktop batch, question card, steering, record-then-Add dictation with Esc/Cancel, hands-free widget Stop/Restore, Live disclosure/widget/transcript/Stop, first screenshot, retained images, search citations, configurable shortcut, private chat switching/reset + titles, previews, right drawer, three usage scopes, redacted log and opt-in request trace switch. Captures: '+dir);
 }

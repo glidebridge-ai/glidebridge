@@ -90,11 +90,13 @@ test('local dictation can add an unsent draft before connecting an account',asyn
   let providerCalls=0;
   const events=[];
   const agent=new Assistant({root,provider:{...provider,run:async()=>{providerCalls++;}},windows,emit:e=>events.push(e),
-    voice:{async start({onReady,onText,culture}){assert.equal(culture,'auto');onReady('auto');onText('An unpublished transcript.');}}
+    voice:{async record({onReady,signal}){onReady(Date.now()+300000);await new Promise(r=>signal.addEventListener('abort',r,{once:true}));return {pcm:Buffer.alloc(3200)};},
+      async transcribeRecording({culture}){assert.equal(culture,'auto');return 'An unpublished transcript.';}}
   });
   assert.throws(()=>agent.microphone('handsfree'),/Connect/);
   agent.microphone('dictate');
   await new Promise(r=>setImmediate(r));
+  assert.deepEqual(await agent.dictationAdd(),{added:true});
   assert.equal(providerCalls,0);
   assert.ok(events.some(e=>e.type==='dictation'&&e.text==='An unpublished transcript.'));
   assert.equal(agent.history.current.events.length,0);

@@ -212,6 +212,25 @@ export function demoAdapter(){
     if(words){await sleep(500,undefined,{signal}).catch(()=>{});if(!signal.aborted){words.onBusy(false);words.onText('Show me the files in the sample folder.');}}
     await sleep(1200000,undefined,{signal}).catch(()=>{});
   };
+  // Main-app dictation (record first, then convert): fake levels (a slow wave, ten a second) until Add or Cancel; no audio. On Add the sample
+  // sentence is the text, or (with a speech server selected) the fake recording goes through it offline, so the real selection path is exercised.
+  voice.record=async({signal,onReady,onStatus,duration=300000})=>{
+    onStatus?.({status:'starting'});
+    await sleep(100,undefined,{signal}).catch(()=>{});
+    if(signal.aborted)return {pcm:Buffer.alloc(0)};
+    const expiresAt=Date.now()+duration;onReady?.(expiresAt);
+    for(let i=0;!signal.aborted&&Date.now()<expiresAt;i++){
+      onStatus?.({status:'audio',level:Math.round(30+25*Math.sin(i/2.5)+10*Math.sin(i*1.7))});
+      await sleep(100,undefined,{signal}).catch(()=>{});
+    }
+    return {pcm:Buffer.alloc(32000),reason:signal.aborted?undefined:'expired'};
+  };
+  voice.transcribeRecording=async({pcm,signal,culture,stt,onProgress})=>{
+    onProgress?.({done:0,total:1});
+    await sleep(300,undefined,{signal}).catch(()=>{});
+    if(signal.aborted)return '';
+    return stt?stt.transcribe(pcm,{signal,language:culture}):'Select the sample tab by voice.';
+  };
   const speaker={async open(){return {startMs:0};},write(){},mark(){},clear(){return Promise.resolve({playedMs:0,itemPlayed:0,itemId:null});},get playing(){return false;},onIdle(){return ()=>{};},close(){}};
   return {provider,windows,voice,speechOut,speaker};
 }

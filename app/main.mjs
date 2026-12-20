@@ -542,6 +542,9 @@ async function request(name,p={}) {
       if(p.mode==='handsfree'||p.mode==='live')return startWidget({...p,live:p.mode==='live'});
       if(widgetRef||widgetStarting)throw Error('Stop hands-free before changing microphone mode.');
       return assistant.microphone(p.mode);
+    // Main-app dictation (record first, then convert): Add turns the whole recording into text with the selected speech-to-text model; Cancel discards it. Main window only (not on the widget allowlist).
+    case 'dictationAdd':return assistant.dictationAdd();
+    case 'dictationCancel':return assistant.dictationCancel();
     case 'listVoiceLanguages':return assistant.listVoiceLanguages();
     case 'setVoiceLanguage':return assistant.setVoiceLanguage(p.culture);
     case 'setSpokenReplies':return assistant.setSpokenReplies(p.on);

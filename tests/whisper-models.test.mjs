@@ -161,7 +161,9 @@ function agent(t,whisperModels,pref){
   const root=temp(t),seen=[],rows=[],adapter=demoAdapter()
   if(pref)writeFileSync(join(root,'preferences.json'),JSON.stringify(pref))
   const a=new Assistant({root,emit:()=>{},provider:adapter.provider,windows:adapter.windows,whisperModels,diagnostics:{record:r=>rows.push(r)},
-    voice:{async start(o){seen.push(o);o.onReady(o.culture);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}))}}})
+    voice:{async start(o){seen.push(o);o.onReady(o.culture);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}))},
+      async record(o){o.onReady(Date.now()+300000);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}));return {pcm:Buffer.alloc(3200)}},
+      async transcribeRecording(o){seen.push(o);return 'Some words.'}}})
   t.after(()=>a.stop())
   return {a,seen,rows,root}
 }
@@ -178,15 +180,16 @@ test('setSttProvider: turbo only when downloaded and verified; saved as whisper:
 test('microphone with turbo: the verified path goes to Voice; missing or damaged falls back to base with a notice',async t=>{
   const good={installed:true,resolve:async()=>'C:\\p\\'+TURBO.file}
   const ok=agent(t,good,{sttProvider:TURBO_ID});await ok.a.connect()
-  ok.a.microphone('dictate');await tick();await tick();await tick()
+  ok.a.microphone('dictate');await tick();await ok.a.dictationAdd()
   assert.equal(ok.seen[0].model,'C:\\p\\'+TURBO.file);assert.equal(ok.seen[0].stt,null);assert.equal(ok.a.state.notice,'')
-  ok.a.micOff()
+  ok.a.microphone('handsfree',{firstScreenshot:true});await tick();await tick();await tick()
+  assert.equal(ok.seen[1].model,'C:\\p\\'+TURBO.file,'hands-free gets the same verified path');ok.a.micOff()
   const gone=agent(t,{installed:false,resolve:async()=>null},{sttProvider:TURBO_ID});await gone.a.connect()
-  gone.a.microphone('dictate');await tick();await tick();await tick()
+  gone.a.microphone('dictate');await tick();await gone.a.dictationAdd()
   assert.equal(gone.seen[0].model,null,'base');assert.match(gone.a.state.notice,/Whisper base on this PC is used now/)
   assert.deepEqual(gone.rows.filter(r=>r.stage==='model-download'),[{stage:'model-download',phase:'fallback'}])
   const base=agent(t,{installed:true,resolve:async()=>{throw Error('must not be read for base')}});await base.a.connect()
-  base.a.microphone('dictate');await tick();await tick()
+  base.a.microphone('dictate');await tick();await base.a.dictationAdd()
   assert.equal(base.seen[0].model,null)
 })
 

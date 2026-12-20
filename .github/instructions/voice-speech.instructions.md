@@ -11,6 +11,7 @@ Microphone capture, speech detection, on-device Whisper, optional speech-to-text
 - Speech-to-text models are `stt` models of normal model servers (Phase 2); `sttProvider` is `whisper` (base), `whisper:large-v3-turbo` (Phase 3, opt-in download) or `serverId/model`. Old speech servers are moved once (`migrateSttServers`).
 - The only runtime download is Whisper large-v3-turbo, started by the user, pinned (URL, size, SHA-256, hosts) in `app/whisper-models.mjs` and verified before use (`ModelStore`).
 - Audio buffers are zeroed after use. Audio leaves the PC only for a server the user chose.
+- Main-app dictation records first (`Voice.record`, up to `DICTATION_LIMIT_MS`) and converts on Add (`Voice.transcribeRecording`, pieces of at most 20 s from `splitRecording`). Hands-free and the device check still use `Voice.start`; Live uses `Voice.capture`.
 - **Open the full file when:** you change phrase detection, the decoder, speech tuning, speech servers, spoken replies, whisper payload checks or the device check.
 
 ## Overview
@@ -26,6 +27,7 @@ Microphone capture, speech detection, on-device Whisper, optional speech-to-text
 | Mic child, 100 ms frames, mute gate, 20 min limit | `app/voice.mjs` (`Voice.openMic`, `VOICE_LIMIT_MS`, `OUTPUT_TAIL_MS`) |
 | Live words written on this PC (Whisper on this PC) | `app/voice.mjs` (`Voice.capture` `words`, `Voice.liveWords`, `segmenter` `consume.flush`) |
 | Start/end of a phrase, noise floor, correction handling | `app/voice.mjs` (`segmenter`) |
+| Dictation: record, then convert on Add | `app/voice.mjs` (`Voice.record`, `Voice.transcribeRecording`, `splitRecording`, `DICTATION_LIMIT_MS`), `app/engine.mjs` (`startDictation`, `dictationAdd`, `dictationCancel`, `sttChoice`) |
 | Speech tuning (end of speech, beam/greedy, threads) | `app/voice.mjs` (`SPEECH_TUNING`, `speechTuning`, `speechThreads`) |
 | Resident decoder protocol | `app/voice-worker.mjs` (`openDecoder`, `readTranscript`) |
 | One-shot CLI fallback | `app/voice.mjs` (`transcribe`) |
@@ -37,7 +39,7 @@ Microphone capture, speech detection, on-device Whisper, optional speech-to-text
 | Turbo pin, download, verify, delete, verified stamp | `app/whisper-models.mjs` (`TURBO`, `MODEL_HOSTS`, `ModelStore`: `download`, `cancel`, `remove`, `refresh`, `resolve`, `sha256File`) |
 | Model choice in the decoder | `app/voice.mjs` (`Voice.start({model})`, `transcribe`: `-nfa` for turbo), `app/voice-worker.mjs` (`openDecoder` `model` → `GLIDE_MODEL`), `native/Decoder.cs` (`Run` allowlist, flash attention off for turbo) |
 | Device check (mic and screen rehearsal) | `app/device-check.mjs` (`DeviceCheck`), `ui/device.js` |
-| Engine wiring | `app/engine.mjs` (`microphone`, `setSttProvider`, `measuredStt`, `speakReply`, `stopSpeaking`, `openSpeech`) |
+| Engine wiring | `app/engine.mjs` (`microphone`, `sttChoice`, `startDictation`, `dictationAdd`, `dictationCancel`, `setSttProvider`, `measuredStt`, `speakReply`, `stopSpeaking`, `openSpeech`) |
 
 **Search scope:** the seven `app/` files above (with `app/whisper-models.mjs`), `tests/whisper-models.test.mjs`, `tests/voice.test.mjs`, `tests/speech-*.test.mjs`, `tests/stt.test.mjs`, `tests/stt-migration.test.mjs`, `tests/device-check.test.mjs`, and the voice parts of `app/engine.mjs` and `app/main.mjs`. `native/whisper/` holds the payload (git-ignored) plus small text files; do not search the binaries.
 
@@ -47,7 +49,12 @@ Microphone capture, speech detection, on-device Whisper, optional speech-to-text
 2. It tries `openDecoder`, which starts a resident PowerShell child for `native/Decoder.cs` (hello `GBSTT01`). If that fails, it falls back to the `whisper-cli` one-shot `transcribe`. The fallback happens only before capture. Error codes `cpu` and `runtime` do not fall back.
 3. `openMic` starts the mic child (hello `GBMIC01`). It cuts 100 ms frames, drops them while the gate is on, and ends the run at the time limit with reason `expired`.
 4. `segmenter` finds phrases and feeds `SpeechQueue`. Its `decode` calls, in this order: the speech server (`stt`), the resident worker, or the CLI.
-5. `onText` goes to `Assistant`. Dictation puts the text in the composer. Hands-free sends it as a message.
+5. `onText` goes to `Assistant`. Hands-free sends it as a message (the device check shows it). Main-app dictation does not use `Voice.start`; see below.
+
+**Dictation (record, then convert).**
+- `Assistant.microphone('dictate')` calls `startDictation`: `Voice.record` opens the same mic child (same lock, gate and errors), keeps the 100 ms frames in memory and reports only levels (`audio` status) for the waveform. No speech engine runs while it records. At `DICTATION_LIMIT_MS` (5 min) it stops and keeps the audio (status `recorded`).
+- `dictationAdd` stops the mic and calls `Voice.transcribeRecording` with the same engine choice as hands-free (`sttChoice`; turbo `resolve` + `TURBO_FALLBACK`; no switch between engines). `splitRecording` cuts the audio into pieces of at most 200 frames (20 s), at the quietest frame among the last 80 frames, and skips quiet pieces. This keeps every path inside its tested limits: the resident decoder and `native/Decoder.cs` take at most 640,000 bytes per request with a 60 s timeout, the CLI has a 60 s timeout, `readTranscript` drops text over 2,048 characters, and a server request has a 30 s deadline and 2,000 characters. Pieces are decoded one after another (`onProgress` done/total) and joined with spaces. The text goes to the composer as one `dictation` event.
+- `dictationCancel`, Stop and mic off (`micOff` clears `this.dictation`) discard the recording or a running conversion. Errors and an empty result end with a note; the audio is zeroed.
 
 **Backends.** The status field `backend` is `cloud`, `resident` or `cli`.
 
@@ -99,7 +106,7 @@ Microphone capture, speech detection, on-device Whisper, optional speech-to-text
 - Live (realtime) with "Whisper on this PC": `Voice.capture({words})` builds `Voice.liveWords` in the same capture (never a second `start()`: one mic child, one lock). Each frame that passed the mute gate goes to the server `onFrame` and then, as a copy, to a local `segmenter` (`END`) + `SpeechQueue` + resident decoder (else the CLI), like `Voice.start`; muted frames never reach it. The gate (the app starts to speak) calls `consume.flush()`, so the phrase being heard is written, not dropped. `words`: `culture` (Voice tab recognition language), `model` (verified turbo path or a promise of it; `null` = base), `onText`, `onBusy(heard or being written)`, `onFailure`. A failure (codes `model`, `cpu`, `runtime`, `language`, `queue-full`, `helper`) is reported once and stops only Whisper, never the mic or Live. No speech server is used there.
 
 ## Build & Test
-- All voice tests run with `npm test` on any OS: `tests/voice.test.mjs`, `tests/whisper-models.test.mjs` (pin, hosts, redirects, size/hash mismatch, cancel, stamp, resolve), `tests/speech-flow.test.mjs` (the `SpeechQueue` overflow case runs through `Voice` there), `tests/speech-tuning.test.mjs`, `tests/speech-out.test.mjs`, `tests/stt.test.mjs`, `tests/stt-migration.test.mjs` (every move branch), `tests/device-check.test.mjs`, `tests/live-whisper.test.mjs` (Live words: mute gate, flush, failure once). They use fake children and a fake `fetch`.
+- All voice tests run with `npm test` on any OS: `tests/voice.test.mjs`, `tests/whisper-models.test.mjs` (pin, hosts, redirects, size/hash mismatch, cancel, stamp, resolve), `tests/speech-flow.test.mjs` (the `SpeechQueue` overflow case runs through `Voice` there), `tests/speech-tuning.test.mjs`, `tests/speech-out.test.mjs`, `tests/stt.test.mjs`, `tests/stt-migration.test.mjs` (every move branch), `tests/device-check.test.mjs`, `tests/live-whisper.test.mjs` (Live words: mute gate, flush, failure once), `tests/dictation.test.mjs` (record, split, convert, Add/Cancel/Stop, limit, errors). They use fake children and a fake `fetch`.
 - `tests/speech-real.test.mjs` skips unless `GLIDE_TEST_*` variables are set. See [testing-demo](testing-demo.instructions.md) and `docs/TESTING.md`.
 - C# for the decoder is checked by hand (`tests/decoder-native.cs`). See [native-helpers](native-helpers.instructions.md).
 - Not covered by automated tests: real microphone, real voices and speakers, real speech-to-text servers.

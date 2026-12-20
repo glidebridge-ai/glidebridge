@@ -215,7 +215,8 @@ function fixture(t){
   const a=new Assistant({root,emit:e=>events.push(e),voice:{async start(o){
     voice=o;o.onReady(o.culture)
     await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}))
-  }},provider:{...adapter.provider,run:async()=>{runs++;return {text:'Test'}}},
+  },async record(o){o.onReady(Date.now()+300000);await new Promise(r=>o.signal.addEventListener('abort',r,{once:true}));return {pcm:Buffer.alloc(3200)}},
+  async transcribeRecording(){return 'Stop.'}},provider:{...adapter.provider,run:async()=>{runs++;return {text:'Test'}}},
     windows:{...adapter.windows,async capture(o){captures++;return adapter.windows.capture(o)}}})
   return {a,events,get voice(){return voice},get runs(){return runs},get captures(){return captures}}
 }
@@ -228,9 +229,8 @@ test('standalone local Stop consumes no model calls or screenshots; dictation an
     assert.ok(f.voice.signal.aborted);assert.equal(a.state.voice,'off')
   }
   assert.equal(f.runs,0);assert.equal(f.captures,0)
-  a.microphone('dictate');await tick();f.voice.onText('Stop.')
-  assert.equal(f.events.at(-1).type,'dictation')
-  a.micOff()
+  a.microphone('dictate');await tick();await a.dictationAdd()
+  assert.ok(f.events.some(e=>e.type==='dictation'&&e.text==='Stop.'));assert.equal(f.runs,0)
   a.microphone('handsfree',{firstScreenshot:true});await tick()
   f.voice.onText('Do not stop.');await a.pending
   assert.equal(f.runs,1);assert.equal(f.captures,1)

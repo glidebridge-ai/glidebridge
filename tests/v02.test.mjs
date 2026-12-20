@@ -105,14 +105,18 @@ test('new message can stop a native action at boundary without losing the comple
 test('Stop cancels voice and queued intent; hands-free bypasses draft files and editable dictation never sends',async()=>{
   const fake=demoAdapter();const emitted=[],tmp=await temporary();
   let callback,signal;
-  const voice={start:async opts=>{callback=opts.onText;signal=opts.signal;opts.onReady('en-CA');return new Promise(r=>signal.addEventListener('abort',r,{once:true}));}};
+  let recording;
+  const voice={start:async opts=>{callback=opts.onText;signal=opts.signal;opts.onReady('en-CA');return new Promise(r=>signal.addEventListener('abort',r,{once:true}));},
+    record:async opts=>{recording=opts;opts.onReady(Date.now()+300000);await new Promise(r=>opts.signal.addEventListener('abort',r,{once:true}));return {pcm:Buffer.alloc(6400)};},
+    transcribeRecording:async()=>'Draft speech even without desktop.'};
   const files={chips:[{id:'draft'}],prepare(){throw Error('Voice must not use draft files');}};
   const agent=new Assistant({root:tmp,provider:fake.provider,windows:fake.windows,voice,attachments:files,emit:e=>emitted.push(e)});
   await agent.connect();
   agent.setModel('demo-text');assert.throws(()=>agent.microphone('handsfree'),/image/);agent.setModel('demo-vision');
   agent.microphone('dictate');await done(()=>agent.state.voice==='dictate');
-  callback('Draft speech even without desktop.');assert.ok(emitted.some(e=>e.type==='dictation'));assert.equal(agent.messages.length,0);
-  agent.microphone('off');assert.ok(signal.aborted);
+  assert.deepEqual(await agent.dictationAdd(),{added:true});
+  assert.ok(emitted.some(e=>e.type==='dictation'&&e.text==='Draft speech even without desktop.'));assert.equal(agent.messages.length,0);
+  assert.ok(recording.signal.aborted);assert.equal(agent.state.voice,'off');
   agent.microphone('handsfree');await done(()=>agent.state.voice==='handsfree');
   callback('A hands-free message.');assert.equal(agent.messages.at(-1).text,'A hands-free message.');
   agent.stop();assert.ok(signal.aborted);assert.equal(agent.state.voice,'off');

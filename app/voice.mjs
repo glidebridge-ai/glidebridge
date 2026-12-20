@@ -243,6 +243,30 @@ export function transcribe({ launch = spawn, executable, model, vad, pcm, cwd, c
 
 // One microphone activation (dictation or hands-free). Keep in sync with native/Mic.cs.
 export const VOICE_LIMIT_MS = 20 * 60 * 1000
+// Main-app dictation (record first, then convert): the longest recording. 5 minutes of 16 kHz PCM16 is 9.6 MB in memory.
+export const DICTATION_LIMIT_MS = 5 * 60 * 1000
+// One decode gets at most MAX frames (20 s): the resident decoder and Decoder.cs refuse more than 640000 bytes, and the CLI (60 s),
+// the resident decoder (60 s) and a speech server (30 s, 2000 characters) keep the limits they have for one phrase today.
+// A piece ends at the quietest 100 ms of its last LOOK frames (the latest one on a tie, so pieces stay long), so a cut rarely splits a word. A piece with fewer than MIN frames
+// above the segmenter's lowest speech level (130) is silence and is not decoded (Whisper can invent words in silence).
+const LOOK = 80
+export function splitRecording(pcm, { piece = MAX, look = LOOK } = {}) {
+  const frames = Math.floor(pcm.length / FRAME), out = []
+  const rms = i => level(pcm.subarray(i * FRAME, (i + 1) * FRAME))
+  for (let start = 0; start < frames;) {
+    let end = Math.min(frames, start + piece)
+    if (end < frames) {
+      let best = end - 1, low = Infinity
+      for (let i = Math.max(start + 1, end - look); i < end; i++) { const r = rms(i); if (r <= low) { low = r; best = i } }
+      end = best + 1
+    }
+    let loud = 0
+    for (let i = start; i < end && loud < MIN; i++) if (rms(i) > 130) loud++
+    if (loud >= MIN) out.push(pcm.subarray(start * FRAME, end * FRAME))
+    start = end
+  }
+  return out
+}
 
 export class Voice {
   constructor({ nativeDir, launch = spawn, recognize = transcribe, check = access, verify = verifyRuntime,
@@ -368,6 +392,65 @@ export class Voice {
       signal.removeEventListener('abort',cancel)
       local.abort()
       if (this.active === signal) this.active = null
+    }
+  }
+  // Main-app dictation (record first, then convert): the microphone into memory; nothing is decoded while it records. Same child, lock,
+  // mute gate and level events as capture(). Resolves {pcm, reason} when the signal aborts (Add, Cancel, Stop) or at the limit ('expired').
+  async record({ signal, onReady = () => {}, onStatus = () => {}, duration = DICTATION_LIMIT_MS }) {
+    const frames = []
+    try {
+      const reason = await this.capture({ signal, onReady, onStatus, duration: Math.min(DICTATION_LIMIT_MS, duration), onFrame: frame => { frames.push(Buffer.from(frame)) } })
+      return { pcm: Buffer.concat(frames), reason }
+    } finally { for (const frame of frames) frame.fill(0) }
+  }
+  // Main-app dictation: one whole recording to text, in pieces (splitRecording), one after another, joined with spaces. `stt`: a speech
+  // server (no local fallback; its SttError is passed on). Else Whisper on this PC: `model` is the verified turbo path or null (base);
+  // resident decoder, else the CLI, as in start(). onProgress({done,total}) before each piece. An abort resolves ''.
+  async transcribeRecording({ pcm, signal, culture = 'auto', stt = null, model = null, tuning, onProgress = () => {} }) {
+    if (!LANG.includes(culture)) throw failure('language')
+    const pieces = splitRecording(pcm)
+    if (!pieces.length || signal.aborted) return ''
+    const local = new AbortController(), cancel = () => local.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    const tune = { ...SPEECH_TUNING, ...speechTuning(tuning) }, strategy = tune.strategy, threads = speechThreads(tune.threads, this.cores)
+    const texts = []
+    try {
+      let decode = piece => stt.transcribe(piece, { signal: local.signal, language: culture })
+      if (!stt) {
+        const host = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        const env = { ...windowsEnv, TEMP:process.env.TEMP, TMP:process.env.TMP }
+        const cwd = dirname(this.executable), turbo = typeof model === 'string' && basename(model) === TURBO.file, modelPath = turbo ? model : this.model
+        try {
+          await this.verify(cwd, local.signal)
+          await Promise.all([this.executable, modelPath, this.vad].map(path => this.check(path)))
+        } catch { if (signal.aborted) return ''; throw failure('model') }
+        let worker = null
+        if (this.resident && !signal.aborted) {
+          try {
+            worker = await this.resident({ launch:this.launch, host, source:this.decoder, cwd, culture, env, strategy, threads, model: turbo ? model : '',
+              signal: local.signal, onFailure: () => {} })
+          } catch (err) {
+            if (signal.aborted) return ''
+            if (['runtime','cpu'].includes(err?.code)) throw failure(err.code)
+          }
+        }
+        decode = piece => worker ? worker.decode(piece) : this.recognize({ launch:this.launch, executable:this.executable, model:modelPath, vad:this.vad,
+          cwd, pcm:piece, culture, strategy, threads, signal:local.signal })
+      }
+      for (const [done, piece] of pieces.entries()) {
+        if (signal.aborted) return ''
+        onProgress({ done, total: pieces.length })
+        const text = await decode(piece)
+        if (typeof text === 'string' && text.trim()) texts.push(text.trim())
+      }
+      return signal.aborted ? '' : texts.join(' ')
+    } catch (error) {
+      if (signal.aborted) return ''
+      if (error?.stt) throw error
+      throw failure(['model','runtime','cpu','language'].includes(error?.code) ? error.code : 'helper')
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      local.abort()
     }
   }
   // Live with Whisper on this PC: a local segmenter + Whisper decoder (resident, else the CLI, as in start()) over copies of the Live frames. Nothing is sent.

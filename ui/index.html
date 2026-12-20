@@ -97,7 +97,14 @@
       <p id="attachmentNote" hidden>Photos go to ChatGPT and may be reused in this chat until compaction or clearing. Originals stay unchanged.</p>
       <p id="steering" role="status" hidden></p>
       <textarea id="composer" aria-keyshortcuts="Control+l" rows="1" aria-label="Message" placeholder="Message Glidebridge…" aria-describedby="hint" spellcheck="true" dir="auto" disabled></textarea>
-      <span id="hint" class="sr-only">Enter sends or steers the current task. Shift + Enter adds a line. Escape stops work and the microphone. Escape closes an open dialog first. Ctrl + K finds chats. Ctrl + L focuses the message box.</span>
+      <span id="hint" class="sr-only">Enter sends or steers the current task. Shift + Enter adds a line. Escape cancels a voice recording, then stops work and the microphone. Escape closes an open dialog first. Ctrl + K finds chats. Ctrl + L focuses the message box.</span>
+      <div id="recordBar" role="group" aria-label="Voice recording" hidden>
+        <button id="recordCancel" class="icon" type="button" title="Cancel recording (Esc)" aria-label="Cancel recording" aria-keyshortcuts="Escape"><svg><use href="#cross"/></svg></button>
+        <canvas id="recordWave" aria-hidden="true"></canvas>
+        <span id="recordStatus" role="status"></span>
+        <span id="recordTime" title="Recording time">0:00</span>
+        <button id="recordAdd" type="button" title="Turn the recording into text and add it to your message" aria-label="Add the recording as text" disabled><svg><use href="#check"/></svg><span>Add</span></button>
+      </div>
       <div class="actions">
         <button id="model" aria-haspopup="dialog" title="Choose a model"><svg><use href="#stack"/></svg><span id="modelName">Model</span><svg class="chevron"><use href="#down"/></svg></button>
         <div id="thinkingWrap" hidden>

@@ -10,7 +10,7 @@ import {compactIfNeeded,toInput,untrusted} from './context.mjs';
 import {EFFORTS,effort,levelFor} from './reasoning.mjs';
 import {MEDIA_LIMITS} from './media.mjs';
 import {TurnTiming} from './turn-timing.mjs';
-import {speechTuning} from './voice.mjs';
+import {speechTuning,DICTATION_LIMIT_MS} from './voice.mjs';
 import {LiveSession,liveInstructions,LIVE_LIMITS,LIVE_WHISPER} from './live.mjs';
 import {WHISPER_ID} from './stt.mjs';
 import {TURBO_ID} from './whisper-models.mjs';
@@ -568,6 +568,7 @@ export class Assistant {
     this.stopSpeaking();this.speechOut?.close?.(); // No speech helper outside hands-free.
     this.voiceControl?.abort();
     this.voiceViewEpoch++;this.voiceArm=null;this.voiceControl=null;this.state.voice='off';this.state.voiceDetail={status:'stopped',level:0};
+    this.dictation=null; // A recording that was not added is discarded (its control was aborted above; Voice zeroes the audio).
   }
   // Opens the connection early (token refresh, DNS, TLS). Not awaited, never throws, no tokens.
   warm(){if(this.state.connected)void Promise.resolve().then(()=>this.provider.warm?.()).catch(()=>{});}
@@ -578,15 +579,8 @@ export class Assistant {
     requireThat(this.voice&&!this.state.authBusy,'On-device dictation is unavailable. You can use Win+H in the composer.');
     requireThat(mode!=='handsfree'||(this.state.connected&&canSee(this.model)),'Connect an image-capable model for hands-free steering.');
     if(this.voiceControl)throw Error('Turn off the current microphone mode first.');
-    // A selected speech server is used for every phrase. If it is gone or fails there is no switch to Whisper; the user picks the engine.
-    let stt=null;
-    const turbo=this.state.sttProvider===TURBO_ID;
-    if(this.state.sttProvider!==WHISPER_ID&&!turbo){
-      requireThat(this.modelOn(this.state.sttProvider),'The speech-to-text model is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
-      const server=this.stt?.transcriber(this.state.sttProvider);
-      requireThat(server,'The selected speech-to-text model is not available. Choose another one in Preferences → Use models for.');
-      stt=this.measuredStt(server);
-    }
+    const {stt,turbo}=this.sttChoice();
+    if(mode==='dictate'){this.startDictation();return;}
     const control=new AbortController();
     this.voiceArm=mode==='handsfree'&&firstScreenshot===true?{epoch:++this.voiceViewEpoch,available:true}:null;
     if(mode==='handsfree'){this.warm();this.windows?.warm?.();if(this.state.spokenReplies)this.openSpeech();}
@@ -627,8 +621,7 @@ export class Assistant {
       if(this.voiceControl===control){this.state.voice=mode;voiceUpdate({status:'waiting',culture});checkSignal();this.push();}
     },onStatus:voiceUpdate,onText:text=>{
       if(this.voiceControl!==control||control.signal.aborted||this.state.voice!==mode)return;
-      if(mode==='dictate')this.emit({type:'dictation',text});
-      else if(canSee(this.model)){
+      if(canSee(this.model)){
         // Only standalone FINAL commands are consumed locally. Quoted words
         // and ordinary sentences (including "do not stop") are not triggers.
         if(/^(?:stop(?: glidebridge)?|توقف|متوقف شو)[.!?؟،,]*$/iu.test(text.trim())){
@@ -654,14 +647,109 @@ export class Assistant {
         const final=this.state.voiceDetail;
         // Hands-free cannot continue acting while its listening channel is
         // disconnected. Keep its widget visible with the precise reason.
-        if(mode==='handsfree')this.stop({quiet:true});
-        else this.micOff();
+        this.stop({quiet:true});
         this.state.voiceDetail={...final,status:final.status==='error'?'error':'stopped',depth:0,level:0,levelObserved:false};
         if(final.code==='expired')this.note('Microphone stopped after 20 minutes. Start again to continue.');
         else if(final.code==='queue-full')this.note('Voice stopped: three phrases were still processing. Pending audio was cleared. Please speak again more slowly.','error');
         else this.push();
       }
     });
+  }
+  // The selected speech engine (Use models for). A selected speech server is used for every phrase or recording. If it is gone or fails
+  // there is no switch to Whisper; the user picks the engine. `turbo`: Whisper large-v3-turbo, resolved again before it is used.
+  sttChoice(){
+    const turbo=this.state.sttProvider===TURBO_ID;
+    if(this.state.sttProvider===WHISPER_ID||turbo)return {stt:null,turbo};
+    requireThat(this.modelOn(this.state.sttProvider),'The speech-to-text model is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
+    const server=this.stt?.transcriber(this.state.sttProvider);
+    requireThat(server,'The selected speech-to-text model is not available. Choose another one in Preferences → Use models for.');
+    return {stt:this.measuredStt(server),turbo:false};
+  }
+  // ---- Main-app dictation: record first, then convert ----
+  // The mic button records into memory (Voice.record, no speech engine while it records; levels only, for the waveform). Add (dictationAdd)
+  // converts the whole recording once with the selected speech engine and emits one `dictation` event; Cancel (dictationCancel), Stop,
+  // mic off and any error discard it. At DICTATION_LIMIT_MS the microphone stops and the recording waits for Add or Cancel.
+  // Hands-free and Live do not use this. `this.dictation`: {control, mic, phase starting|recording|recorded|transcribing, run, startedAt}.
+  startDictation(){
+    requireThat(this.voice.record&&this.voice.transcribeRecording,'On-device dictation is unavailable. You can use Win+H in the composer.');
+    const control=new AbortController(),mic=new AbortController(),culture=this.state.voiceLanguage||'auto';
+    control.signal.addEventListener('abort',()=>mic.abort(),{once:true});
+    const rec={control,mic,phase:'starting',run:null,startedAt:null};
+    this.voiceControl=control;this.dictation=rec;
+    this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,dictation:true};this.push();
+    const mine=()=>this.dictation===rec&&!mic.signal.aborted;
+    rec.run=this.voice.record({signal:mic.signal,duration:DICTATION_LIMIT_MS,
+      onReady:expiresAt=>{
+        if(!mine())return;
+        rec.phase='recording';rec.startedAt=Date.now();
+        this.state.voice='dictate';this.state.voiceDetail={status:'recording',level:0,startedAt:rec.startedAt,expiresAt,culture,dictation:true};this.push();
+      },
+      // Levels only (about ten a second, as hands-free): they draw the waveform and are never logged.
+      onStatus:d=>{
+        if(!mine()||rec.phase!=='recording'||d?.status!=='audio'||!Number.isFinite(d.level))return;
+        this.state.voiceDetail.level=d.level;this.emit({type:'voice',detail:{...this.state.voiceDetail}});
+      }});
+    rec.run.then(()=>{
+      if(!mine())return; // Add, Cancel, Stop or mic off ended it.
+      rec.phase='recorded';
+      this.state.voiceDetail={...this.state.voiceDetail,status:'recorded',level:0,stoppedAt:Date.now()};
+      this.note('Recording stopped at '+DICTATION_LIMIT_MS/60000+' minutes. Click Add to turn it into text, or Cancel to discard it.');
+    },err=>{
+      if(this.dictation!==rec||control.signal.aborted)return;
+      this.logError('voice-error',err);this.micOff();
+      this.state.voiceDetail={status:'error',code:err?.code??'helper',level:0,dictation:true};
+      this.note(errorText(err),'error','Check Windows microphone permissions and the selected recording device.');
+    });
+    rec.run.catch(()=>{}); // Handled above; Add awaits it again.
+  }
+  // Add: the microphone stops and the whole recording becomes text with the selected speech engine (the same choice and refusals as
+  // the microphone start; no silent switch to another engine). Returns {added}. Text goes to the composer as one `dictation` event.
+  async dictationAdd(){
+    const rec=this.dictation;
+    requireThat(rec,'Start a recording first.');
+    requireThat(rec.phase!=='starting','Wait for the microphone to start.');
+    requireThat(rec.phase!=='transcribing','The recording is already being turned into text.');
+    let choice;
+    try{choice=this.sttChoice();}catch(err){this.micOff();this.push();throw err;}
+    const {control}=rec,signal=control.signal,culture=this.state.voiceLanguage||'auto';
+    rec.phase='transcribing';rec.mic.abort();
+    this.state.voiceDetail={status:'transcribing',level:0,startedAt:rec.startedAt,stoppedAt:this.state.voiceDetail.stoppedAt??Date.now(),culture,dictation:true,done:0,total:0};this.push();
+    let pcm=null;
+    const started=Date.now(),model=choice.stt?undefined:choice.turbo?'large-v3-turbo':'base';
+    try{
+      ({pcm}=await rec.run);
+      // Turbo: the file is checked again (as for the microphone start). Missing or damaged: Whisper base on this PC, with a notice.
+      let path=null;
+      if(choice.turbo){
+        path=await this.whisperModels?.resolve(signal).catch(()=>null)??null;
+        if(!path&&!signal.aborted&&this.dictation===rec){this.diagnostics?.record({stage:'model-download',phase:'fallback'});this.note(TURBO_FALLBACK,'error');}
+      }
+      const text=await this.voice.transcribeRecording({pcm,signal,culture,stt:choice.stt,model:path,tuning:this.speechTuning,
+        onProgress:({done,total})=>{
+          if(this.dictation!==rec||signal.aborted)return;
+          Object.assign(this.state.voiceDetail,{done,total});this.emit({type:'voice',detail:{...this.state.voiceDetail}});
+        }});
+      if(this.dictation!==rec||signal.aborted)return {added:false};
+      const clean=typeof text==='string'?text.replace(/\s+/g,' ').trim():'';
+      this.diagnostics?.record({stage:'voice',status:clean?'recognized':'rejected',decodeMs:Date.now()-started,backend:choice.stt?'cloud':undefined,model:path?'large-v3-turbo':model});
+      this.micOff();
+      if(!clean){this.note('No speech was found in the recording. Nothing was added.');return {added:false};}
+      this.emit({type:'dictation',text:clean});this.push();
+      return {added:true};
+    }catch(err){
+      if(this.dictation!==rec||signal.aborted)return {added:false};
+      this.diagnostics?.record({stage:'voice',status:'error',decodeMs:Date.now()-started});
+      this.logError('voice-error',err);this.micOff();
+      this.state.voiceDetail={status:'error',code:err?.code??'helper',level:0,dictation:true};
+      this.note(errorText(err),'error',choice.stt?'The recording went to the speech-to-text model chosen in Preferences → Use models for. Glidebridge does not switch to on-device Whisper by itself. Choose it there if you want it.':'Glidebridge uses on-device speech. Local Whisper never sends audio to the cloud.');
+      return {added:false};
+    }finally{pcm?.fill(0);}
+  }
+  // Cancel: the recording (or its conversion) is discarded. Only dictation: hands-free and Live are never stopped by this request.
+  dictationCancel(){
+    if(!this.dictation)return {cancelled:false};
+    this.micOff();this.push();
+    return {cancelled:true};
   }
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.

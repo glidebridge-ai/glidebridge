@@ -272,7 +272,9 @@ try {
   assert(await q('handsfreeEntry').isDisabled(),'hands-free needs a connected model');
   await click('microphone');
   assert(!(await q('panel').isVisible()),'dictation is a direct toggle');
-  await update({connected:true,model:'demo-vision',models:[{id:'demo-vision',label:'Demo Vision',images:true,tools:true}]});
+  await wait(()=>!document.querySelector('#recordBar').hidden&&document.querySelector('#voicePill').hidden&&!document.querySelector('#stop').checkVisibility());
+  // Dictation has its own record bar; the phrase states of the voice pill below belong to hands-free.
+  await update({voice:'handsfree',connected:true,model:'demo-vision',models:[{id:'demo-vision',label:'Demo Vision',images:true,tools:true}]});
   await wait(()=>document.querySelector('#voiceInline').textContent.includes('waiting'));
   await update({demo:false});
   await page.evaluate(()=>window.testEvent({type:'voice',detail:{status:'no-signal'}}));
@@ -319,7 +321,7 @@ try {
   await page.evaluate(()=>window.testEvent({type:'dictation',text:'This text was dictated.'}));
   assert.equal(await q('composer').inputValue(),'Draft still here. This text was dictated.');
   await wait(()=>document.querySelector('#stop').checkVisibility());
-  assert(await q('stop').isVisible(),'microphone alone is stoppable');
+  assert(await q('stop').isVisible(),'hands-free microphone alone is stoppable');
   await q('composer').press('Control+Alt+Space');
   await wait(()=>!document.querySelector('#stop').checkVisibility());
   assert(!(await q('desktopLive').isVisible()));

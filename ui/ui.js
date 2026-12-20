@@ -125,6 +125,8 @@ function liveActive() { return state?.voice === 'live' || Boolean(state?.live) |
 function handsfreeActive() { return !liveActive() && (state?.voice === 'handsfree' || state?.widget?.active === true ||
   (state?.voice === 'starting' && voiceModeRequested === 'handsfree')); }
 function liveProvider() { return state?.liveOptions?.find(option => option.id === state?.livePrefs?.provider); }
+// Main-app dictation (record first, then convert): the record bar shows it. A recording is not work, so it never shows the Stop button.
+function dictationActive() { return state?.voice === 'dictate' || (state?.voice === 'starting' && state?.voiceDetail?.dictation === true); }
 function hotkeyMatch(event) {
   const shortcut = state?.stopHotkey?.effective ?? (!state?.stopHotkey ? defaultHotkey : null);
   if (!shortcut) return false;
@@ -155,12 +157,12 @@ function renderHotkey() {
   $('stop').setAttribute('aria-keyshortcuts',registered ? 'Escape ' + effective.replace('Ctrl','Control') : 'Escape');
 }
 function active() { return state?.busy || state?.workers.some(w => w.status === 'running'); }
-function canStop() { return state && (active() || state.desktop || state.voice !== 'off' || handsfreeActive() || liveActive()); }
+function canStop() { return state && (active() || state.desktop || (state.voice !== 'off' && !dictationActive()) || handsfreeActive() || liveActive()); }
 function sessionLock() {
   if (sessionOps.some(key => pending.has(key))) return 'Updating chats…';
   if (state.authBusy || pending.has('signIn') || pending.has('disconnect')) return 'Finish the account change first.';
   if (active() || state.steering || pending.has('send')) return 'Stop the current tasks before changing chats.';
-  if (state.voice !== 'off') return 'Turn off the microphone before changing chats.';
+  if (state.voice !== 'off') return dictationActive() ? 'Add or cancel the recording before changing chats.' : 'Turn off the microphone before changing chats.';
 
   if (pending.has('attachFiles') || pending.has('removeFile') || pending.has('selectSkill')) return 'Wait for the draft to finish updating.';
   return '';
@@ -283,7 +285,8 @@ function renderVoice() {
   setText('voiceInline', label);
   setText('voiceHint',shownHint);
   show('voiceHint', Boolean(shownHint));
-  show('voicePill',listening || failed || expired || full);
+  // Dictation has its own record bar and error notice, so the pill stays hidden for it.
+  show('voicePill',!dictationActive() && detail?.dictation !== true && (listening || failed || expired || full));
   show('voiceMeter',isLiveAudio);
   $('voiceMeter').value = level;
   show('voiceMiniMeter',isLiveAudio);
@@ -293,11 +296,71 @@ function renderVoice() {
   $('voicePill').title = mode + ': ' + label + (voiceCulture ? ' · ' + speakingLanguage(voiceCulture) : '') +
     (repeated ? ' · Open microphone settings for speech help' : '');
   $('voicePill').setAttribute('aria-label', $('voicePill').title + ' · Open microphone settings');
-  const dictating = (voice === 'dictate' || voice === 'starting') && !handsfreeActive();
+  const dictating = dictationActive();
   $('microphone').classList.toggle('listening',dictating);
   $('microphone').setAttribute('aria-pressed',String(dictating));
-  $('microphone').title = dictating ? 'Stop dictation · ' + label : 'Dictate and review';
+  $('microphone').title = dictating ? 'Recording · use Add or Cancel' : 'Dictate and review';
   $('microphone').setAttribute('aria-label', $('microphone').title);
+  renderRecordBar();
+}
+// The record bar: [Cancel] [waveform] [status] [time] [Add]. The waveform is the recent levels (ten a second), newest on the right.
+const waveLevels = [];
+let recordTick;
+function recordTime() {
+  const detail = state?.voiceDetail;
+  const start = Number.isFinite(detail?.startedAt) ? detail.startedAt : 0;
+  const end = Number.isFinite(detail?.stoppedAt) ? detail.stoppedAt : Date.now();
+  const seconds = start ? Math.max(0,Math.floor((end - start) / 1000)) : 0;
+  setText('recordTime', Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0'));
+}
+function drawWave() {
+  const canvas = $('recordWave');
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const ratio = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const g = canvas.getContext('2d');
+  if (!g) return;
+  g.setTransform(ratio,0,0,ratio,0,0);
+  g.clearRect(0,0,width,height);
+  g.fillStyle = getComputedStyle(canvas).color;
+  const step = 4, bars = Math.floor(width / step);
+  for (let k = 0; k < bars; k++) {
+    const index = waveLevels.length - 1 - k;
+    const level = index >= 0 ? waveLevels[index] : 0;
+    const bar = Math.max(2, Math.min(height, level / 100 * height));
+    g.fillRect(width - (k + 1) * step, (height - bar) / 2, 2, bar);
+  }
+}
+function renderRecordBar() {
+  const on = Boolean(state) && dictationActive();
+  show('recordBar', on);
+  if (!on) {
+    waveLevels.length = 0;
+    clearInterval(recordTick);
+    recordTick = undefined;
+    return;
+  }
+  const detail = state.voiceDetail || {};
+  const status = state.voice === 'starting' ? 'starting' : detail.status;
+  const converting = status === 'transcribing' || pending.has('dictationAdd');
+  const total = Number.isSafeInteger(detail.total) ? detail.total : 0;
+  const done = Number.isSafeInteger(detail.done) ? detail.done : 0;
+  $('recordBar').classList.toggle('converting', converting);
+  setText('recordStatus', status === 'starting' ? 'Starting microphone…' :
+    converting ? (total > 1 ? 'Converting… ' + Math.min(done + 1,total) + ' of ' + total : 'Converting…') :
+    status === 'recorded' ? 'Time limit reached' : '');
+  $('recordAdd').disabled = converting || !['recording','recorded'].includes(status) || pending.has('dictationCancel');
+  $('recordCancel').disabled = pending.has('dictationCancel');
+  $('recordCancel').title = converting ? 'Cancel converting (Esc)' : 'Cancel recording (Esc)';
+  $('recordCancel').setAttribute('aria-label', converting ? 'Cancel converting' : 'Cancel recording');
+  recordTime();
+  drawWave();
+  if (status === 'recording' && recordTick == null) recordTick = setInterval(recordTime,500);
+  else if (status !== 'recording') { clearInterval(recordTick); recordTick = undefined; }
 }
 function renderVoiceLanguages() {
   const {voiceLanguage, voiceLanguages, voice} = state;
@@ -428,12 +491,15 @@ function controls() {
   const inHandsfree = handsfreeActive();
   const canHandsfree = ready && canSee;
   const blockedByTask = !inHandsfree && (active() || locked);
-  $('microphone').disabled = voiceBusy || inHandsfree;
+  const recording = dictationActive();
+  const finishRecording = 'Finish the recording first (Add or Cancel)';
+  $('microphone').disabled = voiceBusy || inHandsfree || recording;
+  renderRecordBar();
   $('handsfreeEntry').disabled = voiceBusy || blockedByTask || (!inHandsfree && (voice !== 'off' || !canHandsfree));
   $('handsfreeEntry').setAttribute('aria-pressed',String(inHandsfree));
   setText('handsfreeLabel',inHandsfree ? 'End hands-free' : 'Hands-free');
   const handsfreeTitle = inHandsfree ? 'Stop hands-free' : blockedByTask ? 'Finish the current task before starting hands-free' :
-    voice !== 'off' ? 'Stop dictation first' : !canHandsfree ?
+    recording ? finishRecording : voice !== 'off' ? 'Stop dictation first' : !canHandsfree ?
     'Hands-free requires an image-capable model' :
     'Enter hands-free · Your first voice message sends a screenshot that this chat can reuse';
   $('handsfreeEntry').title = handsfreeTitle;
@@ -446,7 +512,7 @@ function controls() {
   const liveBusy = voiceBusy || pending.has('setLive');
   const liveBlocked = !inLive && (active() || locked);
   const liveReason = inLive ? 'Stop Live' : liveBlocked ? 'Finish the current task before starting Live' :
-    voice !== 'off' ? 'Turn off the microphone first' : !liveProvider() ?
+    recording ? finishRecording : voice !== 'off' ? 'Turn off the microphone first' : !liveProvider() ?
     (state.liveOptions?.length ? 'Choose a Live voice model in Preferences → Use models for' : 'Live needs an OpenAI, Google Gemini or Azure key. Add one under Models & servers.') :
     'Start Live voice · talk to ' + liveProvider().label + ' · your audio is sent online';
   $('liveEntry').disabled = liveBusy || (!inLive && (liveBlocked || voice !== 'off' || !liveProvider()));
@@ -454,8 +520,8 @@ function controls() {
   setText('liveLabel',inLive ? 'End Live' : 'Live');
   $('liveEntry').title = liveReason;
   $('liveEntry').setAttribute('aria-label',liveReason);
-  // Why Live is off, without hovering. A running task already shows its own progress line.
-  const liveHint = !inLive && !liveBusy && !active() && $('liveEntry').disabled ? (liveReason.startsWith('Live') ? liveReason : 'Live: ' + liveReason) : '';
+  // Why Live is off, without hovering. A running task already shows its own progress line; a recording shows its record bar.
+  const liveHint = !inLive && !liveBusy && !active() && !recording && $('liveEntry').disabled ? (liveReason.startsWith('Live') ? liveReason : 'Live: ' + liveReason) : '';
   setText('liveHint',liveHint);
   show('liveHint',Boolean(liveHint));
   $('confirmLive').disabled = liveBusy || liveBlocked || voice !== 'off' || !liveProvider() || inLive;
@@ -485,7 +551,7 @@ function controls() {
   show('cancelSignIn', !connected && authBusy);
   show('stop', showStop);
   show('desktopLive', desktop);
-  show('taskProgress',active() && !desktop && voice === 'off');
+  show('taskProgress',active() && !desktop && (voice === 'off' || dictationActive()));
   setText('taskLabel', pending.has('stop') ? 'Stopping…' : steering ? 'Updating task…' : busy ? 'Working…' : 'Worker active');
   show('composeHint', !active() && !desktop && ready && $('voicePill').hidden);
   devices.refresh();
@@ -1194,6 +1260,10 @@ function onEvent(event) {
   if (event.type === 'local-models') { if (state) acceptLocalModels(event.detail); return; }
   if (event.type === 'voice' && state) {
     state.voiceDetail = event.detail;
+    if (event.detail?.dictation === true && event.detail.status === 'recording' && Number.isFinite(event.detail.level)) {
+      waveLevels.push(Math.max(0,Math.min(100,event.detail.level)));
+      if (waveLevels.length > 600) waveLevels.splice(0,waveLevels.length - 600);
+    }
     if (Number.isSafeInteger(event.detail?.rejections)) rejectedSpeech = event.detail.rejections;
     else if (state.voice !== 'off' && event.detail?.status === 'rejected') rejectedSpeech++;
     else if (event.detail?.status === 'recognized' || event.detail?.status === 'starting') rejectedSpeech = 0;
@@ -1205,6 +1275,7 @@ function onEvent(event) {
     const recognized = event.text.trim();
     composer.value += (composer.value && !/\s$/.test(composer.value) ? ' ' : '') + recognized;
     dictatedFragments = [...dictatedFragments,recognized].slice(-32);
+    composer.setSelectionRange(composer.value.length,composer.value.length);
     controls();
     scrollAfterLayout();
   }
@@ -3063,7 +3134,7 @@ $('clearSession').onclick = async () => {
 };
 $('voicePill').onclick = () => openPanel('settings','voiceSetup');
 $('microphone').onclick = async () => {
-  if (!state || handsfreeActive()) return;
+  if (!state || handsfreeActive() || dictationActive()) return;
   const mode = state.voice === 'off' ? 'dictate' : 'off';
   voiceModeRequested = mode;
   if (await call('microphone',{mode}) && mode === 'dictate') {
@@ -3071,6 +3142,15 @@ $('microphone').onclick = async () => {
     composer.setSelectionRange(composer.value.length,composer.value.length);
   }
 };
+// Add: the whole recording becomes text (the `dictation` event appends it); the composer gets the focus back, the caret at the end.
+$('recordAdd').onclick = async () => {
+  if ($('recordAdd').disabled) return;
+  await call('dictationAdd');
+  composer.focus();
+  composer.setSelectionRange(composer.value.length,composer.value.length);
+};
+function cancelRecording() { return call('dictationCancel'); }
+$('recordCancel').onclick = cancelRecording;
 async function startHandsfree() {
   if (!state || $('handsfreeEntry').disabled) return;
   voiceModeRequested = 'handsfree';
@@ -3397,6 +3477,12 @@ document.addEventListener('keydown', event => {
   }
   if (askKey && !$('askCard').hidden && askKeydown(event)) return;
   const escape = event.key === 'Escape' && !event.isComposing && !panel.open && !previewDialog.open;
+  // Esc cancels a recording first (a second Esc stops work).
+  if (escape && dictationActive()) {
+    event.preventDefault();
+    if (!event.repeat) void cancelRecording();
+    return;
+  }
   const shortcut = hotkeyMatch(event);
   if ((escape || shortcut) && canStop()) {
     event.preventDefault();
