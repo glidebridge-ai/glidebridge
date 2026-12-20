@@ -654,7 +654,6 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await click('recordCancel');
   await until(()=>run('document.querySelector("#recordBar").hidden')&&agent.state.voice==='off'&&!agent.dictation,'Cancel discards the recording');
   assert.equal(await run('document.querySelector("#composer").value'),dictated);
-  // TEMP-EXPERIMENT
   // A speech-to-text failure is shown with the model name and is not read as silence. The same failure again shows the notice again, also after Dismiss.
   {
     const transcribe=agent.voice.transcribeRecording;
