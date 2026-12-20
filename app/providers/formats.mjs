@@ -42,6 +42,9 @@ export const PRESETS={
 export const KINDS=['chat','live','stt','tts'],KIND_CHOICES=['chat','live','stt'];
 const STT_NAME=/transcri|whisper|speech[-_ ]?to[-_ ]?text|(?:^|[^a-z0-9])(?:stt|asr)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])nova-?\d/i;
 const TTS_NAME=/(?:^|[^a-z0-9])tts(?:[^a-z0-9]|$)|text[-_ ]?to[-_ ]?speech|mai-voice/i;
+// Speech-to-text names no adapter here can use yet: MAI-Transcribe on Azure needs the Azure Speech API (files) or /mai/v1/realtime (streaming), not
+// audio transcriptions or Realtime input transcription. They stay listed but cannot be chosen, and Live never uses one. ui.js sttUnsupported is the same rule (a test keeps both in step).
+export const STT_UNSUPPORTED=/^MAI-Transcribe/i;
 export const kindFits=(kind,format)=>kind==='live'?Boolean(FORMATS[format]?.live):FORMATS[format]?.stt?kind==='stt':KIND_CHOICES.includes(kind)&&!FORMATS[format]?.live;
 export function modelKind(name,format,kind){
   if(kind!==undefined&&kindFits(kind,format))return kind;

@@ -106,6 +106,17 @@ test('realtime transcription: the choices are the speech-to-text models of the s
   assert.equal(live.setOptions('az',{transcribe:null}).transcribe,'my-transcribe-dep');
   assert.deepEqual(saved(),{model:'rt-prod'});
 });
+test('realtime transcription: a MAI-Transcribe model is listed but never used (not as the first one, not when saved) and cannot be chosen',t=>{
+  const {settings,live}=rig(t);
+  const pick=v=>[v.transcribe,v.transcribeChosen,v.transcribeModels];
+  settings.save({...azure,models:{...azure.models,'MAI-Transcribe-2-Streaming':{}}});settings.setKey('az',KEY);
+  assert.deepEqual(pick(live.list()[0]),[LIVE_WHISPER,undefined,['MAI-Transcribe-2-Streaming']],'only MAI on the server: Whisper on this PC');
+  settings.save({...azure,models:{...azure.models,'MAI-Transcribe-2-Streaming':{},'gpt-4o-transcribe':{}}});
+  assert.deepEqual(pick(live.list()[0]),['gpt-4o-transcribe',undefined,['MAI-Transcribe-2-Streaming','gpt-4o-transcribe']],'nothing saved: the first one that can be used, not MAI');
+  assert.throws(()=>live.setOptions('az',{transcribe:'MAI-Transcribe-2-Streaming'}),/not supported yet/);
+  settings.save({...azure,models:{...azure.models,'MAI-Transcribe-2-Streaming':{},'gpt-4o-transcribe':{}},options:{live:{transcribe:'MAI-Transcribe-2-Streaming'}}});
+  assert.deepEqual(pick(live.list()[0]),[LIVE_WHISPER,'MAI-Transcribe-2-Streaming',['MAI-Transcribe-2-Streaming','gpt-4o-transcribe']],'saved earlier: Whisper on this PC, never another server model');
+});
 test('realtime transcription: nothing saved uses the first speech-to-text model that is on, else Whisper; a saved one that is off, removed or not speech-to-text is never used (Whisper is)',async t=>{
   const {settings,live}=rig(t);
   settings.save({...azure,models:{...azure.models,'old-transcribe':{hidden:true},'tr-a-transcribe':{},'tr-b-transcribe':{}}});settings.setKey('az',KEY);

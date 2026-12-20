@@ -35,6 +35,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Dictation in the main window records first: the microphone shows a record bar with a waveform and a timer, **Add** turns the whole recording into text with your Speech-to-text model and adds it to the message box, and **✕** or **Esc** throws it away. Record again to add more. A recording can be up to 5 minutes. The red Stop button and the voice status pill no longer appear while you dictate. Hands-free and Live work as before.
 - A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.
 - When a speech-to-text model on a server fails, you now see why: "Speech-to-text failed: …" with the model name (for example a model that is not deployed on Azure, HTTP 404), in the main window and in the hands-free widget. The same error again is shown again, also after you close the notice. Silence still says that nothing was heard. MAI-Transcribe models on Azure use the Azure Speech API, which Glidebridge does not support yet.
+- The Live **Transcription model** list now looks like the **Speech-to-text** list: Whisper comes first with the model Live really uses (for example **Whisper base · on this PC**), then the server models as "model · server". MAI-Transcribe models are shown in both lists as "(not supported yet)" and cannot be chosen; Live never uses one.
 
 **Desktop**
 - Faster desktop actions with one resident helper. Glidebridge pauses when you take over the mouse or keyboard.

@@ -1,7 +1,7 @@
 import {existsSync,readFileSync} from 'node:fs';
 import {endpoint,keyHeaders} from './providers/common.mjs';
 import {LANGUAGE,checkCount,validId,validLabel,validateAddress,validateServer} from './providers/settings.mjs';
-import {PRESETS,STT_FORMATS,azureBase,azureResource,baseFor,headerFor,modelKind,viewFor} from './providers/formats.mjs';
+import {PRESETS,STT_FORMATS,STT_UNSUPPORTED,azureBase,azureResource,baseFor,headerFor,modelKind,viewFor} from './providers/formats.mjs';
 import {atomic} from './history.mjs';
 import {wav} from './voice.mjs';
 
@@ -32,7 +32,7 @@ function statusError(status,label,model){
   if(status===429)return new SttError('rate-limit',label+' is rate limiting requests. Try again later.',{status});
   if(status>=500)return new SttError('unavailable',label+' had a server error.',{status});
   // 404: the model (an Azure deployment) or the speech endpoint is not on the server. The model name is ours (saved), never server text.
-  if(status===404)return new SttError('bad-response','The model "'+model+'" was not found on '+label+' (HTTP 404). Check that it is deployed there and takes audio files.'+(/mai-transcribe/i.test(model)?MAI_NOTE:''),{status});
+  if(status===404)return new SttError('bad-response','The model "'+model+'" was not found on '+label+' (HTTP 404). Check that it is deployed there and takes audio files.'+(STT_UNSUPPORTED.test(model)?MAI_NOTE:''),{status});
   return new SttError('bad-response',label+' rejected the audio for "'+model+'" (HTTP '+status+').',{status});
 }
 function netError(err,signal,guard,label){

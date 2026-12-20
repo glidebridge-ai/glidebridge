@@ -1710,6 +1710,9 @@ const ttsName = /(?:^|[^a-z0-9])tts(?:[^a-z0-9]|$)|text[-_ ]?to[-_ ]?speech|mai-
 const kindOf = (provider, remoteId) => provider ? providerData.kinds?.[provider.id]?.[remoteId] ?? 'chat' : 'chat';
 // The type Auto gives a model that is not saved yet (formats.mjs modelKind with no saved Type). sttName is formats.mjs STT_NAME (a test keeps both names in step).
 const sttName = /transcri|whisper|speech[-_ ]?to[-_ ]?text|(?:^|[^a-z0-9])(?:stt|asr)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])nova-?\d/i;
+// Speech-to-text names that cannot be used yet (formats.mjs STT_UNSUPPORTED, MAI-Transcribe; a test keeps both in step): listed in both speech lists, but disabled.
+const sttUnsupported = /^MAI-Transcribe/i;
+const sttOption = (value, text, name) => { const o = new Option(text + (sttUnsupported.test(name) ? ' (not supported yet)' : ''), value); o.disabled = sttUnsupported.test(name); return o; };
 const liveFormats = ['realtime', 'gpt-live', 'gemini-live'];
 const guessKind = (name, format) => liveFormats.includes(format) ? 'live' : sttFormats.includes(format) ? 'stt' : ttsName.test(name) ? 'tts' : sttName.test(name) ? 'stt' : 'chat';
 // The types an API format allows (formats.mjs kindFits): a Live format only Live voice, a chat format Chat or Speech-to-text, a speech-to-text format only Speech-to-text. '' = Auto.
@@ -2745,7 +2748,8 @@ function renderSttSelect() {
   $('sttLocalHint').hidden = ready || !localModels;
   const signature = JSON.stringify(items);
   if (select.dataset.sig !== signature) {
-    select.replaceChildren(...items.map(([id, name]) => new Option(name, id)));
+    // A server model id is serverId/model (the server id has no "/").
+    select.replaceChildren(...items.map(([id, name]) => sttOption(id, name, id.slice(id.indexOf('/') + 1))));
     select.dataset.sig = signature;
   }
   select.value = off ? '' : state.sttProvider;
@@ -2770,6 +2774,8 @@ function acceptLocalModels(next) {
   const after = turboModel()?.state;
   if (before === 'downloading' && after !== before) setText('localModelStatus', after === 'installed' ? 'Downloaded and checked. Choose it under Use models for → Speech-to-text.' : after === 'error' ? turboModel().message || 'The download failed.' : 'Download cancelled. Nothing was kept.');
   renderLocalModels(); renderSttSelect(); renderRoles();
+  // The Live Whisper name follows the turbo state.
+  if (activePanel === 'settings') renderLive();
 }
 async function loadLocalModels() {
   try { acceptLocalModels(await app.call('localModels')); }
@@ -3234,7 +3240,7 @@ $('cancelLive').onclick = () => panel.close();
 const LIVE_ECHO_HELP = $('liveEchoHelp').textContent;
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.modelOff,o.modelMissing,o.transcribeChosen,o.transcribeModels,o.transcribeOffModels]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.modelOff,o.modelMissing,o.transcribeChosen,o.transcribeModels,o.transcribeOffModels]),state.livePrefs,state.voice,pending.has('setLive'),liveOther,liveWhisper()]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model. There is no Other…:
@@ -3259,17 +3265,18 @@ function renderLive() {
   else if (chosen) {
     liveChoice('voice',chosen.voices,chosen.voice);
     const realtime = chosen.format === 'realtime';
-    // Transcription (realtime only; main decides `transcribe`): the speech-to-text models of the same server that are on, then Whisper on this PC. No Other…,
-    // off models are never listed. Whisper used without being chosen (none on, or the saved model is off, removed or not speech-to-text) is selected, and the hint says why.
+    // Transcription (realtime only; main decides `transcribe`): Whisper on this PC first (named as in Speech-to-text), then the speech-to-text models of the same server that are on
+    // ("model · server"; one not supported yet is disabled). No Other…, off models are never listed. Whisper used without being chosen (none on, or the saved model is off,
+    // removed, not speech-to-text or not supported) is selected, and the hint says why.
     const whisper = chosen.transcribe === LIVE_WHISPER, hint = realtime && whisper && chosen.transcribeChosen !== LIVE_WHISPER ? transcribeHint(chosen) : '';
     show('liveTranscribeRow',realtime);
     if (realtime) {
-      $('liveTranscribe').replaceChildren(...(chosen.transcribeModels || []).map(name => new Option(name,name)),new Option('Whisper on this PC',LIVE_WHISPER));
+      $('liveTranscribe').replaceChildren(new Option(liveWhisper() + ' · on this PC',LIVE_WHISPER),...(chosen.transcribeModels || []).map(name => sttOption(name,name + ' · ' + chosen.label,name)));
       $('liveTranscribe').value = chosen.transcribe || LIVE_WHISPER;
     }
     setText('liveTranscribeHint',hint);
     show('liveTranscribeHint',Boolean(hint));
-    const transcription = 'Transcription: ' + (whisper ? 'Whisper on this PC' : chosen.transcribe);
+    const transcription = 'Transcription: ' + (whisper ? liveWhisper() + ' on this PC' : chosen.transcribe);
     // gpt-live has no tools of its own: it hands tasks to the chat model selected on the main page (engine delegateLive).
     show('liveDelegateHelp',chosen.format === 'gpt-live');
     setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · ' + transcription : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
@@ -3280,12 +3287,14 @@ function renderLive() {
   if (fullDuplex) $('liveEcho').disabled = true;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
-// Why Whisper on this PC writes the words although it was not chosen: off speech-to-text models of the server, none at all, or a saved one that is gone.
+// The Whisper model Live uses (engine startLive): large-v3-turbo when it is the Speech-to-text choice and installed, else base.
+const liveWhisper = () => 'Whisper ' + (state.sttProvider === TURBO_STT && turboModel()?.state === 'installed' ? 'large-v3-turbo' : 'base');
+// Why Whisper on this PC writes the words although it was not chosen: off speech-to-text models of the server, none that can be used, or a saved one that is gone or not supported.
 function transcribeHint(o) {
   const off = o.transcribeOffModels || [], either = names => names.length < 3 ? names.join(' or ') : names.slice(0,-1).join(', ') + ' or ' + names.at(-1);
   if (off.length) return 'Switch on ' + either(off) + ' under Models & servers to use the server.';
-  if (!(o.transcribeModels || []).length) return 'Add a speech-to-text model (for example gpt-4o-transcribe) under Models & servers to use the server.';
-  return 'Transcription model ' + o.transcribeChosen + ' is not available, so Whisper on this PC is used. Choose a server model above to use the server.';
+  if (!(o.transcribeModels || []).some(name => !sttUnsupported.test(name))) return 'Add a speech-to-text model (for example gpt-4o-transcribe) under Models & servers to use the server.';
+  return 'Transcription model ' + o.transcribeChosen + (sttUnsupported.test(o.transcribeChosen ?? '') ? ' is not supported yet' : ' is not available') + ', so ' + liveWhisper() + ' on this PC is used. Choose a server model above to use the server.';
 }
 // The voice list: the known names, then "Other…" with a text box. A saved name that is not in the list shows under Other.
 function liveChoice(kind, names, current) {

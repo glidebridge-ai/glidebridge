@@ -447,6 +447,9 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   const sttChoices='whisper=Whisper base · on this PC,'+(process.argv.includes('--migrated')?'demo-server/demo-transcribe=demo-transcribe · Demo server,':'')+'demo-speech/demo-whisper=demo-whisper · Demo speech server';
   await until(async()=>await run('[...document.getElementById("sttSelect").options].map(o=>o.value+"="+o.textContent).join()')===sttChoices,'speech select lists the demo speech model');
   assert.equal(await run('document.getElementById("sttSelect").value==="whisper"&&document.getElementById("sttNote").textContent.includes("microphone audio")&&document.getElementById("sttNote").textContent.includes("Not used by Live")&&document.getElementById("sttServersLink").textContent'),'Add a speech-to-text model under Models & servers');
+  // A MAI-Transcribe model cannot be used yet: it is listed but disabled, with "(not supported yet)". The demo servers have none, so it is added to the page's list for one draw.
+  assert.equal(await run('(()=>{const keep=providerData.sttModels;providerData.sttModels=[...keep,{id:"demo-speech/MAI-Transcribe-2",label:"MAI-Transcribe-2 · Demo speech server"}];renderSttSelect();const o=[...document.getElementById("sttSelect").options].at(-1),r=JSON.stringify([o.textContent,o.disabled,document.getElementById("sttSelect").value]);providerData.sttModels=keep;renderSttSelect();return r;})()'),
+    '["MAI-Transcribe-2 · Demo speech server (not supported yet)",true,"whisper"]');
   await run('(()=>{const s=document.getElementById("sttSelect");s.value="demo-speech/demo-whisper";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.sttProvider==='demo-speech/demo-whisper','speech-to-text model chosen');
   // Check model on a speech-to-text model sends half a second of silence (the demo server answers offline).
@@ -771,9 +774,10 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(await run('[...document.querySelectorAll("#liveModelSelect option")].map(o=>o.textContent).join("|")'),'gpt-realtime-2.1 · Demo Live (offline) (turn-based)','only added Live models; no Other…');
   assert.equal(await run('[...document.querySelectorAll("#liveVoice option")].map(o=>o.textContent).join(",")'),'marin,cedar,alloy,ash,ballad,coral,echo,sage,shimmer,verse,Other…');
   // The transcription model shows for OpenAI Realtime only (the demo has no gpt-live or Gemini server, so the hidden case is a unit test).
-  // Point 7: the list is the speech-to-text models of the same server that are on, then Whisper on this PC (no fixed names, no Other…); nothing saved = the first one.
+  // Point 7: the list is Whisper on this PC first, named like in Speech-to-text (base here: turbo was deleted above), then the speech-to-text models of the same server
+  // that are on as "model · server" (no fixed names, no Other…); nothing saved = the first server model.
   assert.equal(await run('JSON.stringify([document.querySelector("#liveTranscribeRow").hidden,document.querySelector("#liveTranscribe").value,[...document.querySelectorAll("#liveTranscribe option")].map(o=>o.textContent).join(","),document.querySelector("#liveTranscribeOther"),document.querySelector("#liveTranscribeHint").hidden,document.querySelector("#liveModel").textContent.includes("Transcription: gpt-4o-mini-transcribe")])'),
-    '[false,"gpt-4o-mini-transcribe","gpt-4o-mini-transcribe,gpt-4o-transcribe,Whisper on this PC",null,true,true]');
+    '[false,"gpt-4o-mini-transcribe","Whisper base · on this PC,gpt-4o-mini-transcribe · Demo Live (offline),gpt-4o-transcribe · Demo Live (offline)",null,true,true]');
   await run('(()=>{const s=document.querySelector("#liveTranscribe");s.value="gpt-4o-transcribe";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].transcribe==='gpt-4o-transcribe','Live transcription model saved');
   // Live choices draw only while Preferences is open, so draw them by hand here.
@@ -781,7 +785,10 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   // Whisper on this PC stays chosen, so the Live run below writes the words with the demo's local Whisper (the demo server then sends no transcript).
   await run('(()=>{const s=document.querySelector("#liveTranscribe");s.value="whisper:local";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].transcribe==='whisper:local','Whisper on this PC saved');
-  await until(()=>run('(renderLive(),document.querySelector("#liveTranscribe").value==="whisper:local"&&document.querySelector("#liveTranscribeHint").hidden&&document.querySelector("#liveModel").textContent.includes("Transcription: Whisper on this PC"))'),'Whisper on this PC shown');
+  await until(()=>run('(renderLive(),document.querySelector("#liveTranscribe").value==="whisper:local"&&document.querySelector("#liveTranscribeHint").hidden&&document.querySelector("#liveModel").textContent.includes("Transcription: Whisper base on this PC."))'),'Whisper on this PC shown');
+  // A MAI-Transcribe model is listed but disabled (main never uses it: unit test). The demo server has none, so it is added to the page's list for one draw.
+  assert.equal(await run('(()=>{const o=state.liveOptions[0],keep=o.transcribeModels;o.transcribeModels=[...keep,"MAI-Transcribe-2-Streaming"];liveSignature="";renderLive();const m=[...document.querySelectorAll("#liveTranscribe option")].at(-1),r=JSON.stringify([m.textContent,m.disabled,document.querySelector("#liveTranscribe").value]);o.transcribeModels=keep;liveSignature="";renderLive();return r;})()'),
+    '["MAI-Transcribe-2-Streaming · Demo Live (offline) (not supported yet)",true,"whisper:local"]');
   await run('(()=>{const s=document.querySelector("#liveVoice");s.value="cedar";s.dispatchEvent(new Event("change"));})()');
   await until(()=>agent.state.liveOptions[0].voice==='cedar','Live voice saved');
   await until(()=>run('document.querySelector("#liveVoice").value==="cedar"'),'Live voice shown');

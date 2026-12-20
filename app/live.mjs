@@ -6,7 +6,7 @@ import {createGptLive,ROUTE as GPT_LIVE_ROUTE} from './providers/azure-gpt-live.
 import {createGeminiLive,ROUTE as GEMINI_ROUTE} from './providers/gemini-live.mjs';
 import {instructions,visualTools,questionTools} from './tools.mjs';
 import {safeText} from './history.mjs';
-import {PRESETS,modelKind,viewFor} from './providers/formats.mjs';
+import {PRESETS,STT_UNSUPPORTED,modelKind,viewFor} from './providers/formats.mjs';
 
 // Live formats (OpenAI Realtime, Azure gpt-live and Gemini Live). A server uses the Live format of its `options.live.model` entry, else the Live format of its preset.
 export const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
@@ -365,9 +365,10 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
   // Realtime transcription: the saved choice if it is Whisper on this PC or a speech-to-text model of this server that is on; with none saved, the first one
   // that is on, else Whisper. A saved model that is off, removed or not speech-to-text is never used: Whisper is used and shown as chosen (never silent).
   // `transcribeModels` = the on models (the list), `transcribeOffModels` = the off ones (the hint), `transcribeChosen` = the saved value.
+  // A model that is not supported yet (STT_UNSUPPORTED, MAI-Transcribe) is listed but never used, not even as the first one: like an off one, Whisper is used.
   const transcription=(c,isOff)=>{
-    const all=sttOf(c),on=all.filter(name=>!isOff(name)),saved=c.options?.live?.transcribe;
-    const transcribe=saved===LIVE_WHISPER||on.includes(saved)?saved:saved===undefined&&on.length?on[0]:LIVE_WHISPER;
+    const all=sttOf(c),on=all.filter(name=>!isOff(name)),usable=on.filter(name=>!STT_UNSUPPORTED.test(name)),saved=c.options?.live?.transcribe;
+    const transcribe=saved===LIVE_WHISPER||usable.includes(saved)?saved:saved===undefined&&usable.length?usable[0]:LIVE_WHISPER;
     return {transcribe,transcribeChosen:saved,transcribeModels:on,transcribeOffModels:all.filter(name=>isOff(name))};
   };
   const make=(config,format)=>LIVE_FORMATS[format].create({config:viewFor(config,format),getKey:()=>settings.getKey(config.id),WebSocket,fetch});
@@ -401,6 +402,7 @@ export function createLive({settings,WebSocket=globalThis.WebSocket,fetch=global
       const after=resolve(next).format;
       if(!after)throw Error('This model has no Live format on this server. Add it under Models and choose a Live API format first.');
       if(patch.transcribe&&after!=='realtime')throw Error('Only OpenAI Realtime uses a transcription model.');
+      if(patch.transcribe&&STT_UNSUPPORTED.test(patch.transcribe))throw Error('This transcription model is not supported yet. Choose another one, or Whisper on this PC.');
       if(patch.transcribe&&patch.transcribe!==LIVE_WHISPER&&!sttOf(c).includes(patch.transcribe))throw Error('This transcription model is not a speech-to-text model of this server. Add it under Models & servers first, or choose Whisper on this PC.');
       if(after!==before){if(patch.voice===undefined)delete live.voice;if(patch.transcribe===undefined)delete live.transcribe;}
       settings.save(next);

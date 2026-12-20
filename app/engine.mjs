@@ -12,6 +12,7 @@ import {MEDIA_LIMITS} from './media.mjs';
 import {TurnTiming} from './turn-timing.mjs';
 import {speechTuning,DICTATION_LIMIT_MS} from './voice.mjs';
 import {LiveSession,liveInstructions,LIVE_LIMITS,LIVE_WHISPER} from './live.mjs';
+import {STT_UNSUPPORTED} from './providers/formats.mjs';
 import {WHISPER_ID} from './stt.mjs';
 import {TURBO_ID} from './whisper-models.mjs';
 const TURBO_FALLBACK='Whisper large-v3-turbo is missing or damaged, so Whisper base on this PC is used now. Download it again under Preferences → Models & servers → On this PC.';
@@ -865,8 +866,8 @@ export class Assistant {
     this.live=session;this.voiceControl=control;
     this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,live:true};
     this.state.live={provider:{id:info.id,label:info.label,kind:info.kind},model:info.model,startedAt:null,expiresAt:null,status:'starting',echo};
-    // A saved transcription model that is off, removed or not speech-to-text is not used: Whisper on this PC writes the words. Said once, not silent.
-    if(whisper&&info.transcribeChosen!==undefined&&info.transcribeChosen!==LIVE_WHISPER)this.note('Transcription model '+info.transcribeChosen+' is not on, so Whisper on this PC writes your words.');
+    // A saved transcription model that is off, removed, not speech-to-text or not supported yet is not used: Whisper on this PC writes the words. Said once, not silent.
+    if(whisper&&info.transcribeChosen!==undefined&&info.transcribeChosen!==LIVE_WHISPER)this.note('Transcription model '+info.transcribeChosen+(STT_UNSUPPORTED.test(info.transcribeChosen)?' is not supported yet':' is not on')+', so Whisper on this PC writes your words.');
     else this.push();
     void session.start().then(()=>{
       if(this.live!==session||session.ended)return;

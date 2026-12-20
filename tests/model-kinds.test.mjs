@@ -96,6 +96,9 @@ test('ui.js: the speech name rules are the same as formats.mjs',()=>{
   assert.equal(source(ui,/const sttName = (\/.+\/i);/),source(formats,/const STT_NAME=(\/.+\/i);/));
   assert.equal(source(ui,/const ttsName = (\/.+\/i);/),source(formats,/const TTS_NAME=(\/.+\/i);/));
   assert.ok(source(ui,/const sttName = (\/.+\/i);/));
+  // The speech-to-text models that cannot be used yet (MAI-Transcribe): disabled in both speech lists, never used by Live.
+  assert.equal(source(ui,/const sttUnsupported = (\/.+\/i);/),source(formats,/export const STT_UNSUPPORTED=(\/.+\/i);/));
+  assert.ok(source(ui,/const sttUnsupported = (\/.+\/i);/));
 });
 
 test('settings: a text-to-speech model cannot be saved or added by URL; a saved one is dropped when the file is read',t=>{
