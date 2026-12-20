@@ -203,7 +203,6 @@ input[type=number] {width:112px; padding:6px 8px; font-variant-numeric:tabular-n
 #settingsPages .field>label {font-size:13px; font-weight:600; color:var(--text)}
 #settingsPages .field select {align-self:flex-start}
 #settingsPages .field>p {margin-top:0}
-#save {margin-top:16px; padding:9px 15px}
 #models {margin-top:13px}
 #models button {width:100%; text-align:left; gap:11px; padding:10px 12px; margin-top:5px; overflow-wrap:anywhere; border-color:transparent; font-size:14px}
 #models button[aria-pressed=true] {background:var(--blue); color:var(--bright)}
@@ -326,8 +325,8 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #panel[data-view=settings] {width:min(1040px,100% - 26px); height:min(780px,100dvh - 32px)}
 #panel[data-view=settings] #panelBody {display:flex; flex-direction:column; flex:1; min-height:0; padding:0; overflow:hidden}
 #settingsPanel:not([hidden]) {display:flex; flex:1; min-height:0}
-#settingsLayout {display:grid; flex:1; min-width:0; min-height:0; grid-template-columns:184px minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto}
-#settingsNav {grid-row:1 / 3; display:flex; flex-direction:column; gap:3px; padding:12px 10px; border-right:1px solid var(--line); background:var(--subtle); overflow:auto}
+#settingsLayout {display:grid; flex:1; min-width:0; min-height:0; grid-template-columns:184px minmax(0,1fr); grid-template-rows:minmax(0,1fr)}
+#settingsNav {grid-row:1; display:flex; flex-direction:column; gap:3px; padding:12px 10px; border-right:1px solid var(--line); background:var(--subtle); overflow:auto}
 #settingsNav button {border:1px solid transparent; background:transparent; justify-content:flex-start; text-align:left; padding:8px 11px; font-weight:550; font-size:13px; white-space:nowrap}
 #settingsNav button:hover {color:var(--bright); background:var(--blue)}
 #settingsNav button[aria-selected=true] {background:var(--blue); color:var(--bright); border-color:var(--line)}
@@ -337,9 +336,6 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #settingsPages .secTitle {font-size:16px; letter-spacing:-.2px; margin-bottom:14px}
 #settingsPages .secTitle + .setting {border-top:0; margin-top:0; padding-top:0}
 #settingsForm {display:none}
-#settingsFooter {grid-column:2; display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:10px 22px; border-top:1px solid var(--line)}
-#saveStatus {flex:1; min-width:0; font-size:13px; color:var(--muted); overflow-wrap:anywhere}
-#settingsFooter #save {margin:0}
 #providerList:empty {display:none}
 .modelRow {display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:9px}
 .modelRow:hover {background:var(--subtle)}
@@ -389,11 +385,10 @@ dd {margin:4px 0 0; font-weight:600; font-variant-numeric:tabular-nums}
 #providerForm .keyRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:12px}
 #providerForm .keyRow .field {flex:1 1 220px; margin-top:0}
 @media(max-width:610px) {
-  #settingsLayout {grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto}
+  #settingsLayout {grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr)}
   #settingsNav {grid-row:1; flex-direction:row; border-right:0; border-bottom:1px solid var(--line); padding:8px 12px}
-  #settingsPages,#settingsFooter {grid-column:1}
+  #settingsPages {grid-column:1}
   #settingsPages {padding:14px 16px 16px}
-  #settingsFooter {padding:8px 16px}
 }
 @media(forced-colors:active) {#settingsNav button[aria-selected=true] {border:2px solid Highlight}}
 #panel[data-view=activity] {width:min(550px,100% - 26px)}

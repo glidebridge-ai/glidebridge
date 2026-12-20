@@ -165,14 +165,16 @@ try {
   assert.ok(providerGroups>=1);assert.deepEqual(forms,[0]);
   assert.equal(await page.evaluate(()=>['addStt','sttList','sttForm','sttProvider'].filter(id=>document.getElementById(id)).length),0,'the old speech server form is gone');
   await q('tab-models').click();
+  // No Save button: Compact context at is saved on change (Enter, Tab or a click elsewhere).
+  assert.equal(await q('save').count(),0);
   await q('threshold').fill('100');
-  await click('save');
-  assert.match(await text('saveStatus'),/4,000/);
+  await q('threshold').press('Enter');
+  assert.match(await text('contextStatus'),/4,000/);
   assert.equal(await page.evaluate(()=>window.testCalls.filter(c=>c.name==='settings').length),0,'an invalid range is not sent');
   await q('threshold').fill('5000');
-  await click('save');
-  await wait(()=>document.querySelector('#saveStatus').textContent==='Preferences saved.');
-  assert(await q('panel').isVisible(),'Save keeps Preferences open');
+  await q('threshold').press('Enter');
+  await wait(()=>document.querySelector('#contextStatus').textContent==='Saved.');
+  assert(await q('panel').isVisible(),'Enter keeps Preferences open');
   assert.equal(await page.evaluate(()=>{const c=window.testCalls.filter(x=>x.name==='settings').at(-1);return Object.keys(c.payload).sort().join()}),'fps,threshold');
   await q('tab-general').click();
   assert.equal(await q('grantDesktop').count(),0);

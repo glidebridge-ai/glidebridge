@@ -283,6 +283,7 @@
                   <input type="number" id="threshold" form="settingsForm" min="4000" max="500000" step="1" required aria-describedby="contextHelp">
                 </label>
                 <p id="contextHelp">4,000 to 500,000 estimated input tokens. The model’s context limit may trigger compaction earlier.</p>
+                <p id="contextStatus" role="status"></p>
               </div>
             </section>
             <section role="tabpanel" id="sec-voice" aria-labelledby="tab-voice" tabindex="-1" hidden>
@@ -329,6 +330,7 @@
                     <option value="1">1 fps</option><option value="2">2 fps</option>
                   </select>
                 </label>
+                <p id="fpsStatus" role="status"></p>
               </div>
               <div class="setting" id="streamStepsSetting">
                 <label class="row" for="streamSteps">Start desktop steps early <input type="checkbox" id="streamSteps" aria-describedby="streamStepsHelp"></label>
@@ -367,10 +369,6 @@
             </section>
           </div>
           <form id="settingsForm" novalidate></form>
-          <div id="settingsFooter">
-            <span id="saveStatus" role="status"></span>
-            <button type="submit" form="settingsForm" class="primary" id="save">Save preferences</button>
-          </div>
         </div>
       </section>
       <section id="modelsPanel" hidden>

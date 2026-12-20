@@ -79,6 +79,12 @@ function icon(name) {
 }
 function show(id, visible) { $(id).hidden = !visible; }
 function setText(id, value) { if ($(id).textContent !== value) $(id).textContent = value; }
+// A list redraw removes the focused row, and Chromium then moves the page around it (Models & servers jumped on every switch click).
+// Call before the redraw; the returned function puts the page that holds the list back where it was.
+function keepScroll(list) {
+  const box = list.closest('#settingsPages, #panelBody'), top = box ? box.scrollTop : 0;
+  return () => { if (box && box.scrollTop !== top) box.scrollTop = top; };
+}
 function guide(text, error = false) {
   $('panelNotice').textContent = text;
   $('panelNotice').classList.toggle('error', error);
@@ -544,7 +550,8 @@ function controls() {
   $('stop').disabled = pending.has('stop') || pending.has('stopHandsfree');
   $('stop').classList.toggle('secondaryStop',showStop && draftReady);
   $('stop').setAttribute('aria-label', pending.has('stop') ? 'Stopping…' : 'Stop');
-  $('save').disabled = pending.has('settings') || locked;
+  // As the old Save button: no capture-rate or context change while a task runs.
+  $('fps').disabled = $('threshold').disabled = locked;
   show('account', connected);
   show('disconnect', connected && !demo);
   show('signIn', !connected && !authBusy);
@@ -1408,7 +1415,7 @@ function renderSkills() {
   const signature = JSON.stringify([skills, skillChips]);
   if (signature === skillsSignature) return;
   skillsSignature = signature;
-  const list = $('skillList');
+  const list = $('skillList'), restoreScroll = keepScroll(list);
   const oldFocus = list.contains(document.activeElement) && document.activeElement.dataset.skillId;
   list.replaceChildren();
   if (!skills.length) list.append(node('p', 'No skills found. Choose a local folder containing skill subfolders with a SKILL.md file in each.'));
@@ -1428,8 +1435,9 @@ function renderSkills() {
     if (selected) button.append(icon('check'));
     button.onclick = () => call('selectSkill', {id,on:!selected});
     list.append(button);
-    if (button.dataset.skillId === oldFocus) button.focus();
+    if (button.dataset.skillId === oldFocus) button.focus({preventScroll: true});
   }
+  restoreScroll();
 }
 const levelLabels = {minimal:'Minimal', low:'Low', medium:'Medium', high:'High', xhigh:'Extra high', max:'Max'};
 // Thinking level dial: icon only, hidden when the model has no levels; Auto sends nothing (the model's default).
@@ -1592,7 +1600,7 @@ function renderModels() {
   if (signature === modelSignature) return;
   modelSignature = signature;
   const list = $('models'), focus = list.contains(document.activeElement) ? document.activeElement : null;
-  const remember = focus ? [focus.dataset.model, focus.dataset.tick, focus.dataset.manage, focus.dataset.more, focus.dataset.menu] : null;
+  const remember = focus ? [focus.dataset.model, focus.dataset.tick, focus.dataset.manage, focus.dataset.more, focus.dataset.menu] : null, restoreScroll = keepScroll(list);
   list.replaceChildren();
   if (!state.models.length) list.append(node('p', 'No models available. Refresh to try again.'));
   const groups = pickerGroups();
@@ -1645,6 +1653,7 @@ function renderModels() {
       (manage && list.querySelector('[data-manage="' + CSS.escape(manage) + '"]')) || (more && list.querySelector('[data-more="' + CSS.escape(more) + '"]')) || (menu && list.querySelector('[data-menu="' + CSS.escape(menu) + '"]'));
     target?.focus({preventScroll: true});
   }
+  restoreScroll();
 }
 $('modelSearch').oninput = () => { modelQuery = $('modelSearch').value; renderModels(); };
 $('modelsPanel').onkeydown = event => {
@@ -1891,12 +1900,11 @@ function renderGroupRows(group, terms) {
     row.dataset.model = id;
     const toggle = node('button', null, 'pickSwitch');
     toggle.type = 'button'; toggle.dataset.switch = id; toggle.dataset.key = 'switch:' + id;
-    toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(on)); toggle.setAttribute('aria-label', 'Use ' + label);
+    toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-label', 'Use ' + label);
     // Use this model (chat, Live voice, speech-to-text): a model that is off is left out of the chat model picker, workers and every list on Use models for.
     // The engine stores only plain ids (no spaces, at most 233 characters); another id cannot be switched off.
-    const usable = /^[\x21-\x7e]{1,233}$/.test(id);
-    toggle.disabled = !usable;
-    toggle.title = !usable ? 'This model id has spaces or other characters, so it cannot be switched off.' : on ? 'On: this model can be used' : 'Off: this model is not used anywhere';
+    toggle.disabled = !/^[\x21-\x7e]{1,233}$/.test(id);
+    drawSwitch(toggle, on);
     toggle.onclick = () => {
       const next = new Set(state.picker?.models || []);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -1933,13 +1941,22 @@ function renderGroupRows(group, terms) {
   }
   return {rows, matched};
 }
+// The Use this model switch. A click changes only the switches (state.picker is not in the renderProviders signature), as a tick does in Choose models.
+function drawSwitch(toggle, on) {
+  toggle.setAttribute('aria-checked', String(on));
+  toggle.title = toggle.disabled ? 'This model id has spaces or other characters, so it cannot be switched off.' : on ? 'On: this model can be used' : 'Off: this model is not used anywhere';
+}
 function renderProviders() {
   setText('providerHelp', state.demo ? 'Demo only. The server is simulated and nothing is sent anywhere. Use any text as a key.' : providerHelpText);
   syncDialogBusy();
-  const signature = JSON.stringify([providerData, state.providers, state.models, state.model, state.picker, providerResults, checklistRev, [...checking], state.modelChecks, state.modelWarnings, modelsFilter, modelsQuery]);
-  if (signature === providerSignature) return;
+  const list = $('providerList');
+  const signature = JSON.stringify([providerData, state.providers, state.models, state.model, providerResults, checklistRev, [...checking], state.modelChecks, state.modelWarnings, modelsFilter, modelsQuery]);
+  if (signature === providerSignature) {
+    for (const toggle of list.querySelectorAll('[data-switch]')) drawSwitch(toggle, modelOn(toggle.dataset.switch));
+    return;
+  }
   providerSignature = signature;
-  const list = $('providerList'), focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null, restoreScroll = keepScroll(list);
   list.replaceChildren();
   if (providerData.error) list.append(node('p', providerData.error, 'providerError'));
   const terms = modelsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean), narrowed = terms.length > 0 || modelsFilter !== 'all';
@@ -1965,6 +1982,7 @@ function renderProviders() {
   const menuFor = openMenu && list.querySelector('[data-menu="' + CSS.escape(openMenu) + '"]');
   if (menuFor) { menuFor.nextElementSibling.hidden = false; menuFor.setAttribute('aria-expanded', 'true'); }
   if (focusKey) list.querySelector('[data-key="' + CSS.escape(focusKey) + '"]')?.focus({preventScroll: true});
+  restoreScroll();
 }
 // Manage in the chat model picker opens Preferences, Models on that server's group.
 function focusGroup() {
@@ -2739,7 +2757,7 @@ function renderLocalModels() {
   const list = $('localModelList'), signature = JSON.stringify([localModels, state.voice, localDeleteAsk]);
   if (!localModels || signature === localSignature) return;
   localSignature = signature;
-  const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null, restoreScroll = keepScroll(list);
   const action = (text, name, key, cls) => { const b = node('button', text, cls); b.type = 'button'; b.dataset.key = key; b.onclick = name; return b; };
   const rows = localModels.models.map(m => {
     const row = node('div', null, 'modelRow'), name = node('span', m.label, 'modelName');
@@ -2771,6 +2789,7 @@ function renderLocalModels() {
   voices.append(voicesName, node('span', 'Read aloud', 'kindPill tts'));
   list.replaceChildren(...rows, voices);
   if (focusKey) list.querySelector('[data-key="' + CSS.escape(focusKey) + '"]')?.focus({preventScroll: true});
+  restoreScroll();
 }
 function renderSessions() {
   const signature = JSON.stringify([state.sessions, state.sessionId]);
@@ -2989,7 +3008,7 @@ function openPanel(name, section) {
   show('panelNotice', false);
   $('fps').value = state.fps;
   $('threshold').value = state.threshold;
-  $('saveStatus').textContent = '';
+  setText('fpsStatus', ''); setText('contextStatus', '');
   if (name === 'models') { modelQuery = ''; $('modelSearch').value = ''; modelLimits.clear(); modelSignature = ''; }
   renderPanel();
   panel.showModal();
@@ -3400,18 +3419,27 @@ $('stop').onclick = stopWork;
 $('disconnect').onclick = async () => {
   if (await call('disconnect') && activePanel === 'settings') panel.close();
 };
-$('settingsForm').onsubmit = async event => {
-  event.preventDefault();
-  const fps = Number($('fps').value), threshold = Number($('threshold').value), status = $('saveStatus');
-  if (!Number.isInteger(threshold) || threshold < 4000 || threshold > 500000) {
-    status.textContent = 'Compact context at must be a whole number from 4,000 to 500,000.';
-    showSection('models', '');
-    $('threshold').focus();
-    return;
-  }
-  status.textContent = '';
-  if (await call('settings', {fps, threshold}) && activePanel === 'settings') status.textContent = 'Preferences saved.';
+// Screen capture rate and Compact context at apply on change, like every other preference (there is no Save button).
+// `settings` takes both values: the one not changed is sent as saved.
+async function saveSettings(status, change) {
+  setText(status, '');
+  const saved = await call('settings', {fps: state.fps, threshold: state.threshold, ...change});
+  if (saved && activePanel === 'settings') setText(status, 'Saved.');
+  return saved;
+}
+$('fps').onchange = async () => {
+  if (!await saveSettings('fpsStatus', {fps: Number($('fps').value)})) $('fps').value = state.fps;
 };
+// On change (Tab, Enter or a click elsewhere), not on every key. A wrong number is not saved; the saved value stays.
+function saveThreshold() {
+  const threshold = Number($('threshold').value);
+  if (threshold === state.threshold) { setText('contextStatus', ''); return; }
+  if (!Number.isInteger(threshold) || threshold < 4000 || threshold > 500000) { setText('contextStatus', 'Compact context at must be a whole number from 4,000 to 500,000.'); return; }
+  void saveSettings('contextStatus', {threshold});
+}
+$('threshold').onchange = saveThreshold;
+// Enter in the number box: the form is never sent; the value is saved as on change (call() skips a second `settings` while one runs).
+$('settingsForm').onsubmit = event => { event.preventDefault(); saveThreshold(); };
 
 const starters = {
   plan:'Help me make a step-by-step plan for ',

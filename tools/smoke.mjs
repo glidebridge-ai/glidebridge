@@ -241,13 +241,36 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await until(async()=>!await dialogOpen()&&await run('document.getElementById("modelForm").hidden&&(renderModels(),document.getElementById("models").textContent.includes("Demo Chat Renamed"))'),'popup closed, new name in the picker');
   assert.equal(await run('window.bridge.call("providers").then(v=>JSON.stringify(v.providers[0].models["demo-chat"]))'),'{"label":"Demo Chat Renamed","context":32768}','only the changed value is added');
   // Use this model: the row switch turns one model off (preferences.json); the server keeps it. An off model leaves the picker and the Chat list on Use models for.
-  await queryClick('[data-switch="demo-server/demo-chat"]');
+  // A real mouse click (Chromium input), so the button gets the focus as it does for the user.
+  const mouseClick=async q=>{
+    const [x,y]=JSON.parse(await run('(()=>{const e=document.querySelector('+JSON.stringify(q)+');e.scrollIntoView({block:"nearest"});const b=e.getBoundingClientRect();return JSON.stringify([Math.round(b.x+b.width/2),Math.round(b.y+b.height/2)]);})()'));
+    for(const type of ['mouseDown','mouseUp'])win.webContents.sendInputEvent({type,x,y,button:'left',clickCount:1});
+  };
+  await mouseClick('[data-switch="demo-server/demo-chat"]');
   await until(()=>agent.state.picker.models.join()==='demo-server/demo-chat','the switch turns the model off');
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'preferences.json'),'utf8')).picker.models,['demo-server/demo-chat'],'the off model is saved');
   await until(()=>run('document.querySelector("[data-switch=\'demo-server/demo-chat\']").getAttribute("aria-checked")==="false"&&(renderModels(),!document.querySelector("#models button[data-model=\'demo-server/demo-chat\']"))&&(renderRoles(),![...document.getElementById("roleChat").options].some(o=>o.value==="demo-server/demo-chat"))'),'the picker and the Chat list leave the off model out');
   assert.equal(await run('window.bridge.call("providers").then(v=>!!v.providers[0].models["demo-chat"]&&!v.providers[0].models["demo-chat"].hidden)'),true,'the server entry is not changed');
-  await queryClick('[data-switch="demo-server/demo-chat"]');
-  await until(()=>agent.state.picker.models.length===0,'the switch turns the model on again');
+  await mouseClick('[data-switch="demo-server/demo-chat"]');
+  await until(()=>agent.state.picker.models.length===0&&run('document.querySelector("[data-switch=\'demo-server/demo-chat\']").getAttribute("aria-checked")==="true"'),'the switch turns the model on again');
+  // A long list (40 more rows): a switch click changes only the switch, so the page does not move. Before, every click drew the list again and the page jumped up.
+  {
+    agent.state.models.push(...Array.from({length:40},(_,i)=>({id:'demo-server/x'+i,provider:'demo-server',remoteId:'x'+i,label:'Extra '+i,images:false})));agent.push();
+    await until(()=>run('!!document.querySelector("[data-switch=\'demo-server/x38\']")'),'40 more model rows');
+    const q='[data-switch="demo-server/x38"]',where='JSON.stringify([document.getElementById("settingsPages").scrollTop,document.activeElement?.dataset.switch,document.querySelector('+JSON.stringify(q)+').dataset.mark])';
+    const top=await run('(()=>{const s=document.querySelector('+JSON.stringify(q)+');s.dataset.mark="same";s.scrollIntoView({block:"center"});return document.getElementById("settingsPages").scrollTop;})()');
+    assert.ok(top>0,'the switch is below the top of the page');
+    await mouseClick(q);
+    await until(()=>agent.state.picker.models.join()==='demo-server/x38'&&run('document.querySelector('+JSON.stringify(q)+').getAttribute("aria-checked")==="false"'),'the long-list switch turns the model off');
+    await new Promise(r=>setTimeout(r,150));
+    assert.equal(await run(where),JSON.stringify([top,'demo-server/x38','same']),'a switch click keeps the row, the scroll position and the focus');
+    // A full redraw (for example a new model list) also keeps the page and the focus.
+    await run('providerSignature="";renderProviders()');
+    assert.equal(await run(where.replace(',document.querySelector('+JSON.stringify(q)+').dataset.mark','')),JSON.stringify([top,'demo-server/x38']),'a redraw keeps the scroll position and the focus');
+    await run('window.bridge.call("setPicker",{models:[]})');
+    agent.state.models=agent.state.models.filter(m=>!m.id.startsWith('demo-server/x'));agent.push();
+    await until(()=>agent.state.picker.models.length===0&&run('!document.querySelector("[data-switch=\'demo-server/x0\']")'),'extra rows removed');
+  }
   // The active model is switched off: the chat moves to the first model that is on (A to Z) and says so; the off model leaves the picker.
   const active=JSON.stringify(agent.state.model);
   await run('window.bridge.call("setPicker",{models:['+active+']})');
@@ -357,20 +380,30 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await until(async()=>!await dialogOpen()&&await run('document.getElementById("providerForm").hidden'),'new server popup closed');
   assert.equal(await run('window.bridge.call("providers").then(v=>v.providers.map(p=>p.id).join())'),'demo-server,demo-speech','closing the new server popup saved nothing');
   await screen('prefs-models');
+  // Compact context at and Screen capture rate apply on change; there is no Save button. A wrong number is not saved.
+  assert.equal(await run('JSON.stringify(["save","settingsFooter","saveStatus"].filter(id=>document.getElementById(id)))'),'[]','the Save button is gone');
+  const change=(id,v)=>run('(()=>{const e=document.getElementById('+JSON.stringify(id)+');e.value='+JSON.stringify(v)+';e.dispatchEvent(new Event("change",{bubbles:true}));})()');
   const threshold=await run('document.querySelector("#threshold").value');
-  await run('(()=>{const t=document.querySelector("#threshold");t.value="5000";t.dispatchEvent(new Event("input",{bubbles:true}));})()');
-  await click('save');
-  await until(()=>agent.state.threshold===5000,'threshold saved');
-  await until(()=>run('document.querySelector("#saveStatus").textContent==="Preferences saved."'),'save confirmation');
-  assert.equal(await run('document.querySelector("#panel").open'),true,'Save keeps Preferences open');
-  await run('(()=>{const t=document.querySelector("#threshold");t.value="100";t.dispatchEvent(new Event("input",{bubbles:true}));})()');
-  await tab('desktop');
-  await click('save');
-  await until(()=>run('document.querySelector("#saveStatus").textContent.includes("4,000")&&!document.querySelector("#sec-models").hidden'),'range check returns to Models');
-  assert.equal(agent.state.threshold,5000);
-  await run('(()=>{const t=document.querySelector("#threshold");t.value='+JSON.stringify(threshold)+';})()');
-  await click('save');
+  await change('threshold','5000');
+  await until(()=>agent.state.threshold===5000,'threshold saved on change');
+  await until(()=>run('document.querySelector("#contextStatus").textContent==="Saved."'),'saved note');
+  await change('threshold','100');
+  await until(()=>run('document.querySelector("#contextStatus").textContent.includes("4,000")'),'range check');
+  assert.equal(agent.state.threshold,5000,'a wrong number is not saved');
+  // Enter in the box saves the value and does not send the form (a real key; the value set by script fires no change, so this is the submit path).
+  await run('(()=>{const t=document.getElementById("threshold");t.value="6000";t.focus();})()');
+  win.webContents.focus();
+  for(const [type,keyCode] of [['keyDown','Enter'],['char','\r'],['keyUp','Enter']])win.webContents.sendInputEvent({type,keyCode});
+  await until(()=>agent.state.threshold===6000,'Enter saves the threshold');
+  assert.equal(await run('document.getElementById("panel").open&&!document.getElementById("sec-models").hidden&&location.search===""'),true,'Enter keeps Preferences open on Models');
+  await change('threshold',threshold);
   await until(()=>agent.state.threshold===Number(threshold),'threshold restored');
+  const fps=String(agent.state.fps),fps2=await run('[...document.querySelectorAll("#fps option")].map(o=>o.value).find(v=>v!=='+JSON.stringify(fps)+')');
+  await change('fps',fps2);
+  await until(()=>String(agent.state.fps)===fps2&&agent.state.threshold===Number(threshold),'capture rate saved on change; the context size is kept');
+  await until(()=>run('document.querySelector("#fpsStatus").textContent==="Saved."'),'capture rate saved note');
+  await change('fps',fps);
+  await until(()=>String(agent.state.fps)===fps,'capture rate restored');
   // Use models for (Phase 1): one page to choose a model per job. The moved controls keep their ids; the old places are gone.
   await tab('roles');
   assert.equal(await sections(),'sec-roles');

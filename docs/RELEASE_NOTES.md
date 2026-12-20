@@ -6,6 +6,8 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 
 **Models and servers**
 - New Preferences page with sections: General, Use models for, Models & servers, Voice, Desktop, Privacy & diagnostics.
+- Every Preferences setting applies as soon as you change it. The **Save preferences** button is gone: **Compact context at** is saved when you press Enter or leave the box, and **Screen capture rate** when you choose a value.
+- Turning a model on or off with **Use this model** keeps the page where it is. Before, the page jumped on every click.
 - Add other model servers besides ChatGPT: Chat Completions servers (Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, Groq, gateways), an OpenAI API key, an Anthropic API key, Azure (Microsoft Foundry) and LiteLLM. Keys are encrypted by Windows and are never shown again.
 - Choose the models of each server, add one model by its URL, and test models with **Check**.
 - The model picker has search, server groups, a Recent list and keyboard support.
