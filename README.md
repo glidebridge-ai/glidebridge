@@ -8,6 +8,35 @@ An independent Windows alternative to OpenAI Skydive. Talk or type to work with 
 
 Not an OpenAI product or a port of Skydive. Windows hardware and account testing is still required.
 
+## Why Glidebridge
+
+Glidebridge is made for real work on a Windows PC, with the models you choose. Here is how it compares with the ChatGPT desktop app and with freefall, another voice and screen agent.
+
+| | Glidebridge | ChatGPT desktop app | freefall |
+| --- | --- | --- | --- |
+| Models you can use | ChatGPT sign-in, OpenAI, Anthropic (Claude), Azure, OpenRouter, Groq, company gateways, and local models (Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, or any Chat Completions, Responses or Anthropic Messages server). Gemini for Live voice only. | ChatGPT models only | OpenAI, Anthropic, Gemini, OpenRouter and local models; a ChatGPT plan through your Codex CLI, with no tools |
+| Usage limits | Glidebridge adds no message quota. Limits come only from your provider or plan. Local models have no per-message cost. | The message limits of your plan | Set by the provider you choose |
+| Separate chats and tasks | Every chat has its own history, working folder, files, workers and usage, so tasks do not mix | Separate chats, but they share one account-wide memory and have no working folder, files or tools of their own on your PC | No separate chats or per-chat history |
+| Working folder and PowerShell | PowerShell runs in the chat's folder (not a sandbox) | No local working folder or shell | No shell tool |
+| Desktop control on Windows | Mouse and keyboard, with local checks before each step | Not on your Windows desktop | Preview: dry run by default, mouse and keyboard (drive) mode refused, not yet run on a real Windows desktop |
+| Speech-to-text on your PC | Whisper is built in; a server model only if you choose one | Voice goes to OpenAI | Optional local Whisper server that you install |
+| Live voice | Yes (OpenAI, Azure, Gemini), plus Hands-free | Yes (Voice mode) | Yes |
+| Worker agents | Up to 4 background PowerShell workers | No | No |
+| Skills | Local `SKILL.md` folders | No local skill folders | No |
+| Offline demo | Yes (**Glidebridge Offline Demo**) | No | Yes (Demo model) |
+| Privacy and local data | Chats, files and logs stay on your PC. The request trace is off by default. Keys and images are encrypted by Windows. | Chats are kept in your OpenAI account | Keys in the macOS Keychain |
+| Platform | Windows 11 x64 | Windows, macOS, web, mobile | macOS 14+ on Apple silicon; Windows and Linux in preview |
+| License | Source available, noncommercial use only | Proprietary | MIT |
+
+Comparison as of December 2026; freefall 0.2.0. freefall is stronger on macOS and has an MIT license, an MCP server and Guide and Background modes.
+
+**Why it matters**
+
+- **Your choice of model.** Use a free local model for private work and Claude or GPT for hard tasks. Change the model at any time.
+- **No extra quota.** Glidebridge does not count your messages. Only your provider or plan sets usage limits.
+- **One chat per task.** A report, a code fix and a trip plan each keep their own folder, files and history.
+- **Made for Windows.** It works on your desktop with checks before each step, and your speech stays on your PC by default.
+
 ## What you need
 
 - **Windows 11 x64.** No Node.js and no administrator access are needed to install a release.

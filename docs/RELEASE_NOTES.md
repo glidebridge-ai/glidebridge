@@ -2,7 +2,7 @@
 
 What changed in each Glidebridge version, newest first. Each version has one section: `## <version> — <YYYY-MM-DD or Unreleased>`. The release build reads the section of the version in `package.json` (`tools/release-notes.py`) and puts it in the draft GitHub Release, together with the notes of the previous release.
 
-## 0.4.0 — Unreleased
+## 0.4.0 — 2026-12-20
 
 **Models and servers**
 - Every Preferences setting applies as soon as you change it. The **Save preferences** button is gone: **Compact context at** is saved when you press Enter or leave the box, and **Screen capture rate** when you choose a value.
@@ -30,6 +30,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 **Diagnostics and docs**
 - The request trace folder is now `request-trace` in the Glidebridge profile folder. An old `temporary-trace` folder is not used any more: you can delete it by hand.
 - The README, the guides and the project instructions describe these changes.
+- The README has a new **Why Glidebridge** section. It compares Glidebridge with the ChatGPT desktop app and freefall.
 
 **Build**
 - The UI smoke test is steadier: no flaky hands-free level check, and one more try when a page capture fails with `UnknownVizError`.
