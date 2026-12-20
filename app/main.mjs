@@ -1,8 +1,9 @@
 import {app,BrowserWindow,clipboard,globalShortcut,dialog,ipcMain,safeStorage,screen,shell,nativeImage} from 'electron';
 import {dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync} from 'node:fs';
-import {tmpdir,homedir,release} from 'node:os';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync,rmSync} from 'node:fs';
+import {tmpdir,homedir,release,hostname} from 'node:os';
+import {createServer} from 'node:http';
 import {discoverSkills,loadSkills} from './skills.mjs';
 import {Assistant} from './engine.mjs';
 import {widgetReplyChars} from './tools.mjs';
@@ -31,6 +32,10 @@ import {checkDesktop} from './device-desktop.mjs';
 import {managedRoot} from './managed-root.mjs';
 import {DiagramRenderer} from './diagram.mjs';
 import {ScreenGlow,glowMode,overlaySupported} from './overlay.mjs';
+import {DesktopLock} from './desktop-lock.mjs';
+import {SessionHub} from './mcp-sessions.mjs';
+import {mcpTools,ownError} from './mcp-tools.mjs';
+import {McpHttp,McpKey,readMcpSettings,changeMcpSettings} from './mcp-server.mjs';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const nativeDir=join(app.isPackaged?process.resourcesPath:root,'native');
@@ -62,9 +67,16 @@ let desktopHost=null;
 // Blue screen border (app/overlay.mjs). Its window handles go with every desktop request, so the native guards look through it.
 let glow=null;
 const glowHandles=()=>glow?.handles()??[];
-function updateGlow(a){
-  if(glow&&!quitting&&a===assistant)glow.set(glowMode(a.state,!!a.main),a.state.screenGlow!==false);
+// The window chat, or an MCP background chat while it acts on the desktop (the shared lock lets one chat act at a time).
+function updateGlow(){
+  if(!glow||quitting||!assistant)return;
+  const a=hub?.assistants().find(b=>b.state.acting)??assistant;
+  glow.set(glowMode(a.state,!!a.main),assistant.state.screenGlow!==false);
 }
+// One mouse: every chat's Windows adapter shares this lock for desktop batches and captures (not PowerShell).
+const desktopLock=new DesktopLock();
+// MCP server: the hub of MCP sessions (app/mcp-sessions.mjs), the HTTP server (null while off), mcp.json and the key (account/mcp-key.json).
+let hub=null,mcpServer=null,mcp=null,mcpKey=null,mcpError='',mcpChain=Promise.resolve(),mcpWindows=null,demoKeys=null;
 const deviceAllowedWhileChecking=new Set(['state','readDeviceCheck','stopDeviceCheck','stop']);
 // Check (E6): the whole press ends after this time; models not reached are "not checked".
 const CHECK_DEADLINE_MS=120000;
@@ -143,12 +155,14 @@ function stop({restore=true}={}){
     }
   }
 }
+// The Stop button and the global Stop shortcut also stop every MCP job (the window chat only once).
+function stopAll(){stop();hub?.stopAll({skip:assistant});}
 function registerStop(requested,{persist=false}={}){
   if(!hotkeyChoices.has(requested))throw Error('Choose a listed Stop shortcut.');
   const previous=hotkey.effective;
   let effective=previous;
   if(requested!==previous){
-    const tryKey=key=>{try{return smoke||globalShortcut.register(key,()=>stop());}catch{return false;}};
+    const tryKey=key=>{try{return smoke||globalShortcut.register(key,()=>stopAll());}catch{return false;}};
     effective=tryKey(requested)?requested:previous??(requested!==defaultHotkey&&tryKey(defaultHotkey)?defaultHotkey:null);
     if(previous&&effective!==previous&&!smoke)globalShortcut.unregister(previous);
   }
@@ -283,15 +297,20 @@ function canChangeChat(){
   if(sessionFatal||sessionChange||widgetRef||widgetStarting||assistant.main||assistant.activeWorkers()||assistant.state.voice!=='off'||assistant.state.authBusy||assistant.attachments.adding)
     throw Error('Stop current tasks and microphone before changing chats.');
 }
+// The MCP part of the state (Preferences → MCP server, phase 3): no key, address or text; busy = chat ids with an MCP job.
+// port is the saved setting; url (only while running) has the port the server really listens on.
+const mcpState=()=>({...(mcp??{}),running:mcpServer?.running===true,url:mcpServer?.running?mcpURL():null,hasKey:mcpKey?.hasKey===true,error:mcpError,
+  jobs:hub?.jobs()??0,busy:hub?.busyIds()??[]});
 function sessionMetadata(a) {
-  a.state.sessionId=store.activeId;a.state.sessions=store.entries;a.state.stopHotkey={...hotkey};
+  a.state.sessionId=store.activeId;a.state.sessions=store.entries;a.state.stopHotkey={...hotkey};a.state.mcp=mcpState();
 }
-function newAssistant(){
-  const rootDir=store.activeRoot;
+// The window's Assistant (the open chat), or with background:true one for an MCP session that is not open (app/mcp-sessions.mjs):
+// it never writes preferences.json and shows nothing until the window opens its chat and takes it over (transition).
+function newAssistant(id=store.activeId,{background=false}={}){
+  const rootDir=background?store.rootOf(id):store.activeRoot;
   const w=windowRef;
-  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost,overlays:glowHandles}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir}),speaker:new Speaker({nativeDir})};
+  const handles=demo?adapters:{provider:adapters.provider,windows:new Windows({nativeDir,cursorMarker,host:desktopHost,overlays:glowHandles,lock:desktopLock}),voice:new Voice({nativeDir}),speechOut:new SpeechOut({nativeDir}),speaker:new Speaker({nativeDir})};
   let next=null;
-  const id=store.activeId;
   const mediaBase=join(rootDir,'media');
   mkdirSync(mediaBase,{recursive:true,mode:0o700});
   // Synthetic headless smoke contains only known app fixtures. Real profiles
@@ -299,7 +318,7 @@ function newAssistant(){
   const mediaStore=new MediaStore({directory:mediaBase,chatId:id,safeStorage:smoke?{
     isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:bytes=>bytes.toString('utf8')
   }:safeStorage});
-  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,live:liveFactory,whisperModels,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,
+  next=new Assistant({root:rootDir,settingsPath:join(base,'preferences.json'),...handles,stt:sttRouter,live:liveFactory,whisperModels,demo,sessionId:id,diagnostics,mediaStore,traceStatus:()=>trace.status(),trace,persistPrefs:!background,
     onVoiceStop:()=>{if(next===assistant)stop();},
     onAllowCapture:()=>{if(next===assistant)protectWindows();},
     onFirstMessage:line=>{
@@ -310,9 +329,9 @@ function newAssistant(){
     usageLedger:new UsageLedger({file:join(rootDir,'usage.json')}),
     emit:event=>{if(next&&assistant===next&&!w.isDestroyed()&&!w.webContents.isDestroyed()&&!quitting){
       w.webContents.send('gb:event',event);publishWidget(next,event);
-      if(event.type==='state')updateGlow(next);
+      if(event.type==='state')updateGlow();
       if(deviceViewer&&event.type==='state')deviceCheck?.refresh();
-    }},
+    }else if(next&&event.type==='state')updateGlow();},
     attachments:new Attachments({root:join(rootDir,'attachments'),memoryImages:true,protectedDir:join(base,'account'),normalizer:async contents=>{
       let image=nativeImage.createFromBuffer(contents);
       if(image.isEmpty())throw Error('Cannot decode the selected image on this version of Windows.');
@@ -322,7 +341,7 @@ function newAssistant(){
     }})
   });
   store.recoverTitle(id);
-  sessionMetadata(next);
+  if(background)next.state.sessionId=id;else sessionMetadata(next);
   return next;
 }
 async function transition(name,id){
@@ -350,13 +369,18 @@ async function transition(name,id){
     if(name==='newSession'){store.create();diagnostics.record({stage:'session-create'});}
     else if(name==='clearSession'){store.reset();diagnostics.record({stage:'session-reset'});}
     else {store.switch(id);diagnostics.record({stage:'session-switch'});}
-    const next=newAssistant();
+    // A chat with a live MCP Assistant: the window takes over that same Assistant (never two on one History).
+    const adopted=hub?.adopt(store.activeId)??null;
+    const next=adopted??newAssistant();
     Object.assign(next.state,{connected:current.state.connected,models:current.state.models,
-      usage:null,displays:current.state.displays,
+      ...(adopted?{}:{usage:null}),displays:current.state.displays,
       sendScreen:false});
     next.profileId=current.profileId;
+    if(adopted){adopted.adoptFrom(current);sessionMetadata(adopted);}
     assistant=next;
-    next.ensureOnModel();
+    // The chat the window leaves keeps running in the background while it still has an MCP job.
+    if(current.sessionId!==store.activeId)hub?.release(current);
+    if(!next.main)next.ensureOnModel();
     skillList=[];selectedSkills.clear();skillsRoot=next.state.skillsFolder;publishSkills();
     return name==='clearSession'?{cleared:true}:{sessionId:store.activeId};
   }catch(err){
@@ -370,6 +394,42 @@ async function transition(name,id){
     }
     throw err;
   }finally{sessionChange=false;}
+}
+// The address a client uses: this PC, or this PC's name when the server listens on the network.
+const mcpURL=()=>'http://'+(mcp.host==='0.0.0.0'?hostname():'127.0.0.1')+':'+(mcpServer?.port??mcp.port)+'/mcp';
+function mcpConfig(key,client){
+  const url=mcpURL(),auth='Bearer '+key;
+  if(client===undefined||client==='claude')return 'claude mcp add --transport http glidebridge '+url+' --header "Authorization: '+auth+'"';
+  if(client==='vscode')return JSON.stringify({servers:{glidebridge:{type:'http',url,headers:{Authorization:auth}}}},null,2);
+  if(client==='json')return JSON.stringify({mcpServers:{glidebridge:{type:'http',url,headers:{Authorization:auth}}}},null,2);
+  throw Error('Choose a listed MCP client.');
+}
+function mcpChanged(){
+  const state=mcpState();
+  if(assistant&&!quitting){assistant.state.mcp=state;assistant.push();}
+  return state;
+}
+// One start or stop at a time. A failure leaves the server off with our own error text (shown in Preferences).
+function restartMcp(){
+  const run=async()=>{
+    const old=mcpServer;mcpServer=null;
+    await old?.close();
+    mcpError='';
+    if(!mcp.enabled||quitting)return;
+    try{
+      const hash=mcpKey.hash()??(mcpKey.create(),mcpKey.hash());
+      const server=new McpHttp({createServer,host:mcp.host,port:mcp.port,keyHash:hash,
+        tools:mcpTools({hub,version:app.getVersion(),record:e=>diagnostics.record({stage:'mcp',phase:'call',...e}),
+          screenshot:({display,signal})=>mcpWindows.capture({displayId:display,format:'jpeg',signal})}),
+        log:e=>diagnostics.record({stage:'mcp',...e})});
+      await server.start();
+      if(quitting||!mcp.enabled){await server.close();return;}
+      mcpServer=server;
+    }catch(err){mcpError=ownError(err,'The MCP server could not start.').slice(0,200);}
+  };
+  const next=mcpChain.then(run,run).finally(()=>mcpChanged());
+  mcpChain=next.catch(()=>{});
+  return next;
 }
 async function request(name,p={}) {
   if(sessionFatal&&name!=='state'&&name!=='stop')throw Error('Restart Glidebridge to recover the local chat index.');
@@ -432,7 +492,8 @@ async function request(name,p={}) {
       if(assistant!==owner||sessionChange)throw Error('The chat changed before the preview was ready.');
       return preview;
     }
-    case 'signIn':case 'disconnect':case 'refresh':return assistant.connect(name);
+    // Disconnect also stops every MCP job (background chats used this connection).
+    case 'signIn':case 'disconnect':case 'refresh':if(name==='disconnect')hub?.stopAll({skip:assistant});return assistant.connect(name);
     case 'cancelSignIn':return assistant.provider.cancelSignIn();
     // Add a model by URL: only reads the text. No request, no key, nothing saved.
     case 'parseModelURL':return parseModelURL(p.url,providerSettings.list());
@@ -590,7 +651,34 @@ async function request(name,p={}) {
       return {opened:true};
     }
     case 'compact':return layout(toggle(p.on));
-    case 'stop':return stop();
+    case 'stop':return stopAll();
+    // MCP server (phase 3 UI: Preferences → MCP server). The key never goes to the renderer; copyMcp writes it to the clipboard in main.
+    case 'mcp':return mcpState();
+    // A restart would end running MCP calls: the switch, address, port and a new key wait until no MCP job runs.
+    case 'setMcp':{
+      const next=changeMcpSettings(mcp,p);
+      if(next.defaultModel&&next.defaultModel!==mcp.defaultModel&&!(assistant.state.models.some(m=>m.id===next.defaultModel)&&assistant.modelOn(next.defaultModel)))
+        throw Error('Choose a chat model that is on.');
+      const restart=['enabled','host','port'].some(k=>next[k]!==mcp[k]);
+      if(restart&&hub?.jobs())throw Error('MCP jobs are running. Stop them or wait before you change the server.');
+      try{atomic(join(base,'mcp.json'),next);}catch(err){throw Error(ownError(err,'The MCP settings could not be saved.'));}
+      mcp=next;
+      if(restart)await restartMcp();
+      return mcpChanged();
+    }
+    case 'newMcpKey':{
+      if(mcp.enabled&&hub?.jobs())throw Error('MCP jobs are running. Stop them or wait before you make a new key.');
+      mcpKey.create();
+      if(mcp.enabled)await restartMcp();
+      mcpChanged();return {hasKey:true};
+    }
+    case 'copyMcp':{
+      if(!['key','config'].includes(p.what))throw Error('Choose what to copy.');
+      const key=mcpKey.read();
+      if(!key)throw Error('Create an MCP key first.');
+      clipboard.writeText(p.what==='key'?key:mcpConfig(key,p.client));
+      return {copied:true};
+    }
     default:throw Error('Unknown request.');
   }
 }
@@ -667,6 +755,26 @@ async function boot(){
   // Real windows only on Windows 10 2004+ and never in the headless smoke (there only the mode is tracked).
   glow=new ScreenGlow({BrowserWindow,screen,page:overlayPage,preload:join(root,'app','overlay-preload.cjs'),
     secure:o=>secureWindow(o,true),real:!smoke&&overlaySupported(process.platform,release())});
+  // MCP server settings (<profile>/mcp.json, off by default) and its key (account/mcp-key.json; the demo keeps it in a temporary folder).
+  mcp=readMcpSettings(join(base,'mcp.json'));
+  if(demo)demoKeys=mkdtempSync(join(managedRoot(tmpdir()),'gb-demo-mcp-'));
+  mcpKey=new McpKey({file:join(demo?demoKeys:join(base,'account'),'mcp-key.json'),safeStorage:demo?demoSafeStorage:safeStorage});
+  mcpWindows=demo?adapters.windows:new Windows({nativeDir,host:desktopHost,overlays:glowHandles,lock:desktopLock});
+  hub=new SessionHub({store,window:()=>assistant,settings:()=>mcp,
+    guard:()=>{if(quitting)throw Error('Glidebridge is closing.');if(sessionFatal)throw Error('Glidebridge needs a restart to recover its chat list.');if(sessionChange)throw Error('Glidebridge is changing chats. Try again in a moment.');},
+    build:id=>{
+      const a=newAssistant(id,{background:true});
+      Object.assign(a.state,{connected:assistant.state.connected,models:assistant.state.models,displays:assistant.state.displays,sendScreen:false});
+      a.profileId=assistant.profileId;
+      return a;
+    },
+    // Before each MCP call: the window's connection, model list and model switches (Use this model) as they are now.
+    sync:a=>{
+      if(a===assistant)return;
+      Object.assign(a.state,{connected:assistant.state.connected,models:assistant.state.models,displays:assistant.state.displays,picker:structuredClone(assistant.state.picker)});
+      a.profileId=assistant.profileId;
+    },
+    onChange:()=>{if(assistant&&!quitting){sessionMetadata(assistant);assistant.push();updateGlow();}}});
   assistant=newAssistant();
   // The main window was protected before the preferences were read; apply the saved choice now.
   protectWindows();
@@ -713,6 +821,8 @@ async function boot(){
   if(existsSync(shortcutPath))try{const saved=JSON.parse(readFileSync(shortcutPath,'utf8'));if(hotkeyChoices.has(saved.requested))requested=saved.requested;}catch{/* retain working default */}
   registerStop(requested);
   await Promise.all([w.loadFile(page),assistant.connect()]);
+  // Saved On: the MCP server starts with the app (after the models are known).
+  if(mcp.enabled)void restartMcp();
   if(smoke){
     writeFileSync(join(base,'sample-note.md'),'# Local preview\n- [x] Offline fixture. Never arrives at a model.\n');
     const fixture=join(assistant.state.workspace,'.agents','skills','demo-style');
@@ -732,6 +842,9 @@ async function boot(){
 app.on('before-quit',()=>{
   quitting=true;stop({restore:false});
   glow?.close();
+  hub?.stopAll({skip:assistant});void mcpServer?.close();mcpServer=null;
+  // The demo key lives in a temporary folder only for this run.
+  if(demoKeys)try{rmSync(demoKeys,{recursive:true,force:true});}catch{/* the temporary folder is left for the OS */}
   // Synchronous: the app may exit before an async restore finishes. Only runs when the marker exists.
   if(!demo)try{new Windows({nativeDir,cursorMarker}).restoreCursorSync();}catch{/* the marker stays; the next start retries */}
   desktopHost?.close();

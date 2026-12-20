@@ -35,6 +35,8 @@ let voiceModeRequested;
 let handsfreeDisclosed = false;
 let liveDisclosed = false;
 let liveSignature = '';
+// Preferences → MCP server: redraw signature and the open "Make a new key?" question.
+let mcpSignature = '', mcpKeyAsk = false;
 const liveOther = {voice: false};
 // The list and Other… box of the Live voice. The Live voice model and the transcription model have no Other… (only added models).
 const LIVE_IDS = {voice: ['liveVoice','liveVoiceOther']};
@@ -433,6 +435,39 @@ function renderTrace() {
   $('traceConfirmDelete').disabled = !hasFile || pendingAction;
   if (!hasFile) show('traceClearConfirm',false);
 }
+// MCP server page. The status line follows every state push (jobs change often); the controls redraw only when their inputs change.
+function renderMcp() {
+  const m = state?.mcp;
+  if (!m) return;
+  const busy = ['setMcp','newMcpKey','copyMcp'].some(key => pending.has(key));
+  setText('mcpStatus', m.error ? m.error : m.running ? 'Running at ' + m.url + ' · ' + m.jobs + (m.jobs === 1 ? ' job' : ' jobs') + ' running' :
+    m.enabled ? 'Starting…' : m.hasKey ? 'Off' : 'Off. Make a key first.');
+  $('mcpStatus').classList.toggle('error', Boolean(m.error));
+  // Chat models that are on (the picker's switched-off list is state.picker.models).
+  const models = state.models.filter(x => !state.picker?.models?.includes(x.id));
+  const signature = JSON.stringify([m.enabled, m.host, m.port, m.maxJobs, m.defaultModel, m.hasKey, models.map(x => [x.id, modelTitle(x)]), busy, mcpKeyAsk]);
+  if (signature === mcpSignature) return;
+  mcpSignature = signature;
+  const restoreScroll = keepScroll($('mcpSetup'));
+  $('mcpOn').checked = m.enabled === true;
+  $('mcpHost').value = m.host;
+  show('mcpNetworkWarning', m.host === '0.0.0.0');
+  if (document.activeElement !== $('mcpPort')) $('mcpPort').value = String(m.port);
+  $('mcpMaxJobs').value = String(m.maxJobs);
+  const select = $('mcpModel'), first = node('option', 'Same as the chat model');
+  first.value = '';
+  const options = [first, ...models.map(x => { const o = node('option', modelTitle(x)); o.value = x.id; return o; })];
+  if (m.defaultModel && !models.some(x => x.id === m.defaultModel)) {
+    const o = node('option', m.defaultModel + ' (off or not available)'); o.value = m.defaultModel; options.push(o);
+  }
+  select.replaceChildren(...options);
+  select.value = m.defaultModel ?? '';
+  for (const id of ['mcpOn','mcpHost','mcpPort','mcpMaxJobs','mcpModel','mcpNewKey']) $(id).disabled = busy;
+  $('mcpCopyKey').disabled = busy || !m.hasKey;
+  $('mcpCopyConfig').disabled = busy || !m.hasKey;
+  show('mcpKeyConfirm', mcpKeyAsk);
+  restoreScroll();
+}
 async function refreshTrace(force = false) {
   if (!panel.open || activePanel !== 'settings') return;
   const now = Date.now();
@@ -538,6 +573,7 @@ function controls() {
     renderVoiceLanguages();
     renderLive();
     renderTrace();
+    renderMcp();
   }
   renderHotkey();
   $('openLog').disabled = pending.has('openLog');
@@ -2825,7 +2861,8 @@ function renderLocalModels() {
   restoreScroll();
 }
 function renderSessions() {
-  const signature = JSON.stringify([state.sessions, state.sessionId]);
+  const mcpBusy = state.mcp?.busy ?? [];
+  const signature = JSON.stringify([state.sessions, state.sessionId, mcpBusy]);
   if (signature === sessionSignature) return;
   sessionSignature = signature;
   const list = $('sessionList');
@@ -2847,6 +2884,14 @@ function renderSessions() {
     sub.dir='ltr';
     title.append(sub);
     button.append(icon('chatIcon'), title);
+    // An MCP job runs in this chat (main: state.mcp.busy). After the title, so the search still reads the first span.
+    if (mcpBusy.includes(id)) {
+      const dot = node('span', null, 'mcpBusy');
+      dot.setAttribute('role', 'img');
+      dot.setAttribute('aria-label', 'MCP job running');
+      dot.title = 'MCP job running';
+      button.append(dot);
+    }
     if (current) button.append(icon('check'));
     button.onclick = async () => {
       if (current || (!sessionLock() && await call('switchSession',{id}) && activePanel === 'sessions')) {
@@ -2978,6 +3023,7 @@ function renderPanel() {
       state.connected ? 'Connected' : 'Not signed in';
     show('demoRisk', state.demo);
     renderTrace();
+    renderMcp();
     renderProviders();
     renderSttSelect();
     renderRoles();
@@ -3051,6 +3097,7 @@ function openPanel(name, section) {
   clearInterval(traceTimer);
   if (name === 'settings') {
     show('traceClearConfirm',false);
+    mcpKeyAsk = false; mcpSignature = ''; setText('mcpSaveStatus', ''); setText('mcpKeyStatus', '');
     renderTrace();
     void refreshTrace(true);
     traceTimer = setInterval(() => { renderTrace(); void refreshTrace(); },1000);
@@ -3463,6 +3510,49 @@ async function saveSettings(status, change) {
   if (saved && activePanel === 'settings') setText(status, 'Saved.');
   return saved;
 }
+// MCP server (Preferences → MCP server). Main owns mcp.json and the key; the page shows state.mcp and never gets the key.
+// Every control applies on change, like the other pages.
+async function saveMcp(change) {
+  setText('mcpSaveStatus', '');
+  const saved = await call('setMcp', change, result => { if (result && typeof result.enabled === 'boolean') state.mcp = result; });
+  if (saved && activePanel === 'settings') setText('mcpSaveStatus', 'Saved.');
+  mcpSignature = ''; renderMcp();
+  return saved;
+}
+$('mcpOn').onchange = () => saveMcp({enabled: $('mcpOn').checked});
+$('mcpHost').onchange = () => saveMcp({host: $('mcpHost').value});
+$('mcpMaxJobs').onchange = () => saveMcp({maxJobs: Number($('mcpMaxJobs').value)});
+$('mcpModel').onchange = () => saveMcp({defaultModel: $('mcpModel').value || null});
+// On change or Enter, not on every key. A wrong number is not saved; the saved value stays.
+function saveMcpPort() {
+  const port = Number($('mcpPort').value);
+  if (port === state.mcp?.port) { setText('mcpSaveStatus', ''); return; }
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) { setText('mcpSaveStatus', 'The port must be a whole number from 1024 to 65535. It was not saved.'); return; }
+  void saveMcp({port});
+}
+$('mcpPort').onchange = saveMcpPort;
+$('mcpPort').onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); saveMcpPort(); } };
+async function newMcpKey() {
+  mcpKeyAsk = false;
+  setText('mcpKeyStatus', '');
+  if (await call('newMcpKey', {}, () => { if (state.mcp) state.mcp.hasKey = true; })) setText('mcpKeyStatus', 'New key made. Copy it to your apps.');
+  mcpSignature = ''; renderMcp();
+  $('mcpNewKey').focus();
+}
+// A second key replaces the first one, so ask first (in the page, not in a dialog).
+$('mcpNewKey').onclick = () => {
+  if (!state.mcp?.hasKey) { void newMcpKey(); return; }
+  mcpKeyAsk = true; mcpSignature = ''; renderMcp(); $('mcpKeyCancel').focus();
+};
+$('mcpKeyCancel').onclick = () => { mcpKeyAsk = false; mcpSignature = ''; renderMcp(); $('mcpNewKey').focus(); };
+$('mcpKeyConfirmNew').onclick = () => void newMcpKey();
+async function copyMcp(what) {
+  setText('mcpKeyStatus', '');
+  if (await call('copyMcp', what === 'key' ? {what} : {what, client: $('mcpClient').value}))
+    setText('mcpKeyStatus', what === 'key' ? 'Key copied.' : 'App setup copied. It contains the key.');
+}
+$('mcpCopyKey').onclick = () => copyMcp('key');
+$('mcpCopyConfig').onclick = () => copyMcp('config');
 $('fps').onchange = async () => {
   if (!await saveSettings('fpsStatus', {fps: Number($('fps').value)})) $('fps').value = state.fps;
 };

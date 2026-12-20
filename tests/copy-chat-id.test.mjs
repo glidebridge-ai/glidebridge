@@ -14,10 +14,13 @@ test('main copies only the open chat ID with the Electron clipboard; the widget 
   assert.match(body,/const id=store\.activeId;/);
   assert.match(body,/if\(p\.id!==undefined&&p\.id!==id\)throw Error\('Open the chat first, then copy its ID\.'\);/);
   assert.match(body,/clipboard\.writeText\(id\);return \{copied:true\};/);
-  assert.equal(main.match(/\bclipboard\./g).length,1,'main writes the clipboard in one place only');
+  // The second place is copyMcp (the MCP key or a client config; owner decision): the key never goes to the renderer.
+  assert.equal(main.match(/\bclipboard\./g).length,2,'main writes the clipboard in copyChatId and copyMcp only');
+  const mcp=main.slice(main.indexOf("case 'copyMcp':{"),main.indexOf('default:throw',main.indexOf("case 'copyMcp':{")));
+  assert.match(mcp,/clipboard\.writeText\(p\.what==='key'\?key:mcpConfig\(key,p\.client\)\);\s*return \{copied:true\};/);
   const widget=main.slice(main.indexOf('if(fromWidget){'),main.indexOf('if(ev.sender!==w.webContents'));
-  assert.doesNotMatch(widget,/copyChatId/);
-  assert.doesNotMatch(main.match(/const deviceAllowedWhileChecking=[^\n]*/)[0],/copyChatId/);
+  assert.doesNotMatch(widget,/copyChatId|copyMcp/);
+  assert.doesNotMatch(main.match(/const deviceAllowedWhileChecking=[^\n]*/)[0],/copyChatId|copyMcp/);
 });
 
 test('the Chats panel shows the button next to Rename; the renderer sends the open chat ID and shows "Chat ID copied"',()=>{

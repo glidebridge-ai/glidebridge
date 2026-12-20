@@ -6,6 +6,8 @@ import {atomic,safeText} from './history.mjs';
 const managed=['history','workers','attachments','media','usage.json'];
 const stat=p=>lstatSync(p,{throwIfNoEntry:false});
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+// A deleted chat's folder while it is being removed (remove): sessions/.removed-<id>.
+const trash=/^\.removed-([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
 function check(ok){if(!ok)throw Error('Invalid chat index or unsafe chat path. Check local chat storage.');}
 function directory(p,create=false){
   const parent=dirname(p);
@@ -30,17 +32,20 @@ function clean(label){
   check(typeof label==='string');
   return Array.from(label.replace(/[\u0000-\u001f\u007f]/g,' ').trim()).slice(0,100).join('')||'New chat';
 }
-const fresh=label=>({id:randomUUID(),label:clean(label),created:new Date().toISOString()});
-function validate({entries,activeId,pending}){
+const fresh=(label,titleOrigin)=>({id:randomUUID(),label:clean(label),created:new Date().toISOString(),...(titleOrigin?{titleOrigin}:{})});
+// 'mcp': an MCP session with a title from the client; 'mcp-auto': an MCP session named once from its first message (nameMcp).
+const origins=new Set(['automatic','manual','mcp','mcp-auto']);
+function validate({entries,activeId,pending,removing}){
   check(Array.isArray(entries)&&entries.length>0&&entries.length<=1000);
   const ids=new Set();
   for(const e of entries){
     check(typeof e?.id==='string'&&uuid.test(e.id)&&!ids.has(e.id)&&clean(e.label)===e.label&&
       typeof e.created==='string'&&Number.isFinite(Date.parse(e.created))&&e.created.length<=32&&
-      (e.titleOrigin===undefined||e.titleOrigin==='automatic'||e.titleOrigin==='manual'));
+      (e.titleOrigin===undefined||origins.has(e.titleOrigin)));
     ids.add(e.id);
   }
-  check(ids.has(activeId)&&(!pending||pending==='reset'||pending==='migrate'&&entries.length===1));
+  check(ids.has(activeId)&&(!pending||pending==='reset'||pending==='migrate'&&entries.length===1||
+    pending==='remove'&&typeof removing==='string'&&ids.has(removing)&&removing!==activeId)&&(removing===undefined||pending==='remove'));
 }
 
 // Only rewrite structured attachment references; never follow a path read from a message.
@@ -85,6 +90,18 @@ export class SessionStore {
       this.#save({entries:[entry],activeId:entry.id,pending:'migrate'});
     }
     this.#finish();
+    this.#sweep();
+  }
+  // Left over from a delete that stopped half way: a chat still in the index gets its folder back, any other is deleted.
+  #sweep(){
+    for(const name of readdirSync(this.dir)){
+      const id=trash.exec(name)?.[1],path=join(this.dir,name);
+      if(!id||!stat(path)?.isDirectory())continue;
+      try{
+        if(this.#state.entries.some(e=>e.id===id)){if(!stat(join(this.dir,id)))renameSync(path,join(this.dir,id));}
+        else rmSync(path,{recursive:true,force:true});
+      }catch{/* tried again at the next start */}
+    }
   }
   get activeId(){return this.#state.activeId;}
   get entries(){return this.#state.entries.map(e=>({...e}));}
@@ -111,6 +128,12 @@ export class SessionStore {
       const workers=join(target,'workers');
       if(stat(workers))for(const w of readdirSync(workers))
         if(/^w-[a-f0-9]{12}$/.test(w))rebase(join(workers,w,'history'),this.root,target);
+    }else if(pending==='remove'){
+      // An index from an earlier version: its whole folder goes, then its index entry (replayed after a crash).
+      const removing=this.#state.removing,gone=join(this.dir,removing);
+      if(stat(gone)){verify(gone);rmSync(gone,{recursive:true,force:true});}
+      this.#save({entries:this.entries.filter(e=>e.id!==removing),activeId:this.activeId});
+      return;
     }else{
       for(const name of managed)rmSync(join(target,name),{recursive:true,force:true});
     }
@@ -122,15 +145,33 @@ export class SessionStore {
     verify(target);
     return target;
   }
-  create(label='New chat'){
-    check(!this.#state.pending);
+  // activate:false (MCP sessions) keeps the open chat; the new folder is returned either way.
+  create(label='New chat',{activate=true,titleOrigin}={}){
+    check(!this.#state.pending&&(titleOrigin===undefined||titleOrigin==='mcp'||titleOrigin==='mcp-auto'));
     if(this.entries.length>=1000)throw Error('Chat limit reached (1,000).');
-    const entry=fresh(label);
+    const entry=fresh(label,titleOrigin);
     directory(this.dir);
     mkdirSync(join(this.dir,entry.id),{mode:0o700});
-    this.#save({entries:[entry,...this.entries],activeId:entry.id});
-    return this.activeRoot;
+    this.#save({entries:[entry,...this.entries],activeId:activate?entry.id:this.activeId});
+    return join(this.dir,entry.id);
   }
+  // Deletes a chat that is not open (MCP delete_session). First one rename of its folder to sessions/.removed-<id>
+  // (nothing is deleted when that fails), then the index without the entry, then the folder, best effort.
+  // A crash in between is repaired at the next start (#sweep): the folder comes back, or it goes.
+  remove(id){
+    const folder=this.#lookup(id);
+    if(id===this.activeId)throw Error('The chat open in Glidebridge cannot be deleted.');
+    const gone=join(this.dir,'.removed-'+id);
+    try{if(stat(gone))rmSync(gone,{recursive:true,force:true});renameSync(folder,gone);}
+    catch{throw Error('The session could not be deleted. Close programs that use its files and try again.');}
+    try{this.#save({entries:this.entries.filter(e=>e.id!==id),activeId:this.activeId});}
+    catch{
+      try{renameSync(gone,folder);}catch{/* #sweep puts it back at the next start */}
+      throw Error('The session could not be deleted. The chat list could not be saved.');
+    }
+    try{rmSync(gone,{recursive:true,force:true});}catch{/* #sweep deletes it at the next start */}
+  }
+  rootOf(id){return this.#lookup(id);}
   switch(id){
     this.#lookup(id);
     this.#save({...this.#state,activeId:id});
@@ -150,6 +191,14 @@ export class SessionStore {
     let label=briefTitle(text);
     if(label.toLowerCase()==='new chat')label='Untitled conversation';
     this.#save({entries:this.entries.map(e=>e.id===id?{...e,label:clean(label),titleOrigin:'automatic'}:e),activeId:this.activeId});
+    return true;
+  }
+  // An MCP session without a client title is named once from its first message: 'mcp: ' + briefTitle.
+  nameMcp(id,text){
+    if(!this.#state.entries.some(e=>e.id===id&&e.titleOrigin==='mcp-auto')||typeof text!=='string'||!text.trim())return false;
+    this.#lookup(id);
+    const title=briefTitle(text);
+    this.#save({entries:this.entries.map(e=>e.id===id?{...e,label:clean('mcp: '+(title==='New chat'?'Untitled session':title)),titleOrigin:'mcp'}:e),activeId:this.activeId});
     return true;
   }
   recoverTitle(id=this.activeId){

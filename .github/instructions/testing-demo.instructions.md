@@ -48,6 +48,7 @@ Rules for real keys, real input and real UI Automation are not tested here; the 
 - `engine*`, `stream-steps`, `step-stream`, `ask`, `takeover`: agent loop and desktop steps.
 - `windows`, `desktop-host`, `elements`, `device-*`: desktop helper and device check.
 - `history-media`, `media`, `sessions`, `usage`, `trace`, `diag`: storage and diagnostics.
+- `mcp-server`, `desktop-lock`: the MCP server (a real `node:http` server on loopback with the SDK client and fake Assistants) and the shared desktop lock.
 - `v02*.test.mjs` are older release-grouped files.
 
 **Fakes live in each test file**, not in a shared helper. Examples:
@@ -69,6 +70,8 @@ Several tests reuse `demoAdapter`, `demoFetch` and the other demo exports as the
 4. On any error, prints it and calls `app.exit(1)`, so the exit code fails CI.
 
 `verify` clicks and reads the real UI with `executeJavaScript`. It uses `until` (polling, timeout 160 × 65 ms) and saves PNG screens to the profile folder. It also asserts that diagnostics contain no `provider-request`, `desktop-capture` or sample text.
+
+**MCP smoke step.** After the Desktop tab, `verify` opens the MCP server tab (the tab list has seven tabs), refuses port 80, saves a free port found with `node:net` (`setMcp` accepts only 1024–65535), makes a key and checks the confirm before a second one, turns the server on, checks that the renderer state has no key, copies the key and the VS Code setup (the old clipboard text is put back), then calls `list_models` and `ask` with the MCP SDK client over HTTP against the demo, checks the busy dot, deletes the session, checks the `mcp` diagnostics row and turns the server off. The demo key lives in a temporary folder that main deletes on quit.
 
 **`--migrated`.** With `migratedSmoke`, `app/main.mjs` first writes an old preferences.json and a version-1 providers.json from `demoProviderV1`. The real migration then runs on start. Run it as `npm run test:ui -- --migrated`.
 

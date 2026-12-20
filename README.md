@@ -22,6 +22,7 @@ Glidebridge is made for real work on a Windows PC, with the models you choose. H
 | Speech-to-text on your PC | Whisper is built in; a server model only if you choose one | Voice goes to OpenAI | Optional local Whisper server that you install |
 | Live voice | Yes (OpenAI, Azure, Gemini), plus Hands-free | Yes (Voice mode) | Yes |
 | Worker agents | Up to 4 background PowerShell workers | No | No |
+| Jobs from other AI apps (MCP server) | Yes. Claude Code, VS Code or any MCP app gives a job in plain words. Glidebridge's own agent does it on the PC (model, PowerShell, desktop with checks) and sends back progress, questions and the result. One app can control several PCs. | No | Has an MCP server (not compared in detail) |
 | Skills | Local `SKILL.md` folders | No local skill folders | No |
 | Offline demo | Yes (**Glidebridge Offline Demo**) | No | Yes (Demo model) |
 | Privacy and local data | Chats, files and logs stay on your PC. The request trace is off by default. Keys and images are encrypted by Windows. | Chats are kept in your OpenAI account | Keys in the macOS Keychain |
@@ -36,6 +37,7 @@ Comparison as of December 2026; freefall 0.2.0. freefall is stronger on macOS an
 - **No extra quota.** Glidebridge does not count your messages. Only your provider or plan sets usage limits.
 - **One chat per task.** A report, a code fix and a trip plan each keep their own folder, files and history.
 - **Made for Windows.** It works on your desktop with checks before each step, and your speech stays on your PC by default.
+- **A helper for your other AI apps.** Your coding assistant can hand a Windows job to Glidebridge, on this PC or on other PCs. See [Control Glidebridge from other AI apps (MCP)](#control-glidebridge-from-other-ai-apps-mcp).
 
 ## What you need
 
@@ -69,6 +71,66 @@ flowchart LR
 5. The microphone hears the whole room. If you were not talking to Glidebridge, the widget says **Not for me**. Say "Glide" or "Glidebridge" to be sure it is for you.
 6. **Stop** or the shortcut (default Ctrl+Alt+Backspace) ends everything.
 
+## Control Glidebridge from other AI apps (MCP)
+
+Glidebridge is also an **MCP server**. MCP (Model Context Protocol) is a standard way for AI apps to use tools. With it, another AI app (for example Claude Code or GitHub Copilot in VS Code) can give Glidebridge a job in plain words. Glidebridge's own agent does the job on the PC: it uses your chat model, PowerShell and the desktop tools, with the same local checks as always. The app gets progress while it works, and the result at the end.
+
+Run Glidebridge on several PCs, and one app can control all of them.
+
+```mermaid
+flowchart LR
+  C["MCP app<br/>(Claude Code, VS Code, other AI app)"]
+  subgraph PC1["PC 1: Glidebridge"]
+    S1["MCP server<br/>(key needed)"] --> A1["Glidebridge agent<br/>chat model, PowerShell,<br/>desktop with checks"]
+  end
+  subgraph PC2["PC 2: Glidebridge"]
+    S2["MCP server"] --> A2["Glidebridge agent"]
+  end
+  C -- "ask: a job in plain words" --> S1
+  C -- "ask" --> S2
+  A1 -. "progress, questions, result" .-> C
+  A2 -. "result" .-> C
+```
+
+**Set it up**
+
+1. Open **Preferences → MCP server** and turn it **On**. It is off by default.
+2. Keep **Address: This PC only** if the app runs on the same PC. Choose **Network** only to control this PC from another PC (see the warning below).
+3. Choose the app under **Copy app setup** and click the button. Glidebridge makes a key if there is none. Paste the setup into your app.
+
+Claude Code (one command; `<key>` is your key):
+
+```powershell
+claude mcp add --transport http glidebridge http://127.0.0.1:7777/mcp --header "Authorization: Bearer <key>"
+```
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "glidebridge": {
+      "type": "http",
+      "url": "http://127.0.0.1:7777/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
+```
+
+Then ask your app, for example: "Ask Glidebridge to open Notepad and write a short shopping list."
+
+**What to know**
+
+- Every job is a normal chat named `mcp: …` in your chat list. A small dot shows while it runs. Open it to see every step.
+- Tools for the app: `list_models`, `create_session`, `ask`, `answer`, `get_status`, `stop`, `list_sessions`, `get_history`, `delete_session` and `screenshot`.
+- If Glidebridge needs a choice (for example before a risky step), the app gets the question and answers it. A question in a chat that is not open waits 10 minutes; with no answer, the job stops.
+- For long jobs, the app should use `ask` with `async` and then `get_status`. If the app cancels a call, or its time limit ends, the job stops. While a job works, Glidebridge sends progress about every 15 seconds, so apps that wait for progress keep waiting.
+- Up to 4 jobs can run at the same time (default 2). There is one mouse: desktop steps of different jobs wait for each other.
+- **Stop** (button or shortcut) also stops MCP jobs. A job never changes your Preferences.
+- **New key** replaces the key. Apps with the old key stop working. While MCP jobs run, you cannot turn the server off or change **Address**, **Port** or the key: stop the jobs first.
+- **Network** mode uses plain HTTP. The key and your jobs are **not encrypted** on the network. Use it only on a network you trust.
+
 ## What leaves your PC
 
 - **Sent to OpenAI (ChatGPT sign-in):** your messages, earlier chat items, tool output, and the screenshots the model takes. This is subject to OpenAI's terms.
@@ -76,6 +138,7 @@ flowchart LR
 - **Sent to the server of a speech-to-text model you added and chose:** the audio of each finished phrase. Nothing else.
 - **Sent to the Live provider while Live is on:** your microphone audio, and the screenshots the model takes. Nothing is sent when Live is off.
 - **Stays on your PC:** microphone audio (with the default Whisper engine), speech recognition, your chats, files and workspace (under `%APPDATA%\Glidebridge`), usage counts, and logs. Glidebridge does not upload logs.
+- **MCP server (off by default):** when it is on, apps with the key can send jobs and get back replies and screenshots. With **This PC only** nothing leaves your PC. With **Network** this goes over your network as plain HTTP.
 - **Keys:** API keys are encrypted with Windows (`safeStorage`) and are write-only. You can replace or remove a key, but Glidebridge never shows it again.
 - Screenshots are kept encrypted on disk in the same chat and can be sent again in later requests of that chat. See [What is sent and stored](docs/GUIDE.md).
 
@@ -83,7 +146,7 @@ flowchart LR
 
 - Before a risky step that you did not clearly ask for (send, publish, order, pay, submit, delete) the model asks with short choices.
 - A special **agent cursor** shows while Glidebridge is acting. It goes back to your normal cursor when the batch ends, on Stop, and on exit. If the app was killed, it is restored at the next start.
-- **Stop** (button or global shortcut) cancels input and the microphone first. It cannot undo input that was already sent.
+- **Stop** (button or global shortcut) cancels input and the microphone first. It also stops jobs from other apps (MCP). It cannot undo input that was already sent.
 - Glidebridge's own windows are hidden from its screenshots and cannot be clicked by the model.
 - **This is not a sandbox.** PowerShell and desktop tools run with your normal Windows access. Use a disposable Windows profile for tests.
 

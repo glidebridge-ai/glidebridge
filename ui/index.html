@@ -153,6 +153,7 @@
             <button role="tab" id="tab-models" aria-controls="sec-models" data-section="models" data-jump="settingsForm" aria-selected="false" tabindex="-1">Models &amp; servers</button>
             <button role="tab" id="tab-voice" aria-controls="sec-voice" data-section="voice" data-jump="voiceSetup" aria-selected="false" tabindex="-1">Voice</button>
             <button role="tab" id="tab-desktop" aria-controls="sec-desktop" data-section="desktop" data-jump="toolSafety" aria-selected="false" tabindex="-1">Desktop</button>
+            <button role="tab" id="tab-mcp" aria-controls="sec-mcp" data-section="mcp" data-jump="mcpSetup" aria-selected="false" tabindex="-1">MCP server</button>
             <button role="tab" id="tab-privacy" aria-controls="sec-privacy" data-section="privacy" data-jump="diagnostics" aria-selected="false" tabindex="-1">Privacy &amp; diagnostics</button>
           </nav>
           <div id="settingsPages">
@@ -339,6 +340,60 @@
               <div class="setting" id="screenGlowSetting">
                 <label class="row" for="screenGlow">Show a blue border while Glidebridge works <input type="checkbox" id="screenGlow" aria-describedby="screenGlowHelp"></label>
                 <p id="screenGlowHelp">On by default. A blue line glows around every screen during Live, hands-free and tasks, and gets strong while Glidebridge uses the mouse or keyboard. Screenshots, screen recordings and screen sharing do not show it.</p>
+              </div>
+            </section>
+            <section role="tabpanel" id="sec-mcp" aria-labelledby="tab-mcp" tabindex="-1" hidden>
+              <h3 class="secTitle">MCP server</h3>
+              <div class="setting" id="mcpSetup" tabindex="-1">
+                <p>Other AI apps on this PC or on your network (for example Claude Code, VS Code or Cursor) can give jobs to Glidebridge. Glidebridge does the job with its own model and tools, and sends back the reply.</p>
+                <p>Every job is a normal chat in your chat list. Its name starts with <q>mcp:</q>. The Stop button and the Stop shortcut also stop MCP jobs.</p>
+                <label class="row" for="mcpOn">Turn on the MCP server <input type="checkbox" id="mcpOn" aria-describedby="mcpStatus"></label>
+                <p id="mcpStatus" role="status">Off</p>
+              </div>
+              <div class="setting" id="mcpConnection">
+                <div class="field">
+                  <label for="mcpHost">Who can connect</label>
+                  <select id="mcpHost" aria-describedby="mcpHostHelp"><option value="127.0.0.1">This PC only (127.0.0.1)</option><option value="0.0.0.0">Network (0.0.0.0)</option></select>
+                  <p id="mcpHostHelp">This PC only is safer.</p>
+                  <p id="mcpNetworkWarning" class="mcpWarning" hidden>Network: other computers can connect. The key and the jobs go over the network without encryption. Use it only on a network you trust.</p>
+                </div>
+                <div class="field">
+                  <label for="mcpPort">Port</label>
+                  <input type="number" id="mcpPort" min="1024" max="65535" step="1" aria-describedby="mcpPortHelp">
+                  <p id="mcpPortHelp">1024 to 65535. The default is 7777.</p>
+                </div>
+                <div class="field">
+                  <label for="mcpMaxJobs">Jobs at the same time</label>
+                  <select id="mcpMaxJobs" aria-describedby="mcpMaxJobsHelp"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+                  <p id="mcpMaxJobsHelp">A new job over this limit is refused with a busy message.</p>
+                </div>
+                <div class="field">
+                  <label for="mcpModel">Default model</label>
+                  <select id="mcpModel" aria-describedby="mcpModelHelp"></select>
+                  <p id="mcpModelHelp">Used by a new MCP session when the app does not choose a model. Only chat models that are on are listed.</p>
+                </div>
+                <p id="mcpSaveStatus" role="status"></p>
+              </div>
+              <div class="setting" id="mcpKeySetting">
+                <h3>Key</h3>
+                <p>Apps must send this key. Glidebridge never shows it; you can only copy it.</p>
+                <div class="buttonGroup">
+                  <button id="mcpNewKey" type="button">New key</button>
+                  <button id="mcpCopyKey" type="button">Copy key</button>
+                </div>
+                <div id="mcpKeyConfirm" hidden>
+                  <p>Make a new key? Apps that use the old key stop working until you give them the new key.</p>
+                  <div class="buttonGroup">
+                    <button id="mcpKeyCancel" type="button">Cancel</button>
+                    <button id="mcpKeyConfirmNew" type="button" class="danger">Make new key</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="mcpClient">App</label>
+                  <select id="mcpClient"><option value="claude">Claude Code</option><option value="vscode">VS Code</option><option value="json">JSON (other apps)</option></select>
+                </div>
+                <div class="buttonGroup"><button id="mcpCopyConfig" type="button">Copy app setup</button></div>
+                <p id="mcpKeyStatus" role="status"></p>
               </div>
             </section>
             <section role="tabpanel" id="sec-privacy" aria-labelledby="tab-privacy" tabindex="-1" hidden>

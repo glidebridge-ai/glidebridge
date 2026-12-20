@@ -85,6 +85,15 @@ Add an OpenAI, Google Gemini or Azure key (above). In **Preferences → Use mode
 
 Turn on **Preferences → Desktop → Start desktop steps early**. In the practice form ask for a long batch, for example five fields. Open **Show log file** and find the `desktop-stream` row: `firstStepMs` is when the first step started and `responseMs` is when the model finished writing. Press Stop while it runs to see that the remaining steps are not sent. Turn the setting off to return to the normal rule: wait for the whole batch.
 
+## Give Glidebridge a job from another AI app (MCP)
+
+1. In **Preferences → MCP server** turn on **On** and keep **This PC only**. Choose **Claude Code** under **Copy app setup** and click the button. Paste the copied `claude mcp add …` command into a terminal. (For VS Code choose **VS Code** and paste the text into `.vscode/mcp.json`.) The text contains the key: do not share it.
+2. In Claude Code, ask: "Use Glidebridge to list the models, then ask it to open Notepad and type Hello from MCP. Do not save." Claude Code calls `list_models`, then `ask`.
+3. In Glidebridge a new chat `mcp: …` appears with a small dot (**MCP job running**). Open it to watch the steps. Claude Code shows progress and then the reply. The chat you had open does not change.
+4. Ask for something risky, for example "close Notepad without saving". Glidebridge asks first; Claude Code gets the question and answers it with `answer`.
+5. Start a long job and press **Stop** (or the global Stop shortcut) in Glidebridge: the job ends with status `stopped`.
+6. Ask Claude Code to delete the session (`delete_session`), or keep the chat. Turn the server **Off** when you are done. To see what happened, open **Show log file** and find the `mcp` rows: they have only the tool name and the result type.
+
 ## Check the speech meter and diagnostics
 
 With local speech enabled, speak briefly while watching the input meter. A signal indicates input, not successful recognition. Select English or Persian instead of Automatic if detection struggles, and confirm the correct Windows default recording device. Win+H can work even if the local Whisper path fails. Rejected speech is never sent. There is no automatic fallback to Microsoft’s online service. In Settings, open **Show log file**. Inspect the rotated diagnostic JSONL locally. Share only an excerpt you reviewed and redacted; Glidebridge does not upload it. To name the chat, open the Chats drawer, choose **Copy chat ID** (“Chat ID copied”) and paste the ID with the excerpt.

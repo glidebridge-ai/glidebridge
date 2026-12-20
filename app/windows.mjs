@@ -371,9 +371,11 @@ export class Windows {
   #watch = null // Takeover watch of the running batch: {token, epoch, active, strictSince, pid, off}.
   #unsettled = false // The last pause ended with the user still busy: the next watch starts paused.
   #overlays // () => window handles of the screen-glow overlays (app/overlay.mjs); the native guards look through them.
+  #lock // Shared DesktopLock (app/desktop-lock.mjs) of all chats, or null: batches and captures of different chats never overlap.
   constructor({ nativeDir, platform = process.platform, spawnImpl = spawn, now = Date.now, shellTimeoutMs = 120_000,
-    cursorMarker = null, execFileSyncImpl = execFileSync, host = null, overlays = () => [] }) {
+    cursorMarker = null, execFileSyncImpl = execFileSync, host = null, overlays = () => [], lock = null }) {
     this.#overlays = overlays
+    this.#lock = lock
     this.#source = win32.join(nativeDir, 'Desktop.cs')
     this.#host = host
     this.#spawn = spawnImpl
@@ -566,7 +568,16 @@ export class Windows {
     return displays
   }
 
-  async capture({ displayId, region, format = 'jpeg', signal, confirmation, fps = 1, probe = false, frames, intervalMs:every, elements = false } = {}) {
+  // Runs fn while this chat holds the shared desktop lock (a whole batch: runBatch). Without a lock it just runs.
+  exclusive(fn, { signal } = {}) {
+    return this.#lock ? this.#lock.run(fn, { signal, owner:this }) : fn()
+  }
+
+  capture(options = {}) {
+    return this.exclusive(() => this.#capture(options), { signal:options.signal })
+  }
+
+  async #capture({ displayId, region, format = 'jpeg', signal, confirmation, fps = 1, probe = false, frames, intervalMs:every, elements = false } = {}) {
     if (displayId != null && !validId(displayId)) throw Error('Invalid display ID.')
     if (format !== 'jpeg' && format !== 'png') throw Error('Invalid image format.')
     const series = frames != null || every != null
@@ -672,9 +683,12 @@ export class Windows {
   // Puts the user's pointer scheme back. It never waits for #busy: Stop must be able
   // to restore while an input process is being killed. Idempotent; without a set
   // pointer or a marker it does nothing and starts no process.
+  // The marker is shared by every chat of the profile: a marker-only repair (this instance did not set the pointer)
+  // never runs while another chat holds the desktop lock, because that chat's batch may be showing the agent pointer.
+  #othersBatch() { const owner = this.#lock?.owner; return owner != null && owner !== this }
   restoreCursor() {
     if (this.#restoring) return this.#restoring
-    if (!this.#cursor && !this.#marked()) return Promise.resolve(false)
+    if (!this.#cursor && (!this.#marked() || this.#othersBatch())) return Promise.resolve(false)
     this.#cursor = false
     const restoring = this.#run({ input:restoreCursorScript, timeoutMs:5000 }).then(out => {
       if (!out.startsWith('Exit code: 0\n')) throw Error('Could not restore the mouse pointer.')
@@ -686,7 +700,7 @@ export class Windows {
 
   // For app quit: synchronous, at most 3 seconds.
   restoreCursorSync() {
-    if (!this.#cursor && !this.#marked()) return false
+    if (!this.#cursor && (!this.#marked() || this.#othersBatch())) return false
     this.#cursor = false
     if (this.#platform !== 'win32') return false
     this.#execSync(powershell, [...hostArgs,'-Command',runCommand], { input:restoreCursorScript, timeout:3000,

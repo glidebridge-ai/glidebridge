@@ -633,6 +633,13 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #requestTrace label.row {margin-top:12px}
 #traceClearConfirm {border-radius:10px; background:var(--caution); padding:9px 11px; margin-top:10px}
 #traceClearConfirm p {margin-top:0}
+/* Preferences → MCP server, and the busy dot of a chat with an MCP job (ui.js renderMcp, renderSessions). */
+#mcpKeyConfirm {border-radius:10px; background:var(--caution); padding:9px 11px; margin-top:10px}
+#mcpKeyConfirm p {margin-top:0}
+#mcpStatus.error,.mcpWarning {color:var(--alert)}
+#mcpPort {align-self:flex-start; width:9em}
+#sessionList .mcpBusy {flex:none; width:8px; height:8px; border-radius:50%; background:var(--ok); margin-inline:4px}
+@media(forced-colors:active) {#sessionList .mcpBusy {background:Highlight}}
 #traceActions {margin-top:12px}
 
 #attachmentNote {margin:0 7px 5px; font-size:12px; color:var(--muted)}

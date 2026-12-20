@@ -2,6 +2,36 @@
 
 What changed in each Glidebridge version, newest first. Each version has one section: `## <version> — <YYYY-MM-DD or Unreleased>`. The release build reads the section of the version in `package.json` (`tools/release-notes.py`) and puts it in the draft GitHub Release, together with the notes of the previous release.
 
+## 0.5.0 — Unreleased
+
+**MCP server**
+- New: other AI apps can give jobs to Glidebridge. Glidebridge is now also an MCP server. MCP (Model Context Protocol) is a standard way for AI apps to use tools. Claude Code, VS Code (GitHub Copilot) or any other MCP client can ask Glidebridge to do a task on this PC. Glidebridge's own agent does the work with your chat model, PowerShell and the desktop tools, with the usual checks, and sends the result back.
+- Turn it on in the new **Preferences → MCP server** page. It is off by default. Every setting applies at once: **On/Off**, **Address** (**This PC only**, `127.0.0.1`, or **Network**, `0.0.0.0`), **Port** (1024–65535, default 7777, saved when you press Enter or leave the box), **Max jobs at the same time** (1–4, default 2) and **Default model** (a chat model that is on, or **Same as the chat model**). The status line says `Running at http://…/mcp · N jobs running`, **Off**, or why the server could not start (for example a port that is in use).
+- **Key:** an app needs the MCP key. **New key** makes one (Glidebridge also makes one when you turn the server on without a key). A new key replaces the old one at once, so apps with the old key stop working; Glidebridge asks before it does this. **Copy key** copies it. The key is encrypted by Windows and is never shown in the app.
+- **Copy app setup** copies a ready setup for **Claude Code** (a `claude mcp add` command), **VS Code** (`.vscode/mcp.json`) or plain **JSON**. It contains the key, so paste it only into your own app.
+- Every MCP job is a normal chat named `mcp: …` in the same chat list. While a job runs, its chat shows a small dot ("MCP job running"). Open the chat to see all steps, like any other chat.
+- The MCP tools: `list_models` (the chat models that are on), `create_session` (a new chat), `ask` (give a job in plain words; it can also add a screenshot of the result, or run in the background with `async` and `get_status`), `answer` (answer a question from Glidebridge), `get_status`, `stop`, `list_sessions`, `get_history`, `delete_session` (not the open chat or a busy one) and `screenshot` (one picture of a display, no model). The reply text of `ask`, `answer` and `get_status` ends with the `session_id`, so apps that show only text can send the next message to the same chat.
+- While a job works, the app sees progress: the current step or the end of the reply, a few times per second at most. With no news, a short progress message still comes about every 15 seconds, so apps that wait for progress keep waiting. For long jobs, apps should use `ask` with `async` and then `get_status`.
+- When Glidebridge needs a choice (for example before a risky step), the job returns the question to the app, and the app answers with `answer`. In a chat that is not open, the question waits 10 minutes; with no answer, the job stops and frees its place. An app cannot see or answer a question that Glidebridge asked you in the window.
+- The **Stop** button and the global Stop shortcut also stop every MCP job. An app can stop its own job with `stop`. When the app cancels its call, or the call's time limit ends, the job stops too. **Disconnect** stops every MCP job.
+- While MCP jobs run, **On/Off**, **Address**, **Port** and **New key** cannot change, with a clear message. Stop the jobs first.
+- An MCP job never takes the files you attached in the window. If you open a chat while its MCP job works, the job keeps its model; when it ends, the chat goes back to your chat model. Deleting a session is safe if it stops half way: the next start finishes it or keeps the chat.
+- One mouse and one keyboard: desktop steps and screenshots of different jobs never run at the same time. They wait for each other in order. PowerShell is not limited.
+- A job never changes your Preferences, and an MCP job uses only models that are on. A model that is not available or is off gives a clear error, never a silent switch to another model.
+- **Network** mode uses plain HTTP: the key and your jobs are **not encrypted** on the network. Use it only on a network you trust. Pages in a web browser from other sites cannot use the server.
+
+**Voice**
+- gpt-live now also works on the **OpenAI** server type (`wss://api.openai.com/v1/live/sessions`, your key in the `Authorization: Bearer` header). Add `gpt-live-1` with the **gpt-live (Live)** format, by URL, or with **Get models**. It is not yet tested with a real OpenAI key. The format is now named **gpt-live (Live)**.
+- When a Live conversation gets too long for the model, Live ends with a clear message: "The Live conversation got too long for the model. Start Live again to continue; your chat is kept." Before, it said only that the provider reported a problem.
+
+**Diagnostics and docs**
+- The diagnostics log has a new `mcp` row: server start and stop, refused requests with a short reason, a cancel from the app, and each tool call with its tool name and result type. It never has the key, an address, a session ID or job text.
+- The README, the guides and the project instructions describe the MCP server. The README has a new section **Control Glidebridge from other AI apps (MCP)**.
+
+**Build**
+- New dependencies: `@modelcontextprotocol/sdk` (the official MCP SDK) and `zod`.
+- New tests for the MCP server, its sessions and the shared desktop lock. The UI smoke test opens the MCP server page, makes a key, turns the server on, and makes a real MCP call (`list_models` and one `ask`) to the Offline Demo.
+
 ## 0.4.0 — 2026-12-20
 
 **Models and servers**
@@ -20,8 +50,6 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - Live **Transcription model** (OpenAI Realtime): the list has the speech-to-text models of the same server that are on, and **Whisper on this PC**. No fixed names and no **Other…** any more. With Whisper on this PC your words are written on this computer and nothing extra is sent; the reply waits a moment so your words come first in the chat.
 - The Live **Transcription model** list now looks like the **Speech-to-text** list: Whisper comes first with the model Live really uses (for example **Whisper base · on this PC**), then the server models as "model · server". MAI-Transcribe models are shown in both lists as "(not supported yet)" and cannot be chosen; Live never uses one.
 - When a speech-to-text model on a server fails, you now see why: "Speech-to-text failed: …" with the model name (for example a model that is not deployed on Azure, HTTP 404), in the main window and in the hands-free widget. The same error again is shown again, also after you close the notice. Silence still says that nothing was heard. MAI-Transcribe models on Azure use the Azure Speech API, which Glidebridge does not support yet.
-- gpt-live now also works on the **OpenAI** server type (`wss://api.openai.com/v1/live/sessions`, your key in the `Authorization: Bearer` header). Add `gpt-live-1` with the **gpt-live (Live)** format, by URL, or with **Get models**. It is not yet tested with a real OpenAI key. The format is now named **gpt-live (Live)**.
-- When a Live conversation gets too long for the model, Live ends with a clear message: "The Live conversation got too long for the model. Start Live again to continue; your chat is kept." Before, it said only that the provider reported a problem.
 - gpt-live tasks run with the chat model selected on the main page: gpt-live hands the task to Glidebridge, the chat model does it with the usual tools and checks, and gpt-live says the result. One task runs at a time; a correction stops the older task. The **Tool model** setting is gone.
 - Dictation in the main window records first: the microphone shows a record bar with a waveform and a timer, **Add** turns the whole recording into text with your Speech-to-text model and adds it to the message box, and **✕** or **Esc** throws it away. Record again to add more. A recording can be up to 5 minutes. The red Stop button and the voice status pill no longer appear while you dictate. Hands-free and Live work as before.
 

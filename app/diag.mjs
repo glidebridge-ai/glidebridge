@@ -23,7 +23,7 @@ const stages=new Set([
   'app-start','renderer-load','session-switch','session-reset','session-create',
   'provider-request','provider-usage','provider-error','provider-check','stream-error','voice-error','app-error',
   'provider-connect','provider-response','provider-stream','provider-first-token',
-  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','stt-migration','model-download','provider-complete','provider-retry','provider-cancel','renderer-error','window-error'
+  'auth','desktop-capture','desktop-batch','desktop-stream','desktop-helper','speech-out','live','powershell','guard','voice','voice-turn','stt','stt-migration','model-download','provider-complete','provider-retry','provider-cancel','renderer-error','window-error','mcp'
 ]);
 const codes=new Set([
   'EACCES','EPERM','ENOENT','ENOSPC','EIO','ETIMEDOUT','ECONNRESET','ECONNREFUSED',
@@ -114,6 +114,15 @@ function checkStat({count,works,failed}){
   for(const [key,value] of Object.entries({count,works,failed}))if(Number.isSafeInteger(value)&&value>=0&&value<=50)safe[key]=value;
   return safe;
 }
+// MCP server (app/mcp-server.mjs, app/mcp-tools.mjs): fixed words only. Never a key, address, session id, text or path.
+const mcpWords={phase:new Set(['start','stop','failed','denied','call','cancel']),reason:new Set(['path','origin','auth','method','size','json','error']),
+  tool:new Set(['list_models','create_session','ask','answer','get_status','stop','list_sessions','get_history','delete_session','screenshot']),
+  result:new Set(['ok','done','question','stopped','error','running','idle'])};
+function mcpStat(input){
+  const safe={};
+  for(const [key,words] of Object.entries(mcpWords))if(words.has(input[key]))safe[key]=input[key];
+  return safe;
+}
 const turnOutcomes=new Set(['completed','stopped','error','steered','ignored']);
 function voiceTurn({ordinal,phase,elapsedMs,afterSpeechMs,outcome}){
   if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>1_000_000||
@@ -161,6 +170,7 @@ export class Diagnostics{
         ...(stage==='desktop-stream'?streamStat(input):{}),
         ...(stage==='live'?liveStat(input):{}),
         ...(stage==='provider-check'?checkStat(input):{}),
+        ...(stage==='mcp'?mcpStat(input):{}),
         ...((stage==='desktop-helper'||stage==='speech-out')&&Number.isSafeInteger(input.startMs)&&input.startMs>=0&&input.startMs<=120_000?{startMs:input.startMs}:{}),
         ...(codes.has(code)?{code}:{}),
         ...(typeof retryable==='boolean'?{retryable}:{}),

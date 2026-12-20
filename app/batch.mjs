@@ -179,7 +179,16 @@ export const takeoverText={
 // without it (spawn fallback, tests, demo without the seam) the batch runs unwatched.
 const watchFor=o=>typeof o.windows.watchUser==='function'&&Promise.resolve(o.windows.watchUser({signal:o.signal})).then(v=>v===true,()=>false);
 // A whole batch, or (o.source, #18) a step source such as stepFeed whose steps were already checked one by one. With a source the watch is armed when the first step is ready.
-export async function runBatch(o){
+// The whole batch holds the shared desktop lock when the adapter has one (Windows.exclusive): batches of different chats never overlap.
+// The pointer restore runs inside the same lock, so it ends before another chat's batch may set the agent pointer.
+export function runBatch(o){
+  if(typeof o.windows.exclusive!=='function')return batch(o);
+  return o.windows.exclusive(async()=>{
+    try{return await batch(o);}
+    finally{await Promise.resolve(o.windows.restoreCursor?.()).catch(()=>{});}
+  },{signal:o.signal});
+}
+async function batch(o){
   let watching=false,armed=false;
   try{
     if(o.source)return await runSteps({...o,arm:async()=>{armed=true;return watching=await watchFor(o)}});

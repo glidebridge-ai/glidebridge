@@ -98,3 +98,17 @@ test('ignored voice turns are counted by outcome only, never with text',t=>{
   assert.equal(JSON.parse(s.trim()).outcome,'ignored')
   assert.doesNotMatch(s,/private|not-for-me/)
 })
+test('MCP rows keep fixed words only, never a key, address, session id or text',t=>{
+  const root=mkdtempSync(join(tmpdir(),'glide-diagnostics-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const d=new Diagnostics({dir:root})
+  d.record({stage:'mcp',phase:'call',tool:'ask',result:'done',text:'private job',key:'gb_secretkey'})
+  d.record({stage:'mcp',phase:'denied',reason:'auth',address:'192.168.1.9',session:'3f1c2b9e-0000-4000-8000-000000000000'})
+  d.record({stage:'mcp',phase:'gb_secretkey',reason:'C:\\Users\\private',tool:'rm -rf',result:{}})
+  d.record({stage:'mcp',phase:'call',tool:'get_status',result:'idle'})
+  d.record({stage:'mcp',phase:'cancel'})
+  const s=readFileSync(d.path,'utf8'),lines=s.trim().split('\n').map(l=>JSON.parse(l))
+  assert.deepEqual(lines.map(({at,...rest})=>rest),[{stage:'mcp',phase:'call',tool:'ask',result:'done'},{stage:'mcp',phase:'denied',reason:'auth'},{stage:'mcp'},
+    {stage:'mcp',phase:'call',tool:'get_status',result:'idle'},{stage:'mcp',phase:'cancel'}])
+  assert.doesNotMatch(s,/private|secret|192\.168|3f1c2b9e|rm -rf/)
+})

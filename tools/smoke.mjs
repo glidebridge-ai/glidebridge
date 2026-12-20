@@ -167,8 +167,8 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await until(()=>run('document.getElementById("allowCapture").checked&&!document.getElementById("allowCapture").disabled'),'toggle shows the saved value');
   await queryClick('#allowCapture');
   await until(()=>agent.state.allowCapture===false&&!('allowCapture' in JSON.parse(readFileSync(agent.settingsPath,'utf8'))),'screenshots of Glidebridge blocked again');
-  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.getAttribute("aria-selected")+t.tabIndex).join()'),'true0,false-1,false-1,false-1,false-1,false-1');
-  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.textContent).join("|")'),'General|Use models for|Models & servers|Voice|Desktop|Privacy & diagnostics');
+  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.getAttribute("aria-selected")+t.tabIndex).join()'),'true0,false-1,false-1,false-1,false-1,false-1,false-1');
+  assert.equal(await run('[...document.querySelectorAll("#settingsNav [role=tab]")].map(t=>t.textContent).join("|")'),'General|Use models for|Models & servers|Voice|Desktop|MCP server|Privacy & diagnostics');
   await screen('prefs-general');
   await run('(()=>{const k=document.querySelector("#stopHotkey");k.value="F9";k.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(()=>agent.state.stopHotkey.effective==='F9','configured stop shortcut');
@@ -522,6 +522,68 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   await queryClick('#screenGlow');
   await until(()=>agent.state.screenGlow===true&&!('screenGlow' in JSON.parse(readFileSync(agent.settingsPath,'utf8'))),'border on again');
   await screen('prefs-desktop');
+  // MCP server (Preferences → MCP server): off by default. Port, key and On apply on change; a real MCP client lists the models and runs
+  // one job on the demo, which is a normal chat named "mcp: …" and does not open; then the chat is deleted and the server is turned off.
+  await tab('mcp');
+  assert.equal(await sections(),'sec-mcp');
+  const mcpStatus=()=>run('document.getElementById("mcpStatus").textContent');
+  assert.equal(await run('(()=>{const $=id=>document.getElementById(id);return [$("mcpOn").checked,$("mcpHost").value,$("mcpPort").value,$("mcpMaxJobs").value,$("mcpModel").value,$("mcpCopyKey").disabled,$("mcpNetworkWarning").hidden].join()})()'),'false,127.0.0.1,7777,2,,true,true');
+  assert.equal(await mcpStatus(),'Off. Make a key first.');
+  assert.equal(existsSync(join(dir,'mcp.json')),false,'nothing is saved before a change');
+  const {createServer:netServer}=await import('node:net');
+  const freePort=await new Promise((resolve,reject)=>{const s=netServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const {port}=s.address();s.close(()=>resolve(port));});});
+  const setPort=v=>run('(()=>{const p=document.getElementById("mcpPort");p.value='+JSON.stringify(String(v))+';p.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await setPort(80);
+  await until(()=>run('document.getElementById("mcpSaveStatus").textContent.includes("1024 to 65535")'),'a bad port is not saved');
+  await setPort(freePort);
+  await until(()=>agent.state.mcp.port===freePort&&run('document.getElementById("mcpSaveStatus").textContent==="Saved."'),'port saved');
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'mcp.json'),'utf8')),{enabled:false,host:'127.0.0.1',port:freePort,maxJobs:2,defaultModel:null});
+  await click('mcpNewKey');
+  await until(()=>agent.state.mcp.hasKey&&run('!document.getElementById("mcpCopyKey").disabled&&document.getElementById("mcpKeyConfirm").hidden'),'first key made without a question');
+  await click('mcpNewKey');
+  await until(()=>run('!document.getElementById("mcpKeyConfirm").hidden&&document.activeElement.id==="mcpKeyCancel"'),'a second key asks first');
+  await click('mcpKeyCancel');
+  await until(()=>run('document.getElementById("mcpKeyConfirm").hidden'),'cancel keeps the key');
+  await queryClick('#mcpOn');
+  const mcpURL='http://127.0.0.1:'+freePort+'/mcp';
+  await until(async()=>agent.state.mcp.running&&(await mcpStatus())==='Running at '+mcpURL+' · 0 jobs running','server running');
+  assert.equal(JSON.stringify(agent.snapshot()).includes('gb_'),false,'the key never goes to the page');
+  const {clipboard:board}=await import('electron'),boardBefore=board.readText();
+  let mcpKeyText='';
+  try{
+    await click('mcpCopyKey');
+    await until(()=>board.readText().startsWith('gb_'),'key copied');
+    mcpKeyText=board.readText();
+    await run('(()=>{const c=document.getElementById("mcpClient");c.value="vscode";c.dispatchEvent(new Event("change",{bubbles:true}));})()');
+    await click('mcpCopyConfig');
+    await until(()=>board.readText().includes('"type": "http"'),'app setup copied');
+    const setup=JSON.parse(board.readText()).servers.glidebridge;
+    assert.deepEqual(setup,{type:'http',url:mcpURL,headers:{Authorization:'Bearer '+mcpKeyText}});
+  }finally{board.writeText(boardBefore);}
+  await screen('prefs-mcp');
+  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+  const {StreamableHTTPClientTransport}=await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const mcpClient=new Client({name:'glidebridge-smoke',version:'1.0.0'});
+  await mcpClient.connect(new StreamableHTTPClientTransport(new URL(mcpURL),{requestInit:{headers:{Authorization:'Bearer '+mcpKeyText}}}));
+  try{
+    const listed=(await mcpClient.callTool({name:'list_models',arguments:{}})).structuredContent.models;
+    assert.ok(listed.some(m=>m.id==='demo-vision'&&m.default),'the chat model is the default');
+    const openChat=agent.state.sessionId;
+    const job=(await mcpClient.callTool({name:'ask',arguments:{text:'Summarize the sample notes'}})).structuredContent;
+    assert.equal(job.status,'done');assert.match(job.reply,/offline demo/);
+    assert.equal(agent.state.sessionId,openChat,'the open chat stays open');
+    await until(()=>agent.state.sessions.some(e=>e.id===job.session_id&&/^mcp: /.test(e.label)),'the job is a chat named mcp: …');
+    assert.equal(agent.messages.some(m=>m.text==='Summarize the sample notes'),false,'the window chat did not get the job');
+    // The busy dot of a chat with an MCP job (drawn from state.mcp.busy; set here for a moment, then put back).
+    assert.equal(await run('(()=>{const keep=state.mcp;state.mcp={...keep,busy:['+JSON.stringify(job.session_id)+']};sessionSignature="";renderSessions();const dot=document.querySelector(\'#sessionList [data-session-id='+JSON.stringify(job.session_id)+'] .mcpBusy\');const r=dot?dot.getAttribute("aria-label"):null;state.mcp=keep;sessionSignature="";renderSessions();return r+","+document.querySelectorAll("#sessionList .mcpBusy").length})()'),'MCP job running,0');
+    assert.equal((await mcpClient.callTool({name:'delete_session',arguments:{session_id:job.session_id}})).structuredContent.deleted,true);
+    await until(()=>!agent.state.sessions.some(e=>e.id===job.session_id),'the MCP chat is deleted');
+  }finally{await mcpClient.close();}
+  assert.match(readFileSync(join(dir,'diagnostics.jsonl'),'utf8'),/"stage":"mcp"[^\n]*"tool":"ask"/);
+  assert.doesNotMatch(readFileSync(join(dir,'diagnostics.jsonl'),'utf8'),new RegExp(mcpKeyText.slice(3,20).replace(/[-]/g,'\\-')+'|Summarize the sample'));
+  await queryClick('#mcpOn');
+  await until(async()=>!agent.state.mcp.running&&(await mcpStatus())==='Off','server off');
+  assert.equal(JSON.parse(readFileSync(join(dir,'mcp.json'),'utf8')).enabled,false);
   await tab('privacy');
   assert.equal(await sections(),'sec-privacy');
   await click('openLog');

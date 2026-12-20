@@ -192,10 +192,11 @@ test('every desktop request names the overlay handles (resident helper and one-s
 
 test('main: overlays are wired to state, the preference, quit and the desktop guards; no new requests for other pages',()=>{
   const main=source('app/main.mjs');
-  assert.match(main,/if\(event\.type==='state'\)updateGlow\(next\);/);
-  assert.match(main,/glow\.set\(glowMode\(a\.state,!!a\.main\),a\.state\.screenGlow!==false\)/);
+  assert.match(main,/if\(event\.type==='state'\)updateGlow\(\);/);
+  // The window chat, or an MCP background chat while it acts; the preference is the window's.
+  assert.match(main,/const a=hub\?\.assistants\(\)\.find\(b=>b\.state\.acting\)\?\?assistant;\n\s*glow\.set\(glowMode\(a\.state,!!a\.main\),assistant\.state\.screenGlow!==false\)/);
   assert.match(main,/case 'setScreenGlow':return assistant\.setScreenGlow\(p\.on\);/);
-  assert.match(main,/new Windows\(\{nativeDir,cursorMarker,host:desktopHost,overlays:glowHandles\}\)/);
+  assert.match(main,/new Windows\(\{nativeDir,cursorMarker,host:desktopHost,overlays:glowHandles,lock:desktopLock\}\)/);
   assert.match(main,/new Windows\(\{nativeDir,overlays:glowHandles\}\)/,'the device check probe too');
   assert.match(main,/secure:o=>secureWindow\(o,true\),real:!smoke&&overlaySupported\(process\.platform,release\(\)\)/);
   assert.match(main,/quitting=true;stop\(\{restore:false\}\);\n\s*glow\?\.close\(\);/);

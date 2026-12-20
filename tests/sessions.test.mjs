@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,existsSync,rmSync,symlinkSync,renameSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,writeFileSync,existsSync,rmSync,symlinkSync,renameSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
@@ -125,4 +125,41 @@ test('accepted typed and voice messages persist a title before the first provide
     assert.equal(titleAtRequest,voice?'Summarize my plans':'List Canadian provinces');
     assert.equal(s.recoverTitle(id),false);
   }
+});
+test('MCP sessions: created without opening, named once, removed with crash recovery',t=>{
+  const root=setup(t),s=new SessionStore({root}),open=s.activeId;
+  const auto=s.create('mcp: New session',{activate:false,titleOrigin:'mcp-auto'});
+  const named=s.create('mcp: Report',{activate:false,titleOrigin:'mcp'});
+  assert.equal(s.activeId,open);assert.ok(existsSync(auto)&&existsSync(named));
+  const id=auto.split(/[\\/]/).at(-1),other=named.split(/[\\/]/).at(-1);
+  assert.equal(s.rootOf(id),auto);
+  assert.throws(()=>s.create('x',{titleOrigin:'other'}));
+  assert.equal(s.nameMcp(other,'Summarize the notes'),false,'a client title stays');
+  assert.equal(s.nameFromFirstMessage(id,'Summarize the notes'),false,'an MCP session is not named like a window chat');
+  assert.equal(s.nameMcp(id,'Hi, could you summarize these notes?'),true);
+  assert.equal(s.entries.find(e=>e.id===id).label,'mcp: Summarize these notes');
+  assert.equal(s.nameMcp(id,'Something else'),false,'named once');
+  assert.throws(()=>s.remove(open),/cannot be deleted/);
+  put(join(named,'history'),'20260101.json');
+  s.remove(other);
+  assert.ok(!existsSync(named));assert.ok(!s.entries.some(e=>e.id===other));
+  assert.ok(!readdirSync(s.dir).some(n=>n.startsWith('.removed-')),'no trash folder is left');
+  assert.deepEqual(new SessionStore({root}).entries.map(e=>e.id),s.entries.map(e=>e.id));
+  // A crash after the rename, before the index was saved: the chat is still listed and gets its folder back.
+  renameSync(auto,join(s.dir,'.removed-'+id));
+  const back=new SessionStore({root});
+  assert.ok(existsSync(auto));assert.ok(back.entries.some(e=>e.id===id));
+  // A crash after the index was saved: the trash folder of a chat that is not listed is deleted at the next start.
+  const stray=join(s.dir,'.removed-'+other);
+  put(join(stray,'history'),'20260101.json');
+  new SessionStore({root});
+  assert.ok(!existsSync(stray));
+  // An index from an earlier version with a removal journal: the next start finishes the removal.
+  writeFileSync(s.index,JSON.stringify({activeId:s.activeId,entries:s.entries,pending:'remove',removing:id}));
+  const resumed=new SessionStore({root});
+  assert.ok(!existsSync(auto));assert.ok(!resumed.entries.some(e=>e.id===id));assert.equal(resumed.activeId,open);
+  // A removal journal for the open chat is never accepted.
+  writeFileSync(s.index,JSON.stringify({activeId:open,entries:resumed.entries,pending:'remove',removing:open}));
+  assert.throws(()=>new SessionStore({root}));
+  assert.ok(existsSync(join(s.dir,open)));
 });

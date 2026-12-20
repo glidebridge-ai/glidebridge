@@ -202,8 +202,12 @@ function createObserver({assistant,view,signal,worker,model,wantInitial,live=fal
   };
 }
 export class Assistant {
-  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,onAllowCapture=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout,whisperModels=null}) {
+  constructor({root,settingsPath=join(root,'preferences.json'),provider,windows,emit,voice=null,stt=null,speechOut=null,attachments=null,usageLedger=null,sessionId=null,diagnostics=null,traceStatus=null,trace=null,mediaStore=null,onFirstMessage=()=>{},onVoiceStop=null,onAllowCapture=null,live=null,speaker=null,demo=false,clock=()=>performance.now(),askTimer=askTimeout,whisperModels=null,persistPrefs=true}) {
     this.onVoiceStop=onVoiceStop;this.onAllowCapture=onAllowCapture;
+    // MCP background chats (app/mcp-sessions.mjs) never write preferences.json, so they cannot change the user's choices.
+    this.persistPrefs=persistPrefs;
+    // MCP: extra event listeners (progress) and the waiters of runRemote; both in memory only.
+    this.listeners=new Set();this.turnWaiters=new Set();
     // Phase 3 On this PC models (app/whisper-models.mjs ModelStore, shared by all chats): gives the verified large-v3-turbo path, or null.
     this.whisperModels=whisperModels;
     // #19 Live mode: the provider factory (app/live.mjs createLive) and the speaker adapter; the running LiveSession is this.live.
@@ -253,7 +257,8 @@ export class Assistant {
         }
       }
     }};
-    this.windows=windows;this.emit=emit;this.voice=voice;this.attachments=attachments;this.queue=[];this.voiceControl=null;this.screenEpoch=0;this.toolStatus=null;
+    this.windows=windows;this.voice=voice;
+    this.emit=event=>{emit(event);for(const listen of this.listeners)try{listen(event);}catch{/* a listener never breaks the chat */}};this.attachments=attachments;this.queue=[];this.voiceControl=null;this.screenEpoch=0;this.toolStatus=null;
     this.history=new History(join(root,'history'));this.mediaStore=mediaStore;
     this.voiceViewEpoch=0;this.voiceArm=null;this.voiceOrdinal=0;
     try{this.pruneMedia();}catch(err){this.logError('app-error',err);}
@@ -377,7 +382,9 @@ export class Assistant {
     catch(err){this.logError('desktop-batch',err);}
   }
   persist(){
-    const {model,threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state;
+    if(!this.persistPrefs)return;
+    // windowModel: the window took over a chat while its MCP job runs on another model (adoptFrom); that model is never saved.
+    const {threshold,fps,skillsFolder,voiceLanguage,reasoning}=this.state,model=this.windowModel??this.state.model;
     const speech=Object.keys(this.speechTuning).length?this.speechTuning:undefined,livePrefs=this.state.livePrefs;
     atomic(this.settingsPath,{model,threshold,fps,skillsFolder,voiceLanguage,reasoning:Object.keys(reasoning).length?reasoning:undefined,speechTuning:speech,spokenReplies:this.state.spokenReplies||undefined,streamSteps:this.state.streamSteps||undefined,allowCapture:this.state.allowCapture||undefined,screenGlow:this.state.screenGlow===false?false:undefined,requestTrace:this.state.requestTrace||undefined,sttProvider:this.state.sttProvider===WHISPER_ID?undefined:this.state.sttProvider,
       live:livePrefs.provider||livePrefs.echo!=='speakers'||livePrefs.limitMin!==10?livePrefs:undefined,
@@ -1020,7 +1027,8 @@ export class Assistant {
     if(waiting)this.record(this.history,event('system','Stop discarded '+waiting+' queued steering message(s). They were not executed.'));
     if(!quiet)this.note(stoppedMessage);else this.push();
   }
-  send(value,{voice=false,dictated=false,clicked=false,via,skills=[],voiceDecodeMs,voiceAfterSpeechMs}={}) {
+  // attach:false (MCP runRemote) never takes the user's draft attachments.
+  send(value,{voice=false,dictated=false,clicked=false,via,skills=[],voiceDecodeMs,voiceAfterSpeechMs,attach=true}={}) {
     requireThat(!this.live,'Live voice is on. Turn it off to type a message.');
     const submittedAt=this.clock();
     const spokenAt=voice?submittedAt:null;
@@ -1033,7 +1041,7 @@ export class Assistant {
     requireThat(this.queue.length<6,'Six steering messages are already queued.');
     this.stopSpeaking(); // A new message (spoken, clicked or typed) cuts a spoken reply at once.
     const previous=this.main;
-    const selected=voice?null:this.attachments?.prepare(this.model);
+    const selected=voice||!attach?null:this.attachments?.prepare(this.model);
     // Do not accept more pending media than the next single request can include.
     const pendingImages=this.queue.reduce((n,item)=>n+item.files.filter(f=>f.kind==='image').length,0);
     const count=pendingImages+(selected?.files.filter(f=>f.kind==='image').length??0);
@@ -1091,7 +1099,7 @@ export class Assistant {
       this.draft=null;this.toolStatus=null;
       if (!control.signal.aborted) {
         timing.finish('error');
-        const msg=errorText(err);this.note(msg,'error',errorDetails(err));
+        const msg=errorText(err);this.note(msg,'error',errorDetails(err));job.error=msg;
         try{this.record(this.history,event('system',msg));}catch{/* Preserve the original disk error. */}
       }else if(job.steered&&!hard.signal.aborted) {
         this.record(this.history,event('system','The preceding turn ended at a safe boundary for a newer user message. Its unstarted steps did not run. Inspect completed results and do not replay them; then act on what the user wants now, including earlier requests the newer message did not cancel.'));
@@ -1101,8 +1109,64 @@ export class Assistant {
       if(last.spokenAt!=null)this.recordVoiceTurn(last,'turn-end',timing.snapshot().elapsedMs,{outcome:timing.status});
       this.main=null;this.draft=null;this.toolStatus=null;this.state.desktop=false;this.state.acting=false;
       if(this.queue.length)this.start();
-      else this.push();
+      else{this.backToWindowModel();this.push();this.endWait(hard.signal.aborted?{status:'stopped'}:job.error?{status:'error',error:job.error}:{status:'done'});}
     });
+  }
+  // MCP (app/mcp-sessions.mjs): send one message like the window does (a busy chat is steered), then wait until the
+  // turn ends or asks the user a chat question. An aborted signal (client cancel) is Stop for this chat.
+  runRemote(text,{signal}={}){
+    signal?.throwIfAborted();
+    const mark=this.messages.at(-1)?.id;
+    this.send(text,{attach:false});
+    return this.waitRemote({mark,signal});
+  }
+  // The answer to the open chat question: option indexes (like a click) or text (like a typed answer).
+  answerRemote({text,choices},{signal}={}){
+    signal?.throwIfAborted();
+    requireThat(this.asking?.resolve,'No question is waiting for an answer in this session.');
+    const mark=this.messages.at(-1)?.id;
+    if(choices!==undefined)this.answerAsk({id:this.asking.id,choices});
+    else this.send(text,{attach:false});
+    return this.waitRemote({mark,signal});
+  }
+  waitRemote({mark,signal}={}){
+    return new Promise(resolve=>{
+      const abort=()=>this.stop();
+      const done=outcome=>{
+        this.turnWaiters.delete(done);signal?.removeEventListener('abort',abort);
+        resolve(this.remoteResult(outcome,mark));
+      };
+      this.turnWaiters.add(done);
+      signal?.addEventListener('abort',abort,{once:true});
+      if(this.asking?.resolve)done({status:'question'});
+      else if(!this.main&&!this.queue.length)done({status:'done'});
+    });
+  }
+  endWait(outcome){for(const done of [...this.turnWaiters])done(outcome);}
+  // The result of a remote wait: the open question, or the last visible reply after `mark` (the newest message before the call).
+  remoteResult({status,error},mark){
+    if(status==='question'){const {id,question,options,multi}=this.state.ask;return {status,question:{id,question,options,multi}};}
+    const from=this.messages.findIndex(m=>m.id===mark);
+    const reply=this.messages.slice(from+1).findLast(m=>m.role==='assistant'&&!m.ignored)?.text??'';
+    return {status,reply,...(error?{error}:{})};
+  }
+  // The window opens a chat whose MCP Assistant is still alive (main.mjs transition): take the window's saved choices,
+  // so a later persist never writes older ones back, and save from now on. A busy chat keeps its MCP model until the
+  // turn ends (backToWindowModel); until then preferences.json keeps the window's model (windowModel).
+  adoptFrom(other){
+    for(const key of ['reasoning','fps','threshold','voiceLanguage','skillsFolder','spokenReplies','streamSteps','allowCapture','screenGlow','requestTrace','sttProvider','livePrefs','picker'])
+      this.state[key]=structuredClone(other.state[key]);
+    this.speechTuning=other.speechTuning;
+    if(!this.main){this.state.model=other.state.model;this.windowModel=null;}
+    else this.windowModel=other.state.model;
+    this.persistPrefs=true;this.refreshLive();
+  }
+  backToWindowModel(){
+    const m=this.windowModel;
+    if(!m)return;
+    this.windowModel=null;
+    if(m!==this.state.model&&this.state.models.some(x=>x.id===m))this.setModel(m,false);
+    this.ensureOnModel();
   }
   dispatch(name,args,cwd,messageId) {
     // Workers use only models that are on (Use this model).
@@ -1152,6 +1216,8 @@ export class Assistant {
     this.state.ask=open?{id:open.id,question:safeText(open.question),options:open.options.map(o=>safeText(o)),multi:open.multi,
       ...(open.expiresAt?{expiresAt:open.expiresAt}:{})}:null;
     this.push();
+    // A chat question (it waits for its answer) ends a remote wait with status question.
+    if(open?.resolve)this.endWait({status:'question'});
   }
   ask({question,options,multi},{signal,handsFree=false,spoken=null}){
     signal.throwIfAborted();

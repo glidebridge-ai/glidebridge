@@ -224,3 +224,19 @@ test('actual vendored HTTP client: synthetic SSE accepts only completed calls, s
   events[0]={type:'response.output_item.done',item:{...c,status:'in_progress'}};
   await assert.rejects(streamResponse('offline-test',opts,new AbortController().signal),/incomplete or unexpected function call/);
 });
+test('a background (MCP) Assistant never writes preferences; after the window adopts it, it saves the window\'s choices',async()=>{
+  const dir=temp(),settingsPath=join(dir,'preferences.json'),fake=demoAdapter();
+  const windowChat=new Assistant({root:join(dir,'a'),settingsPath,provider:fake.provider,windows:fake.windows,emit:()=>{}});
+  await windowChat.connect();windowChat.settings({threshold:7000,fps:1});
+  const before=readFileSync(settingsPath,'utf8');
+  const background=new Assistant({root:join(dir,'b'),settingsPath,provider:fake.provider,windows:fake.windows,emit:()=>{},persistPrefs:false});
+  await background.connect();
+  background.setModel('demo-text');background.settings({threshold:9000,fps:2});
+  assert.equal(readFileSync(settingsPath,'utf8'),before);
+  const r=await background.runRemote('hello');
+  assert.equal(r.status,'done');assert.match(r.reply,/offline demo/);
+  background.adoptFrom(windowChat);
+  assert.equal(background.state.threshold,7000);assert.equal(background.state.model,windowChat.state.model);
+  background.settings({threshold:7000,fps:0.5});
+  assert.equal(JSON.parse(readFileSync(settingsPath,'utf8')).fps,0.5);
+});
