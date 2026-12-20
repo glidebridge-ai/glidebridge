@@ -2,7 +2,7 @@
 
 What changed in each Glidebridge version, newest first. Each version has one section: `## <version> — <YYYY-MM-DD or Unreleased>`. The release build reads the section of the version in `package.json` (`tools/release-notes.py`) and puts it in the draft GitHub Release, together with the notes of the previous release.
 
-## 0.5.0 — Unreleased
+## 0.5.0 — 2026-12-20
 
 **MCP server**
 - New: other AI apps can give jobs to Glidebridge. Glidebridge is now also an MCP server. MCP (Model Context Protocol) is a standard way for AI apps to use tools. Claude Code, VS Code (GitHub Copilot) or any other MCP client can ask Glidebridge to do a task on this PC. Glidebridge's own agent does the work with your chat model, PowerShell and the desktop tools, with the usual checks, and sends the result back.
@@ -27,6 +27,9 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 **Diagnostics and docs**
 - The diagnostics log has a new `mcp` row: server start and stop, refused requests with a short reason, a cancel from the app, and each tool call with its tool name and result type. It never has the key, an address, a session ID or job text.
 - The README, the guides and the project instructions describe the MCP server. The README has a new section **Control Glidebridge from other AI apps (MCP)**.
+
+**License**
+- The Glidebridge code is now under the MIT License (new `LICENSE` file, also in the installed app and the source ZIP). OpenAI's Sign in with ChatGPT DevKit in `vendor/siwc` keeps its own noncommercial license. The installer still includes it, so the installed app is still for noncommercial use only. The README explains this in a new **License** section.
 
 **Build**
 - New dependencies: `@modelcontextprotocol/sdk` (the official MCP SDK) and `zod`.

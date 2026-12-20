@@ -4,7 +4,7 @@
 
 An independent Windows alternative to OpenAI Skydive. Talk or type to work with files, fill a form, or ask about your screen. Sign in with ChatGPT on an eligible plan. No API key is needed. You can also add your own model server, an API key, a speech-to-text model or Live voice (all optional).
 
-**0.4.0 development preview · Windows 11 x64 · Noncommercial only**
+**0.5.0 development preview · Windows 11 x64 · MIT code, noncommercial ChatGPT DevKit inside**
 
 Not an OpenAI product or a port of Skydive. Windows hardware and account testing is still required.
 
@@ -27,7 +27,7 @@ Glidebridge is made for real work on a Windows PC, with the models you choose. H
 | Offline demo | Yes (**Glidebridge Offline Demo**) | No | Yes (Demo model) |
 | Privacy and local data | Chats, files and logs stay on your PC. The request trace is off by default. Keys and images are encrypted by Windows. | Chats are kept in your OpenAI account | Keys in the macOS Keychain |
 | Platform | Windows 11 x64 | Windows, macOS, web, mobile | macOS 14+ on Apple silicon; Windows and Linux in preview |
-| License | Source available, noncommercial use only | Proprietary | MIT |
+| License | MIT. The bundled ChatGPT sign-in DevKit (`vendor/siwc`) is noncommercial only | Proprietary | MIT |
 
 Comparison as of December 2026; freefall 0.2.0. freefall is stronger on macOS and has an MIT license, an MCP server and Guide and Background modes.
 
@@ -157,7 +157,7 @@ Then ask your app, for example: "Ask Glidebridge to open Notepad and write a sho
 - **Does it watch my screen?** No. It takes a screenshot only for a desktop task you asked for, and once for your first Hands-free request. There is no video or continuous capture.
 - **Why is Glidebridge black in my screenshots or screen sharing?** Windows hides it from screen capture by default. To allow it, turn on **Preferences → General → Allow screenshots of Glidebridge**. Then the screenshots Glidebridge sends to the model can also show its own window.
 - **Can it undo a mistake?** No. There is no rollback.
-- **Can I use it at work or for a product?** No. The bundled DevKit is for noncommercial use only.
+- **Can I use it at work or for a product?** The Glidebridge code is MIT, so you can use it for any purpose. The installer also includes OpenAI's Sign in with ChatGPT DevKit (`vendor/siwc`), which is for noncommercial use only. So the installed app, as built today, is for personal, noncommercial use. See [License](#license).
 
 ## Add models
 
@@ -328,5 +328,13 @@ npm start       # live mode; close the demo first
 ```
 
 Voice needs the Whisper payload, which is not in Git: run `py -3 tools/restore-whisper.py` after installing a release, or fetch the pinned files with `tools/windows-inputs.py` (see [Windows CI](docs/CI.md)). Details in [Build](docs/BOOTSTRAP.md).
+
+## License
+
+The Glidebridge code is under the [MIT License](LICENSE). These folders keep their own licenses:
+
+- `vendor/siwc` (OpenAI's Sign in with ChatGPT DevKit, with our marked changes): [noncommercial use only](vendor/siwc/LICENSE). The installer and release ZIPs include it, so a build may be used only for a noncommercial purpose.
+- `vendor/mermaid`: [its license](vendor/mermaid/LICENSE).
+- `native/whisper`: the `LICENSE-*.txt` files in that folder.
 
 [Guide and upgrades](docs/GUIDE.md) · [Model types](docs/MODELS.md) · [Examples](docs/WORKFLOWS.md) · [Build](docs/BOOTSTRAP.md) · [Windows checks](docs/BENCHMARK.md) · [Tests and CI](docs/TESTING.md) · [Release notes](docs/RELEASE_NOTES.md)

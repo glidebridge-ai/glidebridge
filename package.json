@@ -2,7 +2,8 @@
   "name": "glidebridge",
   "productName": "Glidebridge",
   "description": "A private, chat-first desktop assistant for Windows",
-  "version": "0.4.0",
+  "version": "0.5.0",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "main": "app/main.mjs",
@@ -59,6 +60,10 @@
       {
         "from": "README.md",
         "to": "README.md"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE"
       },
       {
         "from": "docs",

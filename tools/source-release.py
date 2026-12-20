@@ -9,7 +9,7 @@ version=json.loads((root/'package.json').read_text(encoding='utf-8'))['version']
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
 lock=json.loads((root/'package-lock.json').read_text(encoding='utf-8'))
 assert lock['version']==lock['packages']['']['version']==version
-fixed=['.gitignore','.github/workflows/windows.yml','README.md','package.json','package-lock.json',
+fixed=['.gitignore','.github/workflows/windows.yml','LICENSE','README.md','package.json','package-lock.json',
        'ui/glidebridge.ico','ui/glide.svg','ui/mark.svg','vendor/siwc/LICENSE',
        'vendor/siwc/THIRD_PARTY_NOTICES.md','vendor/siwc/package.json',
        'vendor/siwc/docs/dependency-inventory.json','vendor/mermaid/mermaid.min.js',
