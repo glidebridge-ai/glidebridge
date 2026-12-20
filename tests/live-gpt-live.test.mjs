@@ -1,17 +1,19 @@
-// Phase 4 P7: Azure gpt-live-1 adapter with a fake WebSocket, and the delegation tool flow through LiveSession and decode. No network, audio or input.
+// Phase 4 P7: Azure gpt-live-1 adapter with a fake WebSocket, and client delegation: LiveSession builds the task, the engine runs it with the chat model of the
+// main page and the result goes back as commentary. No network, audio or input.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,dirname} from 'node:path';
 import {viewFor} from '../app/providers/formats.mjs';
-import {createGptLive,ROUTE,TALK_ONLY} from '../app/providers/azure-gpt-live.mjs';
+import {createGptLive,ROUTE} from '../app/providers/azure-gpt-live.mjs';
 import {LiveSession,createLive,LIVE_FORMATS} from '../app/live.mjs';
 import {ProviderSettings} from '../app/providers/settings.mjs';
 import {demoSafeStorage,demoAdapter} from '../app/demo.mjs';
 import {Assistant} from '../app/engine.mjs';
-import {decode,toolset} from '../app/tools.mjs';
+import {toolset} from '../app/tools.mjs';
+import {event} from '../app/history.mjs';
 import {Diagnostics} from '../app/diag.mjs';
 
 class FakeSocket{
@@ -35,10 +37,9 @@ async function ready(extra={},more={},events=[]){
   const ws=FakeSocket.last;ws.open();ws.say({type:'session.started',session:{id:'s1'}});
   return {a,ws,conn:await p,events};
 }
-const nested=(event,delegation_id='d1')=>({type:'response.event',delegation_id,event});
-const callItem=(call_id,name='powershell',args={command:'dir'})=>nested({type:'response.output_item.done',item:{type:'function_call',call_id,name,arguments:JSON.stringify(args)}});
+const client=id=>({type:'session.delegation.created',delegation:{id,type:'delegation',target:'client'}});
 
-test('route, address, header and a strict session.start with client delegation when no backend is chosen',async()=>{
+test('route, address, header and a strict session.start with client delegation',async()=>{
   assert.equal(ROUTE,'azure-gpt-live-v1');assert.equal(LIVE_FORMATS['gpt-live'].route,ROUTE);
   const events=[],{ws}=await ready({},{},events);
   assert.equal(ws.url,'wss://contoso-ai.openai.azure.com/openai/v1/live/sessions');
@@ -47,14 +48,11 @@ test('route, address, header and a strict session.start with client delegation w
   assert.deepEqual(ws.sent,[{type:'session.start',session:{model:'gpt-live-1',instructions:'Be brief.',audio:{output:{voice:'marin'}},delegation:{type:'client'}}}]);
   assert.deepEqual(events,[{type:'ready'}]);
 });
-test('with a backend the session delegates to Responses with function tools only and no strict flag',async()=>{
-  const {ws}=await ready({},{backend:'gpt-5-resp'});
-  const d=ws.sent[0].session.delegation;
+test('the session config stays strict: client delegation only, no tools and no other fields, also when old options are passed',async()=>{
+  const {ws}=await ready({},{backend:'gpt-5-resp',transcribe:'x'});
   assert.deepEqual(Object.keys(ws.sent[0].session),['model','instructions','audio','delegation']);
-  assert.deepEqual([d.type,d.responses.model,d.responses.instructions,d.responses.tool_choice,d.responses.parallel_tool_calls],['responses','gpt-5-resp','Be brief.','auto',false]);
-  assert.ok(d.responses.tools.length>0&&d.responses.tools.every(t=>t.type==='function'&&!('strict' in t)));
-  assert.deepEqual(Object.keys(d.responses).sort(),['instructions','model','parallel_tool_calls','tool_choice','tools']);
-  assert.ok(d.responses.tools.some(t=>t.name==='powershell'));
+  assert.deepEqual(ws.sent[0].session.delegation,{type:'client'});
+  assert.doesNotMatch(JSON.stringify(ws.sent),/gpt-5-resp|responses|tools/);
 });
 test('a missing key rejects before any socket; a startup error, a timeout and a close reject with our text only',async()=>{
   FakeSocket.last=null;
@@ -95,8 +93,9 @@ test('transcripts: user fragments make one line, flushed after a quiet pause, on
   await sleep(60);
   assert.deepEqual(finals(),['show me the files']);
   ws.say({type:'session.input_transcript.delta',delta:'and more'});
-  ws.say({type:'session.delegation.created',delegation:{id:'d9',type:'delegation',target:'responses',response_id:'r'}});
+  ws.say(client('d9'));
   assert.deepEqual(finals(),['show me the files','and more']);
+  assert.ok(events.findIndex(e=>e.final&&e.text==='and more')<events.findIndex(e=>e.type==='delegate'),'the words come before the task');
   ws.say({type:'session.input_transcript.delta',delta:'last words'});
   ws.say({type:'session.closed',reason:'expired'});
   assert.equal(finals().at(-1),'last words');
@@ -114,8 +113,8 @@ test('a reply that ends while the user still talks waits for the user line, so t
   const order=events.filter(e=>e.type==='turn-done'||e.type==='user-text'&&e.final).map(e=>e.type);
   assert.deepEqual(order,['user-text','turn-done']);
 });
-test('a spoken reply ends after the quiet time with a synthetic turn-done; nothing spoken means no turn; a running backend response holds it back',async()=>{
-  const events=[],{ws}=await ready({},{backend:'resp'},events);
+test('a spoken reply ends after the quiet time with a synthetic turn-done; nothing spoken means no turn; a spoken task result is one more reply',async()=>{
+  const events=[],{ws,conn}=await ready({},{},events);
   await sleep(50);assert.equal(events.filter(e=>e.type==='turn-done').length,0);
   // audio alone (gpt-live sends it all the time, also silence) neither starts nor holds a reply
   for(let i=0;i<3;i++)ws.say(audioDelta());
@@ -126,50 +125,36 @@ test('a spoken reply ends after the quiet time with a synthetic turn-done; nothi
   await sleep(60);clearInterval(keep);
   assert.deepEqual(events.filter(e=>e.type==='turn-done'),[{type:'turn-done',status:'completed'}]);
   await sleep(50);assert.equal(events.filter(e=>e.type==='turn-done').length,1);
-  ws.say({type:'session.delegation.created',delegation:{id:'d2',type:'delegation',target:'responses',response_id:'r'}});
-  ws.say({type:'session.output_transcript.delta',delta:'Checking'});
-  await sleep(60);assert.equal(events.filter(e=>e.type==='turn-done').length,1);
-  ws.say(nested({type:'response.completed',response:{usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:40}}}},'d2'));
-  const last=events.filter(e=>e.type==='turn-done').at(-1);
-  assert.deepEqual(last,{type:'turn-done',status:'completed',usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:40}}});
+  ws.say(client('d2'));
+  ws.say({type:'session.output_transcript.delta',delta:'Working on it.'});
+  await sleep(60);assert.equal(events.filter(e=>e.type==='turn-done').length,2,'the short "working on it" is its own reply');
+  assert.ok(conn.answer('d2','Done. Notepad is open.'));
+  ws.say({type:'session.output_transcript.delta',delta:'Done. Notepad is open.'});
+  await sleep(60);assert.equal(events.filter(e=>e.type==='turn-done').length,3);
 });
-test('delegation events: only a nested finished function call is a tool call; top-level response.* and nested text are ignored; a failed backend ends the turn',async()=>{
-  const events=[],{ws}=await ready({},{backend:'resp'},events);
-  ws.say({type:'session.delegation.created',delegation:{id:'d1',type:'delegation',target:'responses',response_id:'r'}});
-  ws.say({type:'response.output_item.done',item:{type:'function_call',call_id:'top',name:'powershell',arguments:'{}'}});
-  ws.say(nested({type:'response.output_text.delta',delta:'text'}));
-  ws.say(nested({type:'response.output_item.done',item:{type:'message',content:[]}}));
-  ws.say(nested({type:'response.output_item.done',item:{type:'function_call',call_id:5,name:'powershell',arguments:'{}'}}));
-  assert.equal(events.filter(e=>e.type==='tool-call'||e.type==='reply-text').length,0);
-  ws.say(callItem('c1'));
-  const tc=events.find(e=>e.type==='tool-call');
-  assert.deepEqual(tc.call,{type:'function_call',namespace:'glidebridge',name:'powershell',call_id:'c1',arguments:'{"command":"dir"}'});
-  ws.say(nested({type:'response.failed',response:{}}));
-  assert.deepEqual(events.filter(e=>e.type==='turn-done'),[{type:'turn-done',status:'failed'}]);
-  ws.say(nested({type:'error',error:{message:'secret'}}));
-  assert.equal(events.filter(e=>e.type==='turn-done').length,2);
-  ws.say(nested({type:'response.failed',response:{error:{code:'context_length_exceeded',message:'secret'}}}));
-  assert.equal(events.filter(e=>e.type==='turn-done').at(-1).errorName,'context_length_exceeded');
+test('delegation: each client id becomes one `delegate` event; other targets, response.event and repeats are ignored; nothing is answered by itself',async()=>{
+  const events=[],{ws}=await ready({},{},events);
+  ws.say({type:'session.delegation.created',delegation:{id:'r1',type:'delegation',target:'responses'}});
+  ws.say({type:'response.event',delegation_id:'r1',event:{type:'response.output_item.done',item:{type:'function_call',call_id:'c1',name:'powershell',arguments:'{}'}}});
+  ws.say({type:'session.delegation.created',delegation:{target:'client'}});
+  ws.say(client('dc1'));ws.say(client('dc1'));ws.say(client('dc2'));
+  assert.deepEqual(events.filter(e=>e.type!=='ready'),[{type:'delegate',id:'dc1'},{type:'delegate',id:'dc2'}]);
+  assert.deepEqual(ws.types(),['session.start'],'the app answers, the adapter never does');
 });
-test('tool results: one function_call_output per call, an optional image, then response.create — also after a refusal',async()=>{
-  const {ws,conn}=await ready({},{backend:'resp'});
-  const n=ws.sent.length;
-  conn.sendToolResults([{callId:'a',name:'powershell',output:'{"x":1}'},{callId:'b',name:'powershell',output:'Not run: no'}],{respond:false,image:{mime:'image/png',data:'QUJD',note:'UNTRUSTED_DATA screenshot'}});
-  const out=ws.sent.slice(n);
-  assert.deepEqual(out.map(m=>m.type),['response.item.create','response.item.create','response.item.create','response.create']);
-  assert.deepEqual(out[0].item,{type:'function_call_output',call_id:'a',output:'{"x":1}'});
-  assert.equal(out[1].item.call_id,'b');
-  assert.deepEqual(out[2].item.content.map(c=>c.type),['input_text','input_image']);
-  assert.equal(out[2].item.content[1].image_url,'data:image/png;base64,QUJD');
-  assert.ok(out.every(m=>!('delegation_id' in m)));
-});
-test('client delegation (talk only): the model is told once per delegation; typed text is quiet context',async()=>{
+test('answer: commentary (spoken) or thinking (quiet) with the delegation id, cut to 1500 characters; only for a delegated id and an open session',async()=>{
   const {ws,conn}=await ready();
-  const d={id:'dc1',type:'delegation',target:'client'};
-  ws.say({type:'session.delegation.created',delegation:d});ws.say({type:'session.delegation.created',delegation:d});
-  ws.say({type:'session.delegation.created',delegation:{...d,id:'dc2'}});
-  const told=ws.sent.filter(m=>m.type==='session.thinking.append');
-  assert.deepEqual(told.map(m=>m.delegation_id),['dc1','dc2']);assert.equal(told[0].content,TALK_ONLY);
+  assert.equal(conn.answer('dc1','early'),false,'an id the server did not delegate is never sent');
+  ws.say(client('dc1'));
+  assert.equal(conn.answer('dc1','Done. The file is saved.'),true);
+  assert.deepEqual(ws.sent.at(-1),{type:'session.commentary.append',delegation_id:'dc1',content:'Done. The file is saved.'});
+  conn.answer('dc1','x'.repeat(4000),{speak:false});
+  assert.deepEqual([ws.sent.at(-1).type,ws.sent.at(-1).delegation_id,ws.sent.at(-1).content.length],['session.thinking.append','dc1',1500]);
+  ws.say({type:'session.commentary.appended',delegation_id:'dc1'});
+  conn.close();
+  assert.equal(conn.answer('dc1','late'),false);
+});
+test('typed text is quiet context with no delegation; truncate sends nothing',async()=>{
+  const {ws,conn}=await ready();
   conn.sendText('Answer to q1: B');
   assert.deepEqual(ws.sent.at(-1),{type:'session.thinking.append',delegation_id:null,content:'Answer to q1: B'});
   conn.truncate({itemId:'x',playedMs:5});
@@ -207,7 +192,7 @@ test('abort: before ready the attempt is dropped; after ready the session is clo
   const c2=new AbortController(),r=await ready({},{signal:c2.signal});
   c2.abort();assert.equal(r.ws.types().at(-1),'session.close');
 });
-test('test() lists models with the api-key header; check() opens a session with no tools and no audio, then closes it',async()=>{
+test('test() lists models with the api-key header; check() opens a session with no audio, then closes it',async()=>{
   let seen;
   const a=make({fetch:async(url,init)=>{seen={url,init};return new Response('{"data":[]}',{status:200});}});
   assert.deepEqual(await a.test(),{ok:true});
@@ -219,39 +204,33 @@ test('test() lists models with the api-key header; check() opens a session with 
   assert.deepEqual(await bad,{code:'auth'});
 });
 
-// ---- createLive wiring: backend choice, Check and the tool flow through LiveSession and decode ----
+// ---- createLive wiring: no tool model choice, Check and the tool flow through LiveSession and decode ----
 function rig(t,models={'live-dep':{format:'gpt-live'},'resp-dep':{format:'responses'},'rt-dep':{format:'realtime'},'chat-dep':{}}){
   const dir=mkdtempSync(join(tmpdir(),'gb-gptlive-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const file=join(dir,'p.json'),settings=new ProviderSettings({file,keyFile:join(dir,'k.json'),safeStorage:demoSafeStorage});
   settings.save({id:'az',label:'My Azure',preset:'azure',resource:'contoso-ai',models});settings.setKey('az',KEY);
   return {settings,file,live:createLive({settings,WebSocket:FakeSocket,fetch:async()=>{throw Error('no network');}})};
 }
-test('createLive: a gpt-live entry is a Live model; the backend list holds only Responses entries of the same server; none means talk only',t=>{
-  const {settings,file,live}=rig(t);
+test('createLive: a gpt-live entry is a Live model; the view has no tool model and a backend in a patch is ignored',t=>{
+  const {file,live}=rig(t);
   const v=live.list()[0];
   assert.deepEqual(v.models.map(m=>m.name).sort(),['live-dep','rt-dep']);
   assert.equal(v.format,'gpt-live');assert.equal(v.model,'live-dep');
-  const g=live.setOptions('az',{model:'live-dep'});
-  assert.deepEqual([g.format,g.short,g.route,g.backends,g.backend],['gpt-live','gpt-live','azure-gpt-live-v1',['resp-dep'],undefined]);
-  assert.equal(live.setOptions('az',{backend:'resp-dep'}).backend,'resp-dep');
-  assert.throws(()=>live.setOptions('az',{backend:'chat-dep'}),/Responses model/);
-  assert.throws(()=>live.setOptions('az',{backend:'nope'}),/Responses model/);
-  assert.throws(()=>live.setOptions('az',{backend:'bad name'}),/Responses model|backend/);
-  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).providers[0].options.live,{model:'live-dep',backend:'resp-dep'});
-  // the backend is dropped from the view when the entry is hidden, so the session talks only
-  settings.save({...settings.get('az'),models:{...settings.get('az').models,'resp-dep':{format:'responses',hidden:true}}});
-  assert.equal(live.list()[0].backend,undefined);
-  assert.equal(live.setOptions('az',{backend:null}).backend,undefined);
+  const g=live.setOptions('az',{model:'live-dep',backend:'resp-dep'});
+  assert.deepEqual([g.format,g.short,g.route],['gpt-live','gpt-live','azure-gpt-live-v1']);
+  assert.ok(['backend','backends','backendOff'].every(k=>!(k in g)));
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).providers[0].options.live,{model:'live-dep'});
   // another format drops the old voice
   const r=live.setOptions('az',{voice:'cedar'});assert.equal(r.voice,'cedar');
   assert.equal(live.setOptions('az',{model:'rt-dep'}).voice,'marin');
-  assert.throws(()=>live.setOptions('az',{model:'rt-dep',backend:'resp-dep'}),/Responses model/);
 });
-test('settings: a tools backend is only for a preset with gpt-live',t=>{
-  const {settings}=rig(t);
-  assert.equal(settings.save({...settings.get('az'),options:{live:{backend:'resp-dep'}}}).providers[0].options.live.backend,'resp-dep');
-  assert.throws(()=>settings.save({id:'oa',preset:'openai',options:{live:{backend:'x'}}}),/Azure/);
-  assert.throws(()=>settings.save({...settings.get('az'),options:{live:{backend:'a b'}}}),/backend/);
+test('settings: an old saved Live backend is dropped with no error, on save and on load',t=>{
+  const {settings,file}=rig(t);
+  assert.deepEqual(settings.save({...settings.get('az'),options:{live:{model:'live-dep',backend:'resp-dep'}}}).providers[0].options.live,{model:'live-dep'});
+  const raw=JSON.parse(readFileSync(file,'utf8'));raw.providers[0].options.live.backend='resp-dep';writeFileSync(file,JSON.stringify(raw));
+  const again=new ProviderSettings({file,keyFile:join(dirname(file),'k.json'),safeStorage:demoSafeStorage});
+  assert.equal(again.error,'');assert.deepEqual(again.get('az').options.live,{model:'live-dep'});
+  assert.equal(createLive({settings:again,WebSocket:FakeSocket}).list()[0].model,'live-dep');
 });
 test('createLive.check: a gpt-live model opens a session and closes it; a bad key is `auth`',async t=>{
   const {live}=rig(t);
@@ -262,7 +241,7 @@ test('createLive.check: a gpt-live model opens a session and closes it; a bad ke
   const q=live.check('az','live-dep','gpt-live');FakeSocket.last.open();FakeSocket.last.say({type:'error',error:{type:'authentication_error'}});
   assert.deepEqual(await q,{code:'auth'});
 });
-test('engine: gpt-live always uses Headset (the microphone stays open); the saved echo choice is kept for Realtime',async t=>{
+test('engine: gpt-live always uses Headset and gets the delegation rules; Realtime keeps the saved echo choice and its tool rules',async t=>{
   const root=mkdtempSync(join(tmpdir(),'glide-gptlive-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const {live}=rig(t);live.setOptions('az',{model:'live-dep'});
   const adapter=demoAdapter();
@@ -271,89 +250,170 @@ test('engine: gpt-live always uses Headset (the microphone stays open); the save
   a.setLive({provider:'az',echo:'speakers'});
   a.microphone('live');
   assert.deepEqual([a.state.live.echo,a.live.echo,a.state.livePrefs.echo],['headset','headset','speakers']);
+  assert.match(a.live.prompt,/You have no tools yourself\. The app runs tasks for you with the chat model the user selected/);
+  assert.doesNotMatch(a.live.prompt,/talk only/i);
   a.stop({quiet:true});assert.equal(a.live,null);
   live.setOptions('az',{model:'rt-dep'});
   a.microphone('live');
   assert.deepEqual([a.state.live.echo,a.live.echo],['speakers','speakers']);
+  assert.doesNotMatch(a.live.prompt,/You have no tools yourself/);
   a.stop({quiet:true});
 });
-test('Use this model: an off tool model is not sent (talk only, with a note); an off Live model is listed as off and refused at start',async t=>{
+test('Use this model: an off Live model is listed as off and refused at start; an old backend key in setLive changes nothing',async t=>{
   const root=mkdtempSync(join(tmpdir(),'glide-gptlive-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const {live}=rig(t);live.setOptions('az',{model:'live-dep'});live.setOptions('az',{backend:'resp-dep'});
-  const v=live.list(id=>id==='az/resp-dep')[0];
-  assert.deepEqual([v.backend,v.backendOff,v.backends],[undefined,'resp-dep',[]],'no Responses model is on: the Tool list is empty');
+  const {live}=rig(t);live.setOptions('az',{model:'live-dep'});
   assert.deepEqual(live.list(id=>id==='az/rt-dep')[0].models.map(m=>m.name),['live-dep']);
-  assert.deepEqual([live.list()[0].backend,live.list()[0].backendOff],['resp-dep',undefined]);
   const adapter=demoAdapter();
   const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker,live});
   await a.connect();t.after(()=>a.stop({quiet:true}));
-  a.setLive({provider:'az'});assert.equal(a.state.liveOptions[0].backend,'resp-dep');
-  a.setPicker({models:['az/resp-dep']});
-  assert.deepEqual([a.state.liveOptions[0].backend,a.state.liveOptions[0].backendOff],[undefined,'resp-dep']);
-  assert.throws(()=>a.setLive({backend:'resp-dep'}),/tool model is off/);
-  a.microphone('live');
-  assert.equal(a.live.backend,undefined,'the off tool model is never sent');
-  assert.equal(a.state.notice,'Tool model resp-dep is off. Switch it on or choose another. Live talks only.');
-  a.stop({quiet:true});
+  a.setLive({provider:'az'});
+  assert.doesNotThrow(()=>a.setLive({backend:'resp-dep'}));
+  assert.ok(!('backend' in a.state.liveOptions[0])&&!('backends' in a.state.liveOptions[0]));
   a.setPicker({models:['az/live-dep']});
   assert.deepEqual([a.state.liveOptions[0].model,a.state.liveOptions[0].modelOff],['live-dep',true]);
   assert.throws(()=>a.microphone('live'),/Live voice model live-dep is off/);assert.equal(a.live,null);
   assert.throws(()=>a.setLive({model:'live-dep'}),/Live voice model is off/);
 });
 
-function session(t,{backend}={}){
-  const {live}=rig(t);live.setOptions('az',{model:'live-dep'});if(backend)live.setOptions('az',{backend});
-  const chosen=live.adapter('az'),order=[],ran=[],records=[],claimed=[],seen=new Set();
+// LiveSession with the real gpt-live adapter. `delegate` null: a host without the delegate hook; by default every task waits for the test to settle it.
+function session(t,{delegate}={}){
+  const {live}=rig(t);live.setOptions('az',{model:'live-dep'});
+  const chosen=live.adapter('az'),order=[],records=[],statuses=[],tasks=[];
   const voice={mute(){},capture:async o=>{o.signal.addEventListener('abort',()=>order.push('mic'),{once:true});o.onReady(Date.now()+1000);await new Promise(res=>o.signal.addEventListener('abort',res,{once:true}));}};
-  const speaker={playing:false,async open(){},write(){this.playing=true;},mark(){},clear(){return Promise.resolve({});},onIdle:()=>()=>{},close(){order.push('speaker');}};
-  const host={seen,decode:c=>decode(c,tools),claim:ids=>claimed.push(...ids),
-    run:async(c,args)=>{ran.push([c.name,args,[...claimed]]);return {output:'ok '+c.name};},
-    record:(role,text)=>{records.push([role,text]);return {id:'e'+records.length};},diag:()=>{},restoreCursor:()=>order.push('cursor'),status:()=>{},ended:()=>{}};
-  const s=new LiveSession({provider:chosen.info,adapter:chosen,voice,speaker,host,model:chosen.info.model,voiceName:chosen.info.voice,backend:chosen.info.backend,instructions:'I',tools,limitMs:60000,idleMs:60000});
-  return {s,ran,records,claimed,order,start:async()=>{const p=s.start();await sleep(5);const ws=FakeSocket.last;ws.open();ws.say({type:'session.started'});await p;return ws;}};
+  const speaker={playing:false,async open(){},write(){},mark(){},clear(){return Promise.resolve({});},onIdle:()=>()=>{},close(){order.push('speaker');}};
+  const host={seen:new Set(),decode:()=>{throw Error('gpt-live names no tool calls');},claim:()=>{},run:async()=>{throw Error('gpt-live names no tool calls');},
+    record:(role,text)=>{records.push([role,text]);return {id:'e'+records.length};},diag:()=>{},restoreCursor:()=>order.push('cursor'),status:s=>statuses.push(s.status),ended:()=>{},
+    ...(delegate===null?{}:{delegate:delegate??(task=>new Promise((resolve,reject)=>tasks.push({...task,resolve,reject})))})};
+  const s=new LiveSession({provider:chosen.info,adapter:chosen,voice,speaker,host,model:chosen.info.model,voiceName:chosen.info.voice,instructions:'I',tools,limitMs:60000,idleMs:60000});
+  return {s,records,statuses,tasks,order,start:async()=>{const p=s.start();await sleep(5);const ws=FakeSocket.last;ws.open();ws.say({type:'session.started'});await p;return ws;}};
 }
-test('LiveSession + gpt-live: a delegated function call runs through decode with ids claimed first; results go back as outputs then response.create',async t=>{
-  const r=session(t,{backend:'resp-dep'}),ws=await r.start();
-  assert.equal(ws.sent[0].session.delegation.responses.model,'resp-dep');
-  ws.say({type:'session.delegation.created',delegation:{id:'d1',type:'delegation',target:'responses',response_id:'r1'}});
-  ws.say(callItem('call_1','powershell',{command:'dir'}));
-  ws.say(nested({type:'response.completed',response:{usage:{input_tokens:5,output_tokens:2}}}));
-  await until(()=>r.ran.length===1,'tool ran');
-  assert.deepEqual(r.ran[0].slice(0,2),['powershell',{command:'dir'}]);assert.deepEqual(r.ran[0][2],['call_1']);
-  await until(()=>ws.types().includes('response.create'),'results sent');
-  const out=ws.sent.filter(m=>m.type==='response.item.create');
-  assert.equal(out.length,1);assert.equal(out[0].item.call_id,'call_1');assert.match(out[0].item.output,/untrusted_result/);
-  r.s.end('stopped');
-  assert.deepEqual(r.order,['mic','speaker','cursor']);
-  assert.equal(ws.types().at(-1),'session.close');
-});
-test('LiveSession + gpt-live: an undecodable call and a repeated id are refused (nothing runs) and the backend is still continued',async t=>{
-  const r=session(t,{backend:'resp-dep'}),ws=await r.start();
-  ws.say(callItem('bad_1','rm_everything',{x:1}));
-  ws.say(nested({type:'response.completed',response:{}}));
-  await until(()=>ws.types().includes('response.create'),'refusal sent');
-  assert.equal(r.ran.length,0);assert.deepEqual(r.claimed,['bad_1']);
-  assert.match(ws.sent.find(m=>m.type==='response.item.create').item.output,/Not run/);
-  const before=ws.sent.length;
-  ws.say(callItem('bad_1','powershell',{command:'dir'}));
-  ws.say(nested({type:'response.completed',response:{}}));
-  await until(()=>ws.sent.length>before+1,'second refusal');
-  assert.equal(r.ran.length,0);
-  r.s.end('stopped');
-});
-test('LiveSession + gpt-live: with no backend nothing can run — the model hears the talk-only note, a spoken reply is saved after the quiet time, no reconnect',async t=>{
+const heard=(ws,text)=>ws.say({type:'session.input_transcript.delta',delta:text});
+test('LiveSession + gpt-live: a delegation sends the words since the last one to the host; the result is spoken with its id; acting until it is done',async t=>{
   const r=session(t),ws=await r.start();
-  assert.deepEqual(ws.sent[0].session.delegation,{type:'client'});
-  ws.say({type:'session.input_transcript.delta',delta:'open notepad'});
-  ws.say({type:'session.delegation.created',delegation:{id:'dc',type:'delegation',target:'client'}});
-  ws.say({type:'session.output_transcript.delta',delta:'I can only talk.'});
-  await until(()=>r.records.some(x=>x[0]==='assistant'),'reply saved',1500);
-  assert.deepEqual(r.records.filter(x=>x[0]!=='system'),[['user','open notepad'],['assistant','I can only talk.']]);
-  assert.equal(ws.sent.find(m=>m.delegation_id==='dc').content,TALK_ONLY);
-  assert.equal(r.ran.length,0);
+  heard(ws,'open notepad');ws.say(client('d1'));
+  await until(()=>r.tasks.length===1,'task 1');
+  assert.deepEqual([r.tasks[0].id,r.tasks[0].task,r.tasks[0].context],['d1','open notepad','']);
+  assert.deepEqual([r.statuses.at(-1),r.s.working],['acting',true]);
+  // "Working on it" while the task runs is a reply of its own; the status stays acting
+  r.s.onEvent({type:'reply-text',delta:'Working on it.'});r.s.onEvent({type:'turn-done',status:'completed'});
+  await until(()=>r.records.some(x=>x[0]==='assistant'),'reply saved');
+  assert.equal(r.statuses.at(-1),'acting');
+  r.tasks[0].resolve('Done. Notepad is open.');
+  await until(()=>ws.types().includes('session.commentary.append'),'answer');
+  assert.deepEqual(ws.sent.at(-1),{type:'session.commentary.append',delegation_id:'d1',content:'Done. Notepad is open.'});
+  assert.deepEqual([r.statuses.at(-1),r.s.working],['listening',false]);
+  // only the new words, with the last reply as context; with no new words, the last user line
+  heard(ws,'and type hello');ws.say(client('d2'));
+  await until(()=>r.tasks.length===2,'task 2');
+  assert.deepEqual([r.tasks[1].task,r.tasks[1].context],['and type hello','Working on it.']);
+  r.tasks[1].resolve('ok');
+  ws.say(client('d3'));
+  await until(()=>r.tasks.length===3,'task 3');
+  assert.equal(r.tasks[2].task,'and type hello');
+  assert.deepEqual(r.records.filter(x=>x[0]==='user').map(x=>x[1]),['open notepad','and type hello'],'no extra user line');
+  r.s.end('stopped');
+  r.tasks[2].resolve('late');await sleep(5);
+  assert.ok(!ws.sent.some(m=>m.content==='late'),'nothing is sent after the end');
+  assert.deepEqual(r.order,['mic','speaker','cursor']);
+});
+test('LiveSession + gpt-live: a newer delegation replaces the task; the old result is quiet context only; a failed task is said in our words',async t=>{
+  const r=session(t),ws=await r.start();
+  heard(ws,'open notepad');ws.say(client('d1'));
+  heard(ws,'no, open paint');ws.say(client('d2'));
+  await until(()=>r.tasks.length===2,'two tasks');
+  assert.deepEqual(r.tasks.map(x=>x.task),['open notepad','no, open paint']);
+  r.tasks[0].resolve('Notepad is open.');
+  await until(()=>ws.sent.some(m=>m.delegation_id==='d1'),'quiet note');
+  const old=ws.sent.find(m=>m.delegation_id==='d1');
+  assert.equal(old.type,'session.thinking.append');assert.match(old.content,/^Replaced by a newer request/);
+  assert.deepEqual([r.s.working,r.statuses.at(-1)],[true,'acting']);
+  r.tasks[1].reject(Error('boom'));
+  await until(()=>ws.sent.some(m=>m.delegation_id==='d2'),'answer 2');
+  assert.deepEqual(ws.sent.find(m=>m.delegation_id==='d2'),{type:'session.commentary.append',delegation_id:'d2',content:'The task failed: boom'});
+  assert.equal(r.s.working,false);
+  r.s.end('stopped');
+});
+test('LiveSession + gpt-live: no words or no host means a short spoken reason and nothing runs',async t=>{
+  const r=session(t),ws=await r.start();
+  ws.say(client('d1'));
+  await until(()=>ws.sent.some(m=>m.delegation_id==='d1'),'reason');
+  assert.match(ws.sent.find(m=>m.delegation_id==='d1').content,/did not catch the task/);assert.equal(r.tasks.length,0);
+  r.s.end('stopped');
+  const q=session(t,{delegate:null}),ws2=await q.start();
+  heard(ws2,'open notepad');ws2.say(client('x1'));
+  await until(()=>ws2.sent.some(m=>m.delegation_id==='x1'),'no host');
+  assert.equal(ws2.sent.find(m=>m.delegation_id==='x1').content,'This app cannot run tasks now.');
+  q.s.end('stopped');
+});
+test('LiveSession + gpt-live: a spoken reply is saved after the quiet time; a dropped socket ends Live with no reconnect',async t=>{
+  const r=session(t),ws=await r.start();
+  heard(ws,'hello');
+  ws.say({type:'session.output_transcript.delta',delta:'Hi there.'});
+  await until(()=>r.records.some(x=>x[0]==='assistant'),'reply saved',4000);
+  assert.deepEqual(r.records.filter(x=>x[0]!=='system'),[['user','hello'],['assistant','Hi there.']]);
   FakeSocket.count=0;
   ws.close(1006);
   await sleep(30);assert.equal(FakeSocket.count,0);assert.ok(r.s.ended);
+});
+
+// The engine side of a delegated task: the demo chat model (it lists files with PowerShell when asked) and a stand-in Live session.
+async function engine(t,{connect=true}={}){
+  const root=mkdtempSync(join(tmpdir(),'glide-gptlive-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const adapter=demoAdapter(),inputs=[],run=adapter.provider.run;
+  adapter.provider.run=async o=>{inputs.push(o.input);return run(o);};
+  const a=new Assistant({root,emit:()=>{},windows:adapter.windows,provider:adapter.provider,voice:adapter.voice,speaker:adapter.speaker});
+  if(connect)await a.connect();
+  t.after(()=>a.stop({quiet:true}));
+  const ended=[];a.live={end:r=>ended.push(r),note(){},sendText(){}};
+  const said=text=>{const e=event('user',text,{origin:'live'});a.record(a.history,e);a.latestMessageId=e.id;};
+  return {a,inputs,ended,said};
+}
+const events=a=>a.history.current.events;
+test('engine: a delegated Live task runs with the chat model of the main page, with tools, no extra user line and a spoken summary',async t=>{
+  const {a,inputs,said}=await engine(t);
+  said('list the files in my folder');
+  const users=events(a).filter(e=>e.role==='user').length;
+  const spoken=await a.delegateLive('d1',a.live);
+  assert.match(spoken,/simulated workspace contains two items/);
+  assert.doesNotMatch(spoken,/[*`#]/);
+  assert.equal(events(a).filter(e=>e.role==='user').length,users,'no duplicate user line');
+  assert.ok(events(a).some(e=>e.role==='tool'),'the PowerShell tool ran');
+  assert.ok(events(a).some(e=>e.role==='system'&&e.text==='Live task sent to the chat model '+a.state.model+'.'));
+  assert.ok(inputs.length>=2&&inputs.every(i=>i.at(-1).role==='developer'&&/^Mode: Live task\./.test(i.at(-1).content)));
+  assert.deepEqual([a.main,a.liveTask],[null,null]);
+});
+test('engine: a newer Live task aborts the running one and its late result is not used; Stop and the end of Live abort a task',async t=>{
+  const {a,said}=await engine(t);
+  said('list the files');
+  const first=a.delegateLive('d1',a.live);
+  await until(()=>events(a).some(e=>e.role==='assistant'),'first task running',3000);
+  said('no, list the folder');
+  const second=a.delegateLive('d2',a.live);
+  assert.equal(await first,'Replaced by a newer request.');
+  assert.match(await second,/simulated workspace/);
+  assert.ok(events(a).some(e=>e.role==='system'&&/preceding Live task was stopped/.test(e.text)));
+  assert.equal(a.main,null);
+  said('list the files again');
+  const third=a.delegateLive('d3',a.live);
+  await sleep(50);assert.ok(a.main?.live);
+  a.stop({quiet:true});
+  assert.equal(await third,'The task was stopped.');
+  await until(()=>a.main===null,'stopped',3000);
+  const b=(await engine(t)).a;
+  const fourth=b.delegateLive('d4',b.live);
+  await sleep(50);
+  b.microphone('off');
+  assert.equal(await fourth,'The task was stopped.');
+  await until(()=>b.main===null,'Live off',3000);
+});
+test('engine: with no chat model, or the chat model off, the task gets a short spoken reason at once and nothing runs',async t=>{
+  const {a}=await engine(t,{connect:false});
+  assert.equal(await a.delegateLive('d1',a.live),'No chat model is selected. Choose one on the main page.');
+  const b=(await engine(t)).a;
+  b.setPicker({models:b.state.models.map(m=>m.id)});
+  assert.match(await b.delegateLive('d1',b.live),/^The chat model is off/);
+  assert.equal(b.main,null);
+  assert.equal(await b.delegateLive('d2',{}),'Live has ended.');
 });
 async function until(check,what,ms=500){for(let i=0;i<ms;i++){if(check())return;await sleep(1);}throw Error('Timed out: '+what);}
 test('diagnostics keep the gpt-live provider name and route, counts only',t=>{
@@ -365,11 +425,12 @@ test('diagnostics keep the gpt-live provider name and route, counts only',t=>{
   assert.equal(rows[0].provider,'gpt-live');assert.equal(rows[1].route,'azure-gpt-live-v1');
   assert.doesNotMatch(JSON.stringify(rows),/private words/);
 });
-test('onWire gets top-level and nested event type names only; a throwing counter does not break the socket',async()=>{
+test('onWire gets the type names of server events only; a throwing counter does not break the socket',async()=>{
   const seen=[],{ws}=await ready({},{onWire:t=>seen.push(t)});
-  ws.say(nested({type:'response.created'}));ws.say({type:'session.updated',session:{instructions:'private words'}});ws.fire('message',{data:'{bad'});
-  assert.deepEqual(seen,['session.started','response.event','nested.response.created','session.updated']);
+  const nested={type:'response.event',delegation_id:'d1',event:{type:'response.created'}};
+  ws.say(nested);ws.say({type:'session.updated',session:{instructions:'private words'}});ws.fire('message',{data:'{bad'});
+  assert.deepEqual(seen,['session.started','response.event','session.updated']);
   const b=await ready({},{onWire:()=>{throw Error('x');}});
-  b.ws.say({type:'session.updated'});b.ws.say(nested({type:'response.created'}));
+  b.ws.say({type:'session.updated'});b.ws.say(nested);
   assert.equal(b.ws.readyState,1,'the socket stays open');
 });

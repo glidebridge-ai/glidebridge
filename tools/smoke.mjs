@@ -374,8 +374,8 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   // Use models for (Phase 1): one page to choose a model per job. The moved controls keep their ids; the old places are gone.
   await tab('roles');
   assert.equal(await sections(),'sec-roles');
-  assert.equal(await run('JSON.stringify([["roleChat","roleChips","sttSelect","spokenReplies","liveModelSelect","liveVoice","liveTranscribe","liveBackend","liveEcho","liveLimit"].filter(id=>!document.querySelector("#sec-roles #"+id)),["liveProvider","chooseModel","modelSettings"].filter(id=>document.getElementById(id))])'),'[[],[]]');
-  assert.equal(await run('["sttSelect","liveModelSelect","liveBackend","liveEcho"].map(id=>document.querySelector("label[for="+id+"]").textContent).join("|")'),'Speech-to-text|Live voice model|Tool model|Microphone during replies');
+  assert.equal(await run('JSON.stringify([["roleChat","roleChips","sttSelect","spokenReplies","liveModelSelect","liveVoice","liveTranscribe","liveDelegateHelp","liveEcho","liveLimit"].filter(id=>!document.querySelector("#sec-roles #"+id)),["liveProvider","chooseModel","modelSettings","liveBackend"].filter(id=>document.getElementById(id))])'),'[[],[]]');
+  assert.equal(await run('["sttSelect","liveModelSelect","liveEcho"].map(id=>document.querySelector("label[for="+id+"]").textContent).join("|")'),'Speech-to-text|Live voice model|Microphone during replies');
   assert.equal(await run('[...document.querySelectorAll("#liveEcho option")].map(o=>o.textContent).join("|")'),'Muted while it speaks (speakers)|Always open (headset)');
   await until(()=>run('(()=>{const c=document.getElementById("roleChips").textContent;return c.includes("Chat: ready")&&c.includes("Speech-to-text: on this PC")&&c.includes("Live: ready")})()'),'status chips');
   await until(async()=>await run('JSON.stringify([...document.getElementById("roleChat").options].map(o=>o.value))')===JSON.stringify(agent.state.models.map(m=>m.id)),'the Chat list has the chat models only');
@@ -715,10 +715,9 @@ export async function verify(win,agent,dir,current=()=>agent,widget=()=>null,glo
   assert.equal(agent.liveFactory.list()[0].voice,'cedar');
   // gpt-live: the echo guard is fixed to Headset with a note, the saved choice is kept (the demo has no gpt-live server, so the format is set by hand for one draw).
   assert.equal(await run('(()=>{const q=s=>document.querySelector(s),o=state.liveOptions[0],f=o.format,saved=state.livePrefs?.echo==="headset"?"headset":"speakers";'+
-    'o.format="gpt-live";liveSignature="";renderLive();const r=[q("#liveEcho").value,q("#liveEcho").disabled,q("#liveEchoHelp").textContent];'+
-    'o.format=f;liveSignature="";renderLive();return JSON.stringify([...r,q("#liveEcho").value===saved,q("#liveEcho").disabled,q("#liveEchoHelp").textContent.startsWith("With speakers")]);})()'),
-    '["headset",true,"gpt-live listens while it talks, so the microphone stays open. Use headphones.",true,false,true]');
-  assert.equal(await run('document.querySelector("#liveBackendRow").hidden'),true);
+    'o.format="gpt-live";liveSignature="";renderLive();const r=[q("#liveEcho").value,q("#liveEcho").disabled,q("#liveEchoHelp").textContent,q("#liveDelegateHelp").hidden,q("#liveDelegateHelp").textContent];'+
+    'o.format=f;liveSignature="";renderLive();return JSON.stringify([...r,q("#liveEcho").value===saved,q("#liveEcho").disabled,q("#liveEchoHelp").textContent.startsWith("With speakers"),q("#liveDelegateHelp").hidden]);})()'),
+    '["headset",true,"gpt-live listens while it talks, so the microphone stays open. Use headphones.",false,"Tasks run with the chat model selected on the main page.",true,false,true,true]');
   await run('(()=>{const s=document.querySelector("#liveVoice");s.value="\\u0000other";s.dispatchEvent(new Event("change"));})()');
   await until(()=>run('!document.querySelector("#liveVoiceOther").hidden'),'Other voice box shown');
   await run('(()=>{const t=document.querySelector("#liveVoiceOther");t.value="bad voice!";t.dispatchEvent(new Event("change"));})()');

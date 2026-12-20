@@ -507,9 +507,9 @@ async function request(name,p={}) {
       return result;
     }
     case 'answerAsk':return assistant.answerAsk(p);
-    // The Live model, voice and tools backend are saved in the server settings, so they wait for a running list, add or Check.
+    // The Live model, voice and transcription model are saved in the server settings, so they wait for a running list, add or Check.
     case 'setLive':
-      if(providerBusy&&p&&(p.model!==undefined||p.voice!==undefined||p.backend!==undefined))throw Error('A server check or list is running. Wait for it, or press Stop check.');
+      if(providerBusy&&p&&(p.model!==undefined||p.voice!==undefined||p.transcribe!==undefined))throw Error('A server check or list is running. Wait for it, or press Stop check.');
       return assistant.setLive(p);
     case 'listSkills':return scanSkills();
     case 'selectSkill':

@@ -125,7 +125,7 @@ For chat models and realtime, Glidebridge uses `https://<resource>.openai.azure.
 
 You can also add one deployment from its URL (recipe 7). The older form `.../openai/deployments/<name>/chat/completions?api-version=...` is turned into the new `v1` address, and no `api-version` is needed.
 
-`gpt-live-1` talks and listens, but it cannot run our tools by itself. For tasks, pick a **Tool model** in the Live settings (recipe 9). It must be a **Responses** deployment on the same Azure server. With no tool model, Live only talks.
+`gpt-live-1` talks and listens, but it cannot run our tools by itself. When you ask for a task, it hands the task to Glidebridge, and the **chat model selected on the main page** does it (with the usual tools and checks). Then `gpt-live-1` says the result. There is nothing extra to set up.
 
 ### 5. OpenRouter or Groq
 
@@ -168,7 +168,7 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 1. Add an OpenAI, Google Gemini or Azure key (recipes 2 and 4). Gemini is **Google Gemini (Live)** with `https://generativelanguage.googleapis.com/v1beta`.
 2. **Preferences → Use models for → Voice – Live conversation**: choose the **Live voice model** (model and server in one list) and the **Voice**. The Live voice model list shows only Live models that you added and that are on (Gemini's `gemini-live-1` needs no row). To use another one, add it under **Models & servers** first, for example by URL `https://api.openai.com/v1/realtime?model=gpt-realtime-2.1`. The **Voice** list has **Other…** if yours is not there. Set **Microphone during replies** (**Muted while it speaks (speakers)** or **Always open (headset)**) and the **Time limit**.
 3. Voices for OpenAI and Azure: marin, cedar, alloy, ash, ballad, coral, echo, sage, shimmer, verse. Voices for Gemini: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. Gemini uses `gemini-live-1`. For OpenAI, add a Live model such as `gpt-realtime-2.1`; a key alone is not enough.
-4. For Azure `gpt-live-1`, choose the **Tool model** (a Responses model on the same server). Its tokens are charged as usual. With **None - talk only (no tools)**, Live only talks.
+4. For Azure `gpt-live-1`, tasks run with the chat model selected on the main page. Its tokens are charged as usual.
 5. For OpenAI Realtime (OpenAI, and Azure realtime deployments), choose the **Transcription model**. It writes what you say as text in the chat. The list has the speech-to-text models of the same server that are on (for example `gpt-4o-transcribe`, or your Azure transcription deployment), and **Whisper on this PC**. With a server model, the server writes your words. With **Whisper on this PC**, your words are written on this computer and nothing extra is sent. If you choose nothing, the first server model is used; with none, Whisper on this PC. To use a new server model, add it under **Models & servers** first.
 7. If the **Live** button is gray, a short line under the message box says why (for example the microphone is on). See [Model types](docs/MODELS.md) for more help.
 6. The line under the lists shows the model, the voice, the transcription model (OpenAI Realtime), how tools run, and where the audio goes. There is no voice preview, because it would cost money.
@@ -182,7 +182,7 @@ The format comes from the end of the address: `/chat/completions`, `/responses`,
 | **Check** | One tiny request per chosen model (Live: a session, no audio) | That server |
 | **Check address** (URL form) | Nothing | Nowhere |
 | Use Live | Microphone audio and screenshots | The Live provider |
-| Azure gpt-live with a backend | The tool turns | The Responses deployment on the same Azure server |
+| A task in Azure gpt-live Live | The task turn (your Live words, tool output, screenshots) | The server of the chat model selected on the main page |
 | Any of the above | Your key | Only in a request header to that server, never in the address |
 
 A server on this PC (`127.0.0.1`, `localhost`) stays on this PC. Another computer needs `https` and the "another computer" tick. Glidebridge never follows a redirect and never switches to another model by itself. When you change a server's address or key header, the saved key is **cleared** for safety, and you type it again.

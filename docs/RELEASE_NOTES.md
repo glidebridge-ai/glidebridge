@@ -28,6 +28,7 @@ What changed in each Glidebridge version, newest first. Each version has one sec
 - The speech-to-text help says that Live does not use it: Live sends your audio to the Live voice model.
 - Live **Transcription model** (OpenAI Realtime): the list has the speech-to-text models of the same server that are on, and **Whisper on this PC**. No fixed names and no **Other…** any more. With Whisper on this PC your words are written on this computer and nothing extra is sent; the reply waits a moment so your words come first in the chat.
 - gpt-live: your words stay on one line until you are quiet, replies end when the transcript is quiet, and the headset echo mode is always used.
+- gpt-live tasks run with the chat model selected on the main page: gpt-live hands the task to Glidebridge, the chat model does it with the usual tools and checks, and gpt-live says the result. One task runs at a time; a correction stops the older task. The **Tool model** setting is gone.
 - Optional spoken Hands-free replies with a Windows voice.
 - A microphone activation can last up to 20 minutes. Hands-free minimizes the main window.
 

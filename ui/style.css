@@ -611,7 +611,7 @@ button.inlineLink:not(:disabled):hover {background:none; color:var(--accent)}
 #voiceLanguageHelp,#voiceLanguageHint,#voiceCulture {font-size:12px}
 #voiceLanguageHint {color:var(--alert)}
 #spokenReplySettings,#liveSettings {margin-top:12px}
-#liveHelp,#liveEchoHelp,#liveModel,#liveStatus,#liveBackendHelp,#liveTranscribeHelp {font-size:12px}
+#liveHelp,#liveEchoHelp,#liveModel,#liveStatus,#liveDelegateHelp,#liveTranscribeHelp {font-size:12px}
 #spokenReplies {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}
 #spokenRepliesHelp {font-size:12px}
 #streamSteps,#screenGlow,#allowCapture,#traceOn {flex:none; width:16px; height:16px; margin:0; padding:0; accent-color:var(--accent)}

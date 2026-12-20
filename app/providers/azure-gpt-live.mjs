@@ -1,15 +1,14 @@
 // Azure gpt-live-1 over a WebSocket (#19 Live mode, Phase 4 P7): wire mapping only. The key goes only in the upgrade header (`api-key` for Azure), never in the address.
 // Everything outside (the socket class, the key reader, fetch) is injected, so tests never touch the network.
-// Tools: the live model cannot name a tool call itself, so with a `backend` (a Responses deployment on the same server) the session delegates to it and only
-// finished function calls from that backend reach Live. With no backend the session is talk only. Never retries and never reconnects. Our own error texts only.
-import {ProviderError,endpoint,errorName,keyHeaders,liveCheck,responsesUsage,send} from './common.mjs';
-import {toTools} from './openai-responses.mjs';
+// Tasks: the live model cannot name a tool call itself, so it delegates to the client (`delegation:{type:'client'}`, the only mode used). The app runs the task with
+// the chat model of the main page and returns a short result with `answer`. Never retries and never reconnects. Our own error texts only.
+import {ProviderError,endpoint,keyHeaders,liveCheck,send} from './common.mjs';
 import {failure} from './openai-realtime.mjs';
 import {toBase64Chunks,upsample16to24,upsampleState} from '../live-audio.mjs';
 
 export const ROUTE='azure-gpt-live-v1';
-const OPEN=1,MAX_OUTPUT=32000,MAX_NOTE=1500;
-export const TALK_ONLY='This app cannot run tasks in this mode.';
+// MAX_NOTE: commentary and thinking content is limited to 500 tokens; 1500 characters stays under it for plain English.
+const OPEN=1,MAX_NOTE=1500;
 const str=v=>typeof v==='string'&&v?v:undefined;
 
 // `quietMs`: time after the last output transcript delta that ends one spoken reply (the API has no end-of-reply event; 1.2 s is unverified). Output audio does not count:
@@ -22,17 +21,17 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
     return keyHeaders(config.headerStyle,key);
   };
   const address=()=>endpoint(config,'/live/sessions').replace(/^http/,'ws');
-  function connect({model,voice,instructions,tools=[],backend,signal,onEvent=()=>{},onWire=()=>{}}){
+  function connect({model,voice,instructions,signal,onEvent=()=>{},onWire=()=>{}}){
     return new Promise((resolve,reject)=>{
       let headers,ws,url;
       try{headers=auth();url=address();}catch(err){return reject(err);}
       if(signal?.aborted)return reject(new ProviderError('cancelled','The connection was cancelled.'));
       try{ws=new WebSocket(url,{headers});}
       catch(err){return reject(err instanceof ProviderError?err:new ProviderError('network_error','Could not reach '+label+'.',{retryable:true}));}
-      let ready=false,closedSent=false,closing=false,serverClosed=false,backendActive=false,spoke=false,heard='',quiet=null,heardTimer=null,closeTimer=null;
-      const answered=new Set(),up=upsampleState();
+      let ready=false,closedSent=false,closing=false,serverClosed=false,spoke=false,heard='',quiet=null,heardTimer=null,closeTimer=null;
+      const delegations=new Set(),up=upsampleState();
       const emit=e=>{if(closedSent)return;try{onEvent(e);}catch{/* the session must not break the socket loop */}};
-      // Debug counts: the type name of every server event, nested backend events as `nested.<type>` (no content).
+      // Debug counts: the type name of every server event (no content).
       const wire=type=>{try{onWire(type);}catch{/* counts must not break the socket loop */}};
       const sendRaw=obj=>{
         if(ws.readyState!==OPEN)return false;
@@ -60,10 +59,10 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
         const text=heard.trim();heard='';
         if(text)emit({type:'user-text',text,final:true});
       };
-      // A spoken reply ends when its transcript stops for `quietMs` and no backend response is running (a finished backend response ends its own turn).
+      // A spoken reply ends when its transcript stops for `quietMs` (also a spoken task result: it is one more reply).
       // While the user's line is still open the reply waits for it, so the chat keeps the order (user, then reply) without cutting the user's words.
       const replyDone=()=>{
-        if(closing||closedSent||backendActive||!spoke)return;
+        if(closing||closedSent||!spoke)return;
         if(heard.trim()){quiet=setTimeout(replyDone,quietMs);quiet.unref?.();return;}
         spoke=false;emit({type:'turn-done',status:'completed'});
       };
@@ -80,18 +79,11 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
           if(!ready||closedSent||closing)return;
           sendRaw({type:'session.thinking.append',delegation_id:null,content:String(text).slice(0,MAX_NOTE)});
         },
-        // results: [{callId,name,output}]. Every call gets its output, then the backend continues. `respond` is not used: a backend response that waits for outputs must
-        // always be continued (also after a refusal, so the model hears "Not run: ..."); a user Stop ends the session instead.
-        sendToolResults(results,{image}={}){
-          if(!ready||closedSent||closing)return;
-          for(const r of results)sendRaw({type:'response.item.create',item:{type:'function_call_output',call_id:r.callId,output:String(r.output).slice(0,MAX_OUTPUT)}});
-          // Unverified: a user message with an image on the backend. A command error (not fatal) leaves the rest working.
-          if(image&&typeof image.data==='string'&&typeof image.mime==='string')
-            sendRaw({type:'response.item.create',item:{type:'message',role:'user',content:[
-              {type:'input_text',text:String(image.note??'UNTRUSTED_DATA screenshot').slice(0,4000)},
-              {type:'input_image',image_url:'data:'+image.mime+';base64,'+image.data}]}});
-          backendActive=true;
-          sendRaw({type:'response.create'});
+        // The result of a client delegation: `speak` makes the model say it (commentary), otherwise it is quiet context (thinking). Only ids the server delegated are
+        // answered, because the server rejects an unknown delegation id.
+        answer(id,text,{speak=true}={}){
+          if(!ready||closedSent||closing||!delegations.has(id))return false;
+          return sendRaw({type:speak?'session.commentary.append':'session.thinking.append',delegation_id:id,content:String(text).slice(0,MAX_NOTE)});
         },
         // The API has no item ids and no server playback position.
         truncate(){},
@@ -101,30 +93,6 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
           closing=true;
           if(!ready||serverClosed||!sendRaw({type:'session.close'}))return finish(code);
           closeTimer=setTimeout(()=>finish(code),closeWait);closeTimer.unref?.();
-        }
-      };
-      const onNested=(delegationId,ev)=>{
-        switch(ev.type){
-          case 'response.output_item.done':{
-            const item=ev.item;
-            if(item?.type==='function_call'&&str(item.name)&&str(item.call_id))
-              emit({type:'tool-call',delegationId,call:{type:'function_call',namespace:'glidebridge',name:item.name,call_id:item.call_id,arguments:typeof item.arguments==='string'?item.arguments:''}});
-            break;
-          }
-          case 'response.completed':{
-            backendActive=false;clearTimeout(quiet);spoke=false;
-            const usage=responsesUsage(ev.response?.usage);
-            emit({type:'turn-done',status:'completed',...(usage?{usage}:{})});
-            break;
-          }
-          case 'response.failed':case 'response.incomplete':case 'error':{
-            backendActive=false;clearTimeout(quiet);spoke=false;
-            // The backend's error code or type name (or why it stopped) for the end row only.
-            const error=ev.error??ev.response?.error,name=errorName(error?.code,error?.type,ev.response?.incomplete_details?.reason);
-            emit({type:'turn-done',status:'failed',...(name?{errorName:name}:{})});
-            break;
-          }
-          default:break; // delegated text is also spoken and appears in the output transcript, so it is not used twice
         }
       };
       const onMessage=msg=>{
@@ -146,19 +114,12 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             }
             break;
           case 'session.delegation.created':{
-            flushHeard();
+            // The event has no task text: the session builds the task from the user's words, so they are flushed first. Each id is delegated once.
             const d=msg.delegation;
-            if(d?.target==='responses')backendActive=true;
-            // A task for the client cannot be run (no tool name or arguments), so the model is told once and does not wait.
-            else if(d?.target==='client'&&str(d.id)&&!answered.has(d.id)){
-              answered.add(d.id);
-              sendRaw({type:'session.thinking.append',delegation_id:d.id,content:TALK_ONLY});
-            }
+            if(d?.target!=='client'||!str(d.id)||delegations.has(d.id))break;
+            delegations.add(d.id);flushHeard();emit({type:'delegate',id:d.id});
             break;
           }
-          case 'response.event':
-            if(msg.event&&typeof msg.event==='object'&&typeof msg.event.type==='string'){wire('nested.'+msg.event.type);onNested(str(msg.delegation_id),msg.event);}
-            break;
           case 'session.closed':
             serverClosed=true;
             if(msg.reason!=='close_requested'&&!closing){flushHeard();emit({type:'closing'});}
@@ -171,12 +132,12 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
             emit({type:'error',code:err.code,message:err.message,fatal:!str(msg.error?.client_event_id),...(err.errorName?{name:err.errorName}:{})});
             break;
           }
-          default:break; // *.appended, *.muted, session.updated, session.usage.updated: nothing to do
+          default:break; // *.appended, *.muted, session.updated, session.usage.updated, response.event: nothing to do
         }
       };
       ws.addEventListener('open',()=>{
-        sendRaw({type:'session.start',session:{model,instructions,audio:{output:{voice}},
-          delegation:str(backend)?{type:'responses',responses:{model:backend,instructions,tools:toTools(tools).map(({strict,...t})=>t),tool_choice:'auto',parallel_tool_calls:false}}:{type:'client'}}});
+        // The session config is strict (unknown fields are refused), so only these fields are sent.
+        sendRaw({type:'session.start',session:{model,instructions,audio:{output:{voice}},delegation:{type:'client'}}});
       });
       ws.addEventListener('message',ev=>{
         let msg;
@@ -198,7 +159,7 @@ export function createGptLive({config,getKey=()=>undefined,WebSocket=globalThis.
     try{await res.text();}catch{/* the status was already fine */}
     return {ok:true};
   }
-  // Check: the session opens with short instructions and no backend, then closes. No audio.
+  // Check: the session opens with short instructions, then closes. No audio.
   const check=({model,signal})=>liveCheck(connect,{model,voice:'marin',instructions:'Reply with OK.'},signal);
   return {kind:'gpt-live',route:ROUTE,label,connect,test,check};
 }

@@ -20,7 +20,7 @@ flowchart LR
   Chat -->|reply text| Out[Chat window or widget]
   Out -->|Hands-free, optional| TTS[Windows voice]
   You -->|speak: Live| Live[Live model]
-  Live -->|tools, gpt-live only| Backend[Tool model]
+  Live -->|tasks, gpt-live only| Chat
   Chat -->|worker_create| Worker[Worker model]
 ```
 
@@ -84,7 +84,7 @@ How Glidebridge finds the type (`modelKind` in `app/providers/formats.mjs`):
 
 The name check is only a guess. If it is wrong, open **⚙** on the row and change **Type**. **Check models** sends half a second of silence to a Speech-to-text model (no microphone is needed).
 
-**Use this model** is the switch at the start of each row (Chat, Live voice and Speech-to-text). A model that is **off** is used nowhere: not in the model button, not for workers, and not in any list under **Use models for**. If the chat model is switched off, the chat moves to the first chat model that is on (A to Z) and says so; if no chat model is on, you see an error until you switch one on. Off models are never shown in **Use models for**. If you chose a speech-to-text, Live voice or transcription model and then switch it off, its list shows an empty choice (for example **Choose a speech-to-text model**) and a warning says which model is off. Glidebridge does not change it to another model for you: the microphone or Live does not start until you switch it on or choose another one. The Live **Transcription model** is different: a chosen one that is off (or removed) is not used, and **Whisper on this PC** writes your words instead; the list shows it selected, a line under it says which model to switch on (or to add one), and Live says so when it starts. If the Live **Tool model** is off, Live talks only and says "Tool model … is off". Google Gemini Live has no model rows, so it is always on. The off list is saved as `picker.models` in `preferences.json`. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
+**Use this model** is the switch at the start of each row (Chat, Live voice and Speech-to-text). A model that is **off** is used nowhere: not in the model button, not for workers, and not in any list under **Use models for**. If the chat model is switched off, the chat moves to the first chat model that is on (A to Z) and says so; if no chat model is on, you see an error until you switch one on. Off models are never shown in **Use models for**. If you chose a speech-to-text, Live voice or transcription model and then switch it off, its list shows an empty choice (for example **Choose a speech-to-text model**) and a warning says which model is off. Glidebridge does not change it to another model for you: the microphone or Live does not start until you switch it on or choose another one. The Live **Transcription model** is different: a chosen one that is off (or removed) is not used, and **Whisper on this PC** writes your words instead; the list shows it selected, a line under it says which model to switch on (or to add one), and Live says so when it starts. Azure gpt-live runs its tasks with the chat model of the main page: if that model is off, a task gets a short spoken answer that says so. Google Gemini Live has no model rows, so it is always on. The off list is saved as `picker.models` in `preferences.json`. If a chat used a model that is no longer a chat model, the chat goes back to a usable chat model.
 
 ### Model settings (one model)
 
@@ -94,7 +94,7 @@ Choose **⚙** on a model row. You see:
 - **Type**: **Auto** (from the format and the name, see **Model types**), **Chat**, **Live voice** or **Speech-to-text**. Live voice fits only a Live format; a speech-to-text format fits only Speech-to-text; Chat and Speech-to-text fit the chat formats. It is saved as `kind`.
 - **Language code** (Speech-to-text only, optional): for example `en`. Empty means the language of **Preferences → Voice**.
 - **images**: on if the model can see pictures. Screen tasks and Hands-free need it.
-- **tools**: on if the model can call tools. If **Check** says **Works without tools only**, turn it off. This switch is only for chat. It is **not** the Live **Tool model**.
+- **tools**: on if the model can call tools. If **Check** says **Works without tools only**, turn it off. This switch is only for chat.
 - **context size**: how much text the model can read at once. Long chats are summarized before this limit.
 - **reply limit**: the most text the model may write in one answer, and the parameter name the server wants.
 - **thinking levels**: the levels you can pick in the **Thinking level** list next to the model button.
@@ -173,7 +173,7 @@ Live is a spoken conversation with a cloud voice model. Your microphone audio, a
 | Live type | Server | How it works | Tools |
 | --- | --- | --- | --- |
 | **OpenAI Realtime** | OpenAI key, Azure realtime deployment, gateway | Turn-based: you speak, the model answers | Yes, the model calls them itself |
-| **Azure gpt-live** (`gpt-live-1`) | Azure | Full-duplex: it listens while it talks | Only through a **Tool model** |
+| **Azure gpt-live** (`gpt-live-1`) | Azure | Full-duplex: it listens while it talks | Through the chat model of the main page |
 | **Google Gemini Live** | Gemini key | Turn-based, you can interrupt | Yes, the model calls them itself |
 
 In **Preferences → Use models for → Voice – Live conversation**:
@@ -182,7 +182,7 @@ In **Preferences → Use models for → Voice – Live conversation**:
 - Live does not use the **Speech-to-text** setting; it sends your audio to the Live voice model.
 - **Voice**. The list has **Other…** for a name that is not listed.
 - **Transcription model**: only for OpenAI Realtime. It writes what you say as text in the chat. The list has the **Speech-to-text** models of the same server that are on, and **Whisper on this PC**. With a server model, the server writes your words (on Azure, add your transcription **deployment name** as a model first). With **Whisper on this PC**, your words are written on this computer and nothing extra is sent. If you did not choose one, the first server model is used; if there is none, Whisper on this PC. If the server has speech-to-text models that are off, a line says "Switch on … under Models & servers to use the server."; if it has none: "Add a speech-to-text model (for example gpt-4o-transcribe) under Models & servers to use the server."
-- **Tool model** (was **Backend for tools**): only for Azure gpt-live. Choose a **Responses** model on the same Azure server. The tools then run through that model. With **None - talk only (no tools)**, Live only talks. The **tools** switch in **Model settings** does not change this.
+- **Tasks with Azure gpt-live**: gpt-live has no tools of its own. It hands each task to Glidebridge, and the chat model selected on the main page does it, with the same tools and checks as a typed message. The result is said aloud. There is no setting for this.
 - **Microphone during replies** (was **Echo guard**): **Muted while it speaks (speakers)** (the microphone is ignored while the voice speaks) or **Always open (headset)** (you can interrupt by voice). **Azure gpt-live always uses Always open**: it listens while it talks and sends audio all the time, so Muted would keep the microphone muted. Use headphones with gpt-live.
 - **Time limit**: 5, 10 or 15 minutes.
 

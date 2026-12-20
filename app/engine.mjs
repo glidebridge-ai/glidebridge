@@ -118,6 +118,10 @@ function reasoningChoices(v){
 const preferredVoice=v=>typeof v==='string'&&/^en(?:-|$)/i.test(v)?'en':
   typeof v==='string'&&/^fa(?:-|$)/i.test(v)?'fa':'auto';
 const stoppedMessage='Stopped the active work and microphone. No more steps are queued.';
+// A task delegated by gpt-live (engine delegateLive). Fixed text only: the task itself is the newest Live lines in the chat.
+const liveTaskNote='Mode: Live task. The Live voice model handed you the request in the newest Live voice transcript lines above. Do it now with your tools, like a typed request. Your final reply is read aloud by the voice model: end with a short plain summary of the result, at most 80 words, with no Markdown, code or long paths. Never say a step worked unless a tool result shows it.';
+// The spoken result of a Live task: the end of the final reply (the summary is last), as plain text within the 500-token limit of gpt-live.
+const spokenResult=text=>safeText(String(text??'')).replace(/```[\s\S]*?```/g,' ').replace(/[*_`#>|]+/g,'').replace(/\s+/g,' ').trim().slice(-1500)||'The task is done.';
 // #18 One desktop_batch call whose steps start while the model still writes it (preference streamSteps). Only steps that passed the
 // batch rules reach the runner (stepFeed). claim() records the call ID before the first step is handed over. cancel() works only
 // while no step was taken: then nothing ran and the normal path handles the finished call.
@@ -558,6 +562,7 @@ export class Assistant {
   micOff(){
     const live=this.live;
     this.live=null;this.state.live=null;
+    this.stopLiveTask(); // The end of Live stops its delegated task (its `ended` hook does not run once this.live is cleared).
     live?.end('stopped'); // Live closes input and microphone, then the speaker, then the socket, then restores the cursor.
     this.closeAsk(); // The end of hands-free closes its open question.
     this.stopSpeaking();this.speechOut?.close?.(); // No speech helper outside hands-free.
@@ -660,11 +665,11 @@ export class Assistant {
   }
   // ---- #19 Live mode ----
   // Which providers can do Live now (a key is saved, the kind has a voice model). Cheap, but it reads the key file: not called on every push.
-  // Off models (Use this model) leave `models` and `backends`; `modelOff` marks a saved Live model that is off, `backendOff` names a saved tool model that is off,
+  // Off models (Use this model) leave `models`; `modelOff` marks a saved Live model that is off,
   // `modelMissing` marks a saved Live model that is not added (only added Live models are used). Realtime only: `transcribe` (a server model or LIVE_WHISPER),
   // `transcribeChosen` (saved), `transcribeModels` (on speech-to-text models of the server) and `transcribeOffModels` (off ones, for the hint).
   refreshLive(){
-    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeChosen,transcribeModels,transcribeOffModels,host,models,voices,backend,backends,modelOff,modelMissing,backendOff})=>({id,label,kind,format,model,voice,transcribe,transcribeChosen,transcribeModels,transcribeOffModels,host,models,voices,backend,backends,modelOff,modelMissing,backendOff}));}
+    try{this.state.liveOptions=(this.liveFactory?.list(id=>!this.modelOn(id))??[]).map(({id,label,kind,format,model,voice,transcribe,transcribeChosen,transcribeModels,transcribeOffModels,host,models,voices,modelOff,modelMissing})=>({id,label,kind,format,model,voice,transcribe,transcribeChosen,transcribeModels,transcribeOffModels,host,models,voices,modelOff,modelMissing}));}
     catch(err){this.state.liveOptions=[];this.logError('app-error',err);}
     return this.state.liveOptions;
   }
@@ -680,13 +685,12 @@ export class Assistant {
       requireThat(p.provider===null||this.refreshLive().some(o=>o.id===p.provider),'Choose a provider that offers Live voice and has a saved key.');
       next.provider=p.provider;
     }
-    // The Live model, voice, transcription model and backend belong to the chosen server and are saved in its settings. The factory refuses a bad name with its own text.
-    if(p.model!==undefined||p.voice!==undefined||p.backend!==undefined||p.transcribe!==undefined){
+    // The Live model, voice and transcription model belong to the chosen server and are saved in its settings. The factory refuses a bad name with its own text.
+    if(p.model!==undefined||p.voice!==undefined||p.transcribe!==undefined){
       requireThat(next.provider&&this.refreshLive().some(o=>o.id===next.provider),'Choose a Live provider first.');
       requireThat(!p.model||this.modelOn(next.provider+'/'+p.model),'This Live voice model is off. Switch it on under Preferences → Models & servers first.');
-      requireThat(!p.backend||this.modelOn(next.provider+'/'+p.backend),'This tool model is off. Switch it on under Preferences → Models & servers first.');
       requireThat(!p.transcribe||p.transcribe===LIVE_WHISPER||this.modelOn(next.provider+'/'+p.transcribe),'This transcription model is off. Switch it on under Preferences → Models & servers first.');
-      this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,backend:p.backend,transcribe:p.transcribe});this.refreshLive();
+      this.liveFactory.setOptions(next.provider,{model:p.model,voice:p.voice,transcribe:p.transcribe});this.refreshLive();
     }
     if(p.echo!==undefined){requireThat(['speakers','headset'].includes(p.echo),'Echo protection is speakers or headset.');next.echo=p.echo;}
     if(p.limitMin!==undefined){requireThat(LIVE_LIMITS.includes(p.limitMin),'The Live time limit is 5, 10 or 15 minutes.');next.limitMin=p.limitMin;}
@@ -699,7 +703,7 @@ export class Assistant {
     refuse(!this.state.authBusy&&!this.voiceControl&&!this.live,'busy','Turn off the current microphone mode first.');
     refuse(!this.main,'busy','Wait for the current task to finish, or press Stop.');
     const {provider:id,limitMin}=this.state.livePrefs,chosen=this.liveFactory.adapter(id,m=>!this.modelOn(m)),info=chosen.info;
-    // An off or not added Live model or an off transcription model is not used (no switch to another one); an off tool model is never sent, so the session talks only (note below).
+    // An off or not added Live model or an off transcription model is not used (no switch to another one).
     requireThat(!info.modelMissing,'The Live voice model '+info.model+' is not added. Add it under Preferences → Models & servers, or choose another one in Use models for.');
     requireThat(!info.modelOff,'The Live voice model '+info.model+' is off. Switch it on under Preferences → Models & servers, or choose another one in Use models for.');
     // gpt-live listens while it talks and streams audio all the time, so the speakers guard would keep the microphone muted: always headset there.
@@ -736,9 +740,11 @@ export class Assistant {
       },
       diag:rec=>this.diagnostics?.record(rec),
       restoreCursor:()=>this.restoreCursor(),
+      // gpt-live: a task the voice model delegated runs with the chat model of the main page; resolves the short spoken result.
+      delegate:({id})=>this.delegateLive(id,session),
       ended:({reason,code})=>{
         if(this.live!==session)return;
-        this.live=null;this.state.live=null;this.voiceControl?.abort();this.voiceControl=null;this.closeAsk();
+        this.live=null;this.state.live=null;this.voiceControl?.abort();this.voiceControl=null;this.closeAsk();this.stopLiveTask();
         const bad=reason==='error'||reason==='dropped';
         this.state.voice='off';this.state.voiceDetail={status:bad?'error':'stopped',code,level:0,live:true};
         if(bad)this.note(reason==='dropped'?'Live lost its connection to '+info.label+'.':'Live stopped: '+info.label+' reported a problem.','error','Live uses '+info.label+'. Glidebridge does not reconnect or switch to another engine by itself. Start Live again when you are ready.');
@@ -757,14 +763,13 @@ export class Assistant {
       return path;
     }):null}:null;
     host.wordsFailed=err=>{if(this.live===session)this.note('Whisper could not write your words: '+(WORDS_FAILED[err?.code]??WORDS_FAILED.helper)+' Live goes on, but your words are not written in the chat.','error');};
-    const session=new LiveSession({provider:info,adapter:chosen,voice:this.voice,speaker:this.speaker,host,model:info.model,voiceName:info.voice,transcribe:whisper?undefined:info.transcribe,backend:info.backend,
-      instructions:liveInstructions({cwd,earlier})+(info.format==='gpt-live'&&!info.backend?'\nThis session is talk only: you cannot run tasks or tools. Say so if asked to act.':''),tools:toolset({worker:false,model:{images:true},live:true}),echo,limitMs:limitMin*60000,words});
+    const session=new LiveSession({provider:info,adapter:chosen,voice:this.voice,speaker:this.speaker,host,model:info.model,voiceName:info.voice,transcribe:whisper?undefined:info.transcribe,
+      instructions:liveInstructions({cwd,earlier,delegate:info.format==='gpt-live'}),tools:toolset({worker:false,model:{images:true},live:true}),echo,limitMs:limitMin*60000,words});
     this.live=session;this.voiceControl=control;
     this.state.voice='starting';this.state.voiceDetail={status:'starting',level:0,live:true};
     this.state.live={provider:{id:info.id,label:info.label,kind:info.kind},model:info.model,startedAt:null,expiresAt:null,status:'starting',echo};
-    if(info.backendOff)this.note('Tool model '+info.backendOff+' is off. Switch it on or choose another. Live talks only.');
     // A saved transcription model that is off, removed or not speech-to-text is not used: Whisper on this PC writes the words. Said once, not silent.
-    else if(whisper&&info.transcribeChosen!==undefined&&info.transcribeChosen!==LIVE_WHISPER)this.note('Transcription model '+info.transcribeChosen+' is not on, so Whisper on this PC writes your words.');
+    if(whisper&&info.transcribeChosen!==undefined&&info.transcribeChosen!==LIVE_WHISPER)this.note('Transcription model '+info.transcribeChosen+' is not on, so Whisper on this PC writes your words.');
     else this.push();
     void session.start().then(()=>{
       if(this.live!==session||session.ended)return;
@@ -778,6 +783,64 @@ export class Assistant {
       this.logError('voice-error',err);
       this.note(errorText(err),'error','Live uses '+info.label+'. Glidebridge does not switch to another engine by itself.');
     });
+  }
+  // gpt-live delegation: the voice model hands a task to the app, and the chat model selected on the main page runs it like a typed message (same tools, guards,
+  // history and usage), with no new user line (the Live lines are already in the chat). One task at a time: a newer one aborts the running one, whose late
+  // result LiveSession ignores by id. While Live is on, `this.main` can only be such a task (send and startLive refuse otherwise). Resolves the spoken result.
+  delegateLive(id,session){
+    if(this.live!==session)return Promise.resolve('Live has ended.');
+    const why=this.liveTaskRefusal();
+    if(why)return Promise.resolve(why);
+    return new Promise(resolve=>{
+      this.liveTask?.resolve('Replaced by a newer request.');
+      this.liveTask={id,session,resolve};
+      // The running task stops at once (hard: PowerShell too); its finally block starts this one.
+      if(this.main){this.main.replaced=true;this.main.hard.abort();this.main.control.abort();}
+      else this.runLiveTask();
+    });
+  }
+  liveTaskRefusal(){
+    if(!this.state.connected||!this.model||this.state.authBusy)return 'No chat model is selected. Choose one on the main page.';
+    if(!this.modelOn(this.state.model))return 'The chat model is off. Switch it on in Preferences, or choose another one on the main page.';
+    return '';
+  }
+  runLiveTask(){
+    const t=this.liveTask;
+    if(!t||this.main)return;
+    const why=this.live!==t.session?'Live has ended.':this.liveTaskRefusal();
+    if(why){this.liveTask=null;t.resolve(why);this.push();return;}
+    const control=new AbortController(),hard=new AbortController();
+    const timing=new TurnTiming({clock:this.clock,start:this.clock()});
+    const job={control,hard,timing,steered:false,live:true,replaced:false};
+    this.timing=timing;this.main=job;this.state.notice='';this.state.noticeDetails='';
+    let result='The task is done.';
+    try{this.record(this.history,event('system','Live task sent to the chat model '+this.state.model+'.'));}catch(err){this.logError('app-error',err);}
+    this.push();
+    this.pending=this.loop({model:this.model,history:this.history,signal:control.signal,hardSignal:hard.signal,cwd:this.state.workspace,messageId:this.latestMessageId,timing,liveTask:true})
+      .then(text=>{result=spokenResult(text);},err=>{
+        this.draft=null;this.toolStatus=null;
+        if(job.replaced)result='Replaced by a newer request.';
+        else if(control.signal.aborted)result='The task was stopped.';
+        else{
+          timing.finish('error');
+          const msg=errorText(err);result='The task failed: '+msg;
+          this.note(msg,'error',errorDetails(err));
+          try{this.record(this.history,event('system',msg));}catch{/* Preserve the original error. */}
+        }
+        if(job.replaced)try{this.record(this.history,event('system','The preceding Live task was stopped for a newer Live request. Its unstarted steps did not run. Inspect completed results and do not replay them.'));}catch{/* history is best effort here */}
+      }).finally(()=>{
+        timing.finish(job.replaced?'steered':hard.signal.aborted?'stopped':'completed');
+        this.main=null;this.draft=null;this.toolStatus=null;this.state.desktop=false;this.state.acting=false;
+        if(this.liveTask===t){this.liveTask=null;t.resolve(result);}
+        if(this.liveTask)this.runLiveTask();
+        else this.push();
+      });
+  }
+  // Stop, the microphone off and the end of Live: the delegated task is aborted and the voice model hears that it stopped.
+  stopLiveTask(){
+    const t=this.liveTask;
+    this.liveTask=null;t?.resolve('The task was stopped.');
+    if(this.main?.live){this.main.hard.abort();this.main.control.abort();}
   }
   // One Live tool call. Same guards and the same tools as the chat loop; the result goes back to the voice model as untrusted data.
   async runLiveCall(ctx,info,call,args,{signal,hardSignal}){
@@ -1040,7 +1103,8 @@ export class Assistant {
     this.closeAsk(id);this.askAnswered(open);
     return result;
   }
-  async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId,timing=null}) {
+  // `liveTask`: a task delegated by gpt-live (delegateLive); one more developer message says the reply is spoken.
+  async loop({text,model,history,worker,signal,hardSignal=signal,cwd,newEntries=[],messageId,timing=null,liveTask=false}) {
     if(worker)this.record(history,event('user',text));
     // Timing only, scoped to the newest instruction responsible for this
     // turn. No identifiers, transcript, paths or timestamps enter the prompt.
@@ -1148,7 +1212,7 @@ export class Assistant {
       const input=[{role:'developer',content:instructions(worker,{shellWeb:worker||model.webSearchPotential!==true})},{role:'developer',content:'Working directory (path data only): '+JSON.stringify(cwd)},
         ...toInput(history.current,{carry:true,currentCalls,toolNames,allowPaths:!worker,
           loadMedia:!worker&&model.images&&this.mediaStore?(id=>this.mediaStore.get(id)):null}),
-        ...(this.mediaStore?[]:attached)];
+        ...(this.mediaStore?[]:attached),...(liveTask?[{role:'developer',content:liveTaskNote}]:[])];
       signal.throwIfAborted();
       const draft=event('assistant','');
       mark('request');

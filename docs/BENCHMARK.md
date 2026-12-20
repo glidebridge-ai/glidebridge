@@ -210,13 +210,14 @@ Use a disposable account and keys with a small spending limit. Never paste a key
 
 ### Live model, voice and gpt-live (U1 to U7)
 
-Unknowns to settle with a real Azure key (from the Phase 4 design record): **U1** the gpt-live key header (`api-key` by default; Bearer might be needed) for `/live/sessions`; **U2** voices other than `marin` on gpt-live; **U3** images in the `response.item.create` user message (if it fails, the next tool result says the image was not sent); **U4** no turn events, so the turn ends after 1.2 s of quiet (reply text may be split or joined oddly in the chat record); **U5** clicked answers and notes sent with `thinking.append` (the model may not react until you speak); **U6** nested terminal events besides `response.completed` (the app also ends on a nested `error`, and the 2-minute idle end is the last resort); **U7** the Azure realtime transcription deployment (add it as a speech-to-text model of the same server; with none, Whisper on this PC writes the words: check the words, the time after the last word, and that the reply comes after the user line on real hardware).
+Unknowns to settle with a real Azure key (from the Phase 4 design record): **U1** the gpt-live key header (`api-key` by default; Bearer might be needed) for `/live/sessions`; **U2** voices other than `marin` on gpt-live; **U3** whether gpt-live delegates every task (client delegation) and how long it waits for the `session.commentary.append` result (a long task may need a quiet `thinking.append` progress note); **U4** no turn events, so the turn ends after 1.2 s of quiet (reply text may be split or joined oddly in the chat record); **U5** clicked answers and notes sent with `thinking.append` (the model may not react until you speak); **U6** a late transcript fragment after `session.delegation.created` (the task is built from the lines heard before it); **U7** the Azure realtime transcription deployment (add it as a speech-to-text model of the same server; with none, Whisper on this PC writes the words: check the words, the time after the last word, and that the reply comes after the user line on real hardware).
 
 | Check | Expected result |
 | --- | --- |
 | Live voice list with **Other…**; Live model list with added models only | A listed and an unlisted voice both start; an added Live model starts. A wrong voice gives a start error, with no fallback. |
-| `gpt-live-1` with **None - talk only (no tools)** | It talks. A task request gets an answer that it cannot run tasks. |
-| `gpt-live-1` with a Responses deployment as **Tool model** | A desktop task runs through `decode` with the usual checks. The backend tokens appear in the usage. Stop works at once. |
+| `gpt-live-1` task ("Open Notepad") | gpt-live says it is working on it; the chat model of the main page runs the task with the usual checks; the result is said aloud. The chat model tokens appear in the usage. Stop works at once. |
+| `gpt-live-1` correction during a task ("No, open Paint") | The first task stops; only the second result is said aloud. |
+| `gpt-live-1` task with the chat model off | A short spoken answer says the chat model is off. Nothing runs. |
 | `live` diagnostics rows | Counts and codes only, no audio or text. |
 
 ## On this PC models: Whisper base vs large-v3-turbo (measured 2026-12-18)

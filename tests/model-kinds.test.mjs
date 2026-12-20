@@ -134,7 +134,7 @@ test('router.list: Azure lists Live and speech-to-text names with a type badge a
     ['whisper',false,'stt',undefined],['tts-hd',false,'tts',undefined],['saved',true,'chat','responses']]);
 });
 
-test('Live: the gpt-live tool model list has only chat-type Responses models',t=>{
+test('Live: a gpt-live server lists only its Live models; chat and speech-to-text models are not Live choices',t=>{
   const s=store(temp(t));
   s.save({id:'az',preset:'azure',label:'Az',resource:'r1',defaultFormat:'responses',
     models:{'gpt-live-1':{added:true,format:'gpt-live'},'gpt-5':{added:true},'gpt-4o-transcribe':{added:true},odd:{added:true,kind:'stt'},hid:{added:true,hidden:true}}});
@@ -142,7 +142,8 @@ test('Live: the gpt-live tool model list has only chat-type Responses models',t=
   const live=createLive({settings:s,WebSocket:class{},fetch:async()=>Response.json({data:[]})});
   const entry=live.list().find(p=>p.id==='az');
   assert.equal(entry.format,'gpt-live');
-  assert.deepEqual(entry.backends,['gpt-5']);
+  assert.deepEqual(entry.models.map(m=>m.name),['gpt-live-1']);
+  assert.ok(!('backends' in entry));
 });
 
 test('engine: a saved non-chat model id falls back to the first chat model with no error',async t=>{

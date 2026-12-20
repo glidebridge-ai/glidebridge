@@ -221,11 +221,7 @@
                     <p id="liveTranscribeHint" role="status" hidden></p>
                     <p id="liveTranscribeHelp">Writes what you say as text in the chat. With a model on the server, the server writes your words. With Whisper on this PC, your words are written on this computer and nothing extra is sent.</p>
                   </div>
-                  <div id="liveBackendRow" class="field" hidden>
-                    <label for="liveBackend">Tool model</label>
-                    <select id="liveBackend" aria-describedby="liveBackendHelp"></select>
-                    <p id="liveBackendHelp">Only for gpt-live: tools (PowerShell, screenshots, desktop actions) run through this Responses model on the same server, and its tokens are charged as usual. With none, Live only talks and cannot run tasks.</p>
-                  </div>
+                  <p id="liveDelegateHelp" hidden>Tasks run with the chat model selected on the main page.</p>
                 </div>
                 <p id="liveModel" hidden></p>
                 <div class="field">

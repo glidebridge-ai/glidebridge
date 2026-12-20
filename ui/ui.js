@@ -3108,7 +3108,7 @@ $('cancelLive').onclick = () => panel.close();
 const LIVE_ECHO_HELP = $('liveEchoHelp').textContent;
 function renderLive() {
   const options = state.liveOptions || [], chosen = liveProvider();
-  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.backend,o.backends,o.modelOff,o.modelMissing,o.backendOff,o.transcribeChosen,o.transcribeModels,o.transcribeOffModels]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
+  const signature = JSON.stringify([options.map(o => [o.id,o.label,o.model,o.voice,o.transcribe,o.host,o.models,o.voices,o.format,o.modelOff,o.modelMissing,o.transcribeChosen,o.transcribeModels,o.transcribeOffModels]),state.livePrefs,state.voice,pending.has('setLive'),liveOther]);
   if (signature === liveSignature) return;
   liveSignature = signature;
   // One "Live voice model" list over all Live servers: "model · server (full-duplex|turn-based)". The value is serverId + "\n" + model. There is no Other…:
@@ -3126,7 +3126,7 @@ function renderLive() {
   $('liveEcho').value = fullDuplex || state.livePrefs?.echo === 'headset' ? 'headset' : 'speakers';
   setText('liveEchoHelp',fullDuplex ? 'gpt-live listens while it talks, so the microphone stays open. Use headphones.' : LIVE_ECHO_HELP);
   $('liveLimit').value = String(state.livePrefs?.limitMin ?? 10);
-  // A Live model that is off or not added hides the rows that belong to it (voice, transcription, tool model).
+  // A Live model that is off or not added hides the rows that belong to it (voice, transcription, the gpt-live task hint).
   show('liveChoices',Boolean(chosen) && !unusable);
   if (chosen && modelOff) setText('liveModel','Live voice model ' + chosen.model + ' is off, so Live cannot start. Switch it on under Models & servers, or choose another Live voice model.');
   else if (chosen && modelMissing) setText('liveModel','Live voice model ' + chosen.model + ' is not added, so Live cannot start. Add it under Models & servers, or choose another Live voice model.');
@@ -3144,16 +3144,13 @@ function renderLive() {
     setText('liveTranscribeHint',hint);
     show('liveTranscribeHint',Boolean(hint));
     const transcription = 'Transcription: ' + (whisper ? 'Whisper on this PC' : chosen.transcribe);
-    show('liveBackendRow',chosen.format === 'gpt-live');
-    // Tool model: only Responses models that are on. A saved one that is off is not used: Live talks only and says why.
-    const tools = chosen.backendOff ? 'Talk only. Tool model ' + chosen.backendOff + ' is off. Switch it on or choose another' : chosen.backend ? 'Tool model: ' + chosen.backend : 'Talk only';
-    $('liveBackend').replaceChildren(new Option('None — talk only (no tools)',''),...(chosen.backends || []).map(name => new Option(name,name)));
-    $('liveBackend').value = chosen.backend || '';
-    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · ' + transcription : '') + (chosen.format === 'gpt-live' ? ' · ' + tools : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
+    // gpt-live has no tools of its own: it hands tasks to the chat model selected on the main page (engine delegateLive).
+    show('liveDelegateHelp',chosen.format === 'gpt-live');
+    setText('liveModel','Model: ' + chosen.model + ' · Voice: ' + chosen.voice + (realtime ? ' · ' + transcription : '') + (chosen.host ? ' · Audio goes to ' + chosen.host + '.' : '.'));
   }
   show('liveModel',Boolean(chosen));
   const off = state.voice === 'off' && !liveActive() && !pending.has('setLive');
-  for (const id of ['liveModelSelect','liveVoice','liveVoiceOther','liveTranscribe','liveBackend','liveEcho','liveLimit']) $(id).disabled = !off;
+  for (const id of ['liveModelSelect','liveVoice','liveVoiceOther','liveTranscribe','liveEcho','liveLimit']) $(id).disabled = !off;
   if (fullDuplex) $('liveEcho').disabled = true;
   setText('liveStatus',off ? '' : 'Turn the microphone off to change Live settings.');
 }
@@ -3198,7 +3195,6 @@ $('liveModelSelect').onchange = () => {
 $('liveVoice').onchange = () => liveSelect('voice');
 $('liveVoiceOther').onchange = () => liveText('voice');
 $('liveTranscribe').onchange = () => saveLive({transcribe: $('liveTranscribe').value});
-$('liveBackend').onchange = () => saveLive({backend: $('liveBackend').value || null});
 $('liveEcho').onchange = () => saveLive({echo:$('liveEcho').value});
 $('liveLimit').onchange = () => saveLive({limitMin:Number($('liveLimit').value)});
 // Preferences → Use models for: status chips and the Chat list (the same `model` request as the model button; only chat models are in state.models).
@@ -3210,7 +3206,7 @@ function renderRoles() {
   const onModels = state.models.filter(m => modelOn(m.id));
   const chips = [!chatReady ? ['⚠ Chat: not ready', 'warn'] : onModels.length ? ['✓ Chat: ready', 'ok'] : ['⚠ Chat: no chat model is on', 'warn'],
     stt === 'whisper' ? ['✓ Speech-to-text: on this PC (base)', 'ok'] : stt === TURBO_STT ? (turboModel()?.state === 'installed' ? ['✓ Speech-to-text: on this PC (turbo)', 'ok'] : ['⚠ Speech-to-text: turbo not downloaded, base is used', 'warn']) : !server ? ['⚠ Speech-to-text: model not available', 'warn'] : modelOn(stt) ? ['✓ Speech-to-text: ' + server.label, 'ok'] : ['⚠ Speech-to-text: ' + server.label + ' is off', 'warn'],
-    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: model ' + live.model + ' is off', 'warn'] : live.modelMissing ? ['⚠ Live: model ' + live.model + ' is not added', 'warn'] : live.backendOff ? ['⚠ Live: Tool model ' + live.backendOff + ' is off, talk only', 'warn'] : live.format === 'gpt-live' && !live.backend ? ['⚠ Live: talk only (no tool model)', 'warn'] : ['✓ Live: ready', 'ok']];
+    !live ? ['Live: not set up', ''] : live.modelOff ? ['⚠ Live: model ' + live.model + ' is off', 'warn'] : live.modelMissing ? ['⚠ Live: model ' + live.model + ' is not added', 'warn'] : ['✓ Live: ready', 'ok']];
   const items = onModels.map(m => [m.id, (m.label || m.id) + ' · ' + (m.providerLabel || (modelServer(m) === 'chatgpt' ? 'ChatGPT' : m.provider || 'ChatGPT'))]);
   const signature = JSON.stringify([chips, items, state.model]);
   if (signature !== rolesSignature) {

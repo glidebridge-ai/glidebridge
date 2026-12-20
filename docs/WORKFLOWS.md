@@ -79,7 +79,7 @@ In **Preferences → Models & servers** add the model: on a server you have, **�
 
 ## Try Live voice
 
-Add an OpenAI, Google Gemini or Azure key (above). In **Preferences → Use models for → Voice – Live conversation** choose a **Live voice model** (model and server in one list), a **Voice**, **Always open (headset)** under **Microphone during replies** and 5 minutes. For Azure `gpt-live-1`, choose a Responses model as **Tool model**, or it only talks. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
+Add an OpenAI, Google Gemini or Azure key (above). In **Preferences → Use models for → Voice – Live conversation** choose a **Live voice model** (model and server in one list), a **Voice**, **Always open (headset)** under **Microphone during replies** and 5 minutes. With Azure `gpt-live-1`, tasks run with the chat model selected on the main page. Click **Live**, read the notice and start. Say “What is open on my screen?” The model takes a screenshot, and you hear the answer. Say “Open Notepad” to try a desktop task. Speak while it talks to interrupt (headset only). Press **Stop** in the widget to end it. The chat now has the talk as text. Live ends by itself at the time limit or after 2 minutes of silence, and it does not reconnect.
 
 ## Start desktop steps early
 
